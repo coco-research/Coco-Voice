@@ -4945,14 +4945,28 @@ mod tests {
     fn test_local_cleanup_models_are_registered_but_not_speech_models() {
         let mut models = HashMap::new();
         ModelManager::seed_catalog_models(&mut models);
+        #[cfg(feature = "speaker-split")]
+        ModelManager::seed_speaker_models(&mut models);
         let speech = ModelManager::speech_models(&models);
 
         assert!(!speech.is_empty(), "speech models must still be listed");
         for id in ["Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf"] {
-            // Registered, so the settings row can look it up and download it by id...
-            assert!(models.contains_key(id), "{id} is not registered");
+            // Registered with EngineType::LlamaCpp so get_model_info() returns it for
+            // Models and Voice -> Words and clean-up download controls...
+            let info = models.get(id).expect("{id} is not registered");
+            assert!(matches!(info.engine_type, EngineType::LlamaCpp));
             // ...but never offered as a speech model.
             assert!(speech.iter().all(|m| m.id != id), "{id} is listed");
+        }
+        #[cfg(feature = "speaker-split")]
+        for id in [
+            ModelManager::PYANNOTE_SEGMENTATION_MODEL_ID,
+            ModelManager::WESPEAKER_EMBEDDING_MODEL_ID,
+        ] {
+            assert!(
+                speech.iter().all(|m| m.id != id),
+                "speaker-split model {id} leaked into speech models"
+            );
         }
         assert!(speech.iter().all(|m| m.engine_type.is_speech()));
     }

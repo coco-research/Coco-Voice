@@ -11,6 +11,39 @@ import {
 import { toast } from "sonner";
 import { useSettingsStore } from "./settingsStore";
 
+/** Default on-device cleanup / meeting notes model id (matches `settings.rs`). */
+export const LOCAL_LLM_DEFAULT_MODEL_ID =
+  "Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf";
+
+async function fetchLocalCleanupModelInfo(): Promise<ModelInfo | null> {
+  if (typeof commands.getModelInfo !== "function") {
+    return null;
+  }
+  const configured =
+    useSettingsStore
+      .getState()
+      .settings?.post_process_models?.local_llm?.trim() || "";
+  const candidates =
+    configured && configured !== LOCAL_LLM_DEFAULT_MODEL_ID
+      ? [configured, LOCAL_LLM_DEFAULT_MODEL_ID]
+      : [LOCAL_LLM_DEFAULT_MODEL_ID];
+  for (const id of candidates) {
+    try {
+      const res = await commands.getModelInfo(id);
+      if (
+        res.status === "ok" &&
+        res.data &&
+        res.data.engine_type === "LlamaCpp"
+      ) {
+        return res.data;
+      }
+    } catch {
+      // Try next candidate or leave null.
+    }
+  }
+  return null;
+}
+
 interface DownloadProgress {
   model_id: string;
   downloaded: number;
@@ -28,6 +61,7 @@ interface DownloadStats {
 // Using Record instead of Set/Map for Immer compatibility
 interface ModelsStore {
   models: ModelInfo[];
+  localCleanupModel: ModelInfo | null;
   currentModel: string;
   downloadingModels: Record<string, true>;
   verifyingModels: Record<string, true>;
@@ -48,6 +82,7 @@ interface ModelsStore {
   setSuppressFailureToast: (suppress: boolean) => void;
   initialize: () => Promise<void>;
   loadModels: () => Promise<void>;
+  loadLocalCleanupModel: () => Promise<void>;
   loadCurrentModel: () => Promise<void>;
   rescanLocalModels: () => Promise<void>;
   selectModel: (modelId: string) => Promise<boolean>;
@@ -62,6 +97,7 @@ interface ModelsStore {
 
   // Internal setters
   setModels: (models: ModelInfo[]) => void;
+  setLocalCleanupModel: (model: ModelInfo | null) => void;
   setCurrentModel: (modelId: string) => void;
   setError: (error: string | null) => void;
   setLoading: (loading: boolean) => void;
@@ -70,6 +106,7 @@ interface ModelsStore {
 export const useModelStore = create<ModelsStore>()(
   subscribeWithSelector((set, get) => ({
     models: [],
+    localCleanupModel: null,
     currentModel: "",
     downloadingModels: {},
     verifyingModels: {},
@@ -88,17 +125,33 @@ export const useModelStore = create<ModelsStore>()(
     setSuppressFailureToast: (suppressFailureToast) =>
       set({ suppressFailureToast }),
     setModels: (models) => set({ models }),
+    setLocalCleanupModel: (localCleanupModel) => set({ localCleanupModel }),
     setCurrentModel: (currentModel) => set({ currentModel }),
     setError: (error) => set({ error }),
     setLoading: (loading) => set({ loading }),
 
+    loadLocalCleanupModel: async () => {
+      const cleanup = await fetchLocalCleanupModelInfo();
+      set(
+        produce((state) => {
+          state.localCleanupModel = cleanup;
+          if (cleanup?.is_downloading) {
+            state.downloadingModels[cleanup.id] = true;
+          }
+        }),
+      );
+    },
+
     loadModels: async () => {
       try {
-        const result = await commands.getAvailableModels();
+        const [result, cleanup] = await Promise.all([
+          commands.getAvailableModels(),
+          fetchLocalCleanupModelInfo(),
+        ]);
         if (result.status === "ok") {
-          set({ models: result.data, error: null });
+          set({ models: result.data, localCleanupModel: cleanup, error: null });
 
-          // Sync downloading state from backend
+          // Sync downloading state from backend (speech models + local cleanup model).
           set(
             produce((state) => {
               const backendDownloading: Record<string, true> = {};
@@ -107,6 +160,9 @@ export const useModelStore = create<ModelsStore>()(
                 .forEach((m) => {
                   backendDownloading[m.id] = true;
                 });
+              if (cleanup?.is_downloading) {
+                backendDownloading[cleanup.id] = true;
+              }
 
               // Merge: keep frontend state if downloading, add backend state
               Object.keys(backendDownloading).forEach((id) => {
@@ -123,7 +179,10 @@ export const useModelStore = create<ModelsStore>()(
             }),
           );
         } else {
-          set({ error: `Failed to load models: ${result.error}` });
+          set({
+            localCleanupModel: cleanup,
+            error: `Failed to load models: ${result.error}`,
+          });
         }
       } catch (err) {
         set({ error: `Failed to load models: ${err}` });
@@ -194,25 +253,37 @@ export const useModelStore = create<ModelsStore>()(
         const result = await commands.downloadModel(modelId);
         if (result.status !== "ok") {
           // Fallback cleanup in case the model-download-failed event was not received
-          // (e.g. listener not yet registered). The event handler is a no-op if it
-          // arrives after this cleanup since deleting missing keys is safe.
+          // (e.g. listener not yet registered). Record a failure cause if none was
+          // emitted so the UI shows an error + Try again instead of resetting silently.
           set(
             produce((state) => {
               delete state.downloadingModels[modelId];
+              delete state.verifyingModels[modelId];
               delete state.downloadProgress[modelId];
               delete state.downloadStats[modelId];
+              if (!state.downloadFailures[modelId]) {
+                state.downloadFailures[modelId] = "other";
+              }
+              if (!state.error) {
+                state.error = result.error;
+              }
             }),
           );
         }
         return result.status === "ok";
-      } catch {
+      } catch (err) {
         // model-download-failed event won't fire for JS exceptions (e.g. IPC error),
-        // so clean up state here to avoid a stuck progress spinner.
+        // so clean up state and record a failure cause here instead of resetting silently.
         set(
           produce((state) => {
             delete state.downloadingModels[modelId];
+            delete state.verifyingModels[modelId];
             delete state.downloadProgress[modelId];
             delete state.downloadStats[modelId];
+            if (!state.downloadFailures[modelId]) {
+              state.downloadFailures[modelId] = "other";
+            }
+            state.error = String(err);
           }),
         );
         return false;
@@ -264,7 +335,10 @@ export const useModelStore = create<ModelsStore>()(
     },
 
     getModelInfo: (modelId: string) => {
-      return get().models.find((model) => model.id === modelId);
+      const fromSpeech = get().models.find((model) => model.id === modelId);
+      if (fromSpeech) return fromSpeech;
+      const cleanup = get().localCleanupModel;
+      return cleanup?.id === modelId ? cleanup : undefined;
     },
 
     isModelDownloading: (modelId: string) => {
