@@ -120,7 +120,26 @@ export function formatDurationMinutes(
   endedAt: number | null,
 ): number | null {
   if (endedAt === null || endedAt < startedAt) return null;
-  return Math.max(1, Math.round((endedAt - startedAt) / 60));
+  const elapsedSecs = endedAt - startedAt;
+  if (elapsedSecs < 60) return 0;
+  return Math.max(1, Math.round(elapsedSecs / 60));
+}
+
+export function formatMeetingDateAndDuration(
+  dateLabel: string,
+  startedAt: number,
+  endedAt: number | null,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  const mins = formatDurationMinutes(startedAt, endedAt);
+  if (mins === null) return dateLabel;
+  if (mins === 0) {
+    return t("meetings.list.dateAndUnderOneMin", { date: dateLabel });
+  }
+  return t("meetings.list.dateAndDuration", {
+    date: dateLabel,
+    minutes: mins,
+  });
 }
 
 function StatusDot({ filled }: { filled: boolean }) {
@@ -244,14 +263,12 @@ export function MeetingsListSection({
               item.started_at,
               i18n.language,
             );
-            const mins = formatDurationMinutes(item.started_at, item.ended_at);
-            const fullMeta =
-              mins !== null
-                ? t("meetings.list.dateAndDuration", {
-                    date: dateLabel,
-                    minutes: mins,
-                  })
-                : dateLabel;
+            const fullMeta = formatMeetingDateAndDuration(
+              dateLabel,
+              item.started_at,
+              item.ended_at,
+              t,
+            );
             const suffix = fullMeta.startsWith(dateLabel)
               ? fullMeta.slice(dateLabel.length)
               : "";
@@ -765,17 +782,12 @@ export function MeetingsList({
       selectedMeeting.started_at,
       i18n.language,
     );
-    const detailMins = formatDurationMinutes(
+    const detailMeta = formatMeetingDateAndDuration(
+      detailDateLabel,
       selectedMeeting.started_at,
       selectedMeeting.ended_at,
+      t,
     );
-    const detailMeta =
-      detailMins !== null
-        ? t("meetings.list.dateAndDuration", {
-            date: detailDateLabel,
-            minutes: detailMins,
-          })
-        : detailDateLabel;
     const isDetailFinishing =
       detailNotes?.state === "running" ||
       Boolean(selectedMeeting.notes_finishing) ||

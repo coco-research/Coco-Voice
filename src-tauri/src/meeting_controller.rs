@@ -667,6 +667,41 @@ fn confirm_start_if_visible(
     }
 }
 
+/// Apply initial meeting title and attendees at start, following the priority order:
+/// 1. Matched calendar event title
+/// 2. Cleaned meeting window title (Zoom, native Teams, browser Teams, Google Meet)
+/// Returns `true` if title or attendees were updated.
+fn apply_start_title_and_attendees(
+    store: &crate::managers::meetings::MeetingsStore,
+    meeting: &MeetingController,
+    meeting_id: i64,
+    calendar_event: Option<&crate::calendar_upcoming::UpcomingEvent>,
+    window_title: Option<&str>,
+) -> bool {
+    let mut updated = false;
+    let calendar_title = calendar_event
+        .map(|ev| ev.title.trim())
+        .filter(|title| !title.is_empty());
+    let chosen_title = calendar_title.or_else(|| {
+        window_title
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+    });
+    if let Some(clean_title) = chosen_title {
+        let _ = store.rename_meeting(meeting_id, clean_title);
+        meeting.set_title(Some(clean_title.to_string()));
+        updated = true;
+    }
+    if let Some(event) = calendar_event {
+        if !event.attendee_display_names.is_empty() {
+            let _ = store.set_meeting_attendees(meeting_id, &event.attendee_display_names);
+            meeting.set_attendees(event.attendee_display_names.clone());
+            updated = true;
+        }
+    }
+    updated
+}
+
 fn confirm_meeting_start_inner(
     app: AppHandle,
     mic_only: bool,
@@ -674,6 +709,9 @@ fn confirm_meeting_start_inner(
     let meetings_visible = crate::settings::meetings_visible_on_this_host(
         crate::settings::get_settings(&app).meetings_enabled,
     );
+    // Snapshot any cached offer window title before transitioning into Recording
+    // (the background offer poll clears OfferRuntime.last once Recording starts).
+    let cached_window_title = crate::meetings::cached_offer_window_title(&app);
     let meeting = controller(&app);
     // Same lock a dictation hide holds across its state read and its hide.
     let mut status = overlay::with_meeting_pill_gate(|| {
@@ -697,25 +735,31 @@ fn confirm_meeting_start_inner(
     if let Some(meeting_id) = status.meeting_id {
         if let Ok(store) = crate::managers::meetings::MeetingsStore::open_app(&app) {
             apply_pending_template(&meeting, &store, meeting_id);
-        } else {
-            let _ = meeting.take_pending_template_id();
-        }
-        if let Some(calendar) = app.try_state::<crate::calendar_commands::CalendarState>() {
-            if let Some(event) = calendar.take_started_for_notes() {
-                if let Ok(store) = crate::managers::meetings::MeetingsStore::open_app(&app) {
-                    let clean_title = event.title.trim();
-                    if !clean_title.is_empty() {
-                        let _ = store.rename_meeting(meeting_id, clean_title);
-                        meeting.set_title(Some(clean_title.to_string()));
-                    }
-                    if !event.attendee_display_names.is_empty() {
-                        let _ =
-                            store.set_meeting_attendees(meeting_id, &event.attendee_display_names);
-                        meeting.set_attendees(event.attendee_display_names.clone());
-                    }
-                }
+            let calendar_event = app
+                .try_state::<crate::calendar_commands::CalendarState>()
+                .and_then(|calendar| calendar.take_started_for_notes());
+            let has_calendar_title = calendar_event
+                .as_ref()
+                .is_some_and(|ev| !ev.title.trim().is_empty());
+            let window_title = if has_calendar_title {
+                None
+            } else {
+                cached_window_title.or_else(crate::meetings::detect_live_window_title)
+            };
+            if apply_start_title_and_attendees(
+                &store,
+                &meeting,
+                meeting_id,
+                calendar_event.as_ref(),
+                window_title.as_deref(),
+            ) {
                 status = meeting.status();
                 emit_status(&app, status.clone());
+            }
+        } else {
+            let _ = meeting.take_pending_template_id();
+            if let Some(calendar) = app.try_state::<crate::calendar_commands::CalendarState>() {
+                let _ = calendar.take_started_for_notes();
             }
         }
         crate::meeting_pipeline::start_rolling_if_managed(&app, meeting_id);
@@ -1457,5 +1501,57 @@ mod tests {
             *seen.lock().unwrap(),
             vec![MeetingState::Stopping, MeetingState::Idle]
         );
+    }
+
+    #[test]
+    fn start_title_priority_uses_calendar_then_cleaned_window_title_and_persists_in_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::managers::meetings::MeetingsStore::open(dir.path()).unwrap();
+
+        // 1. No calendar event + cleaned window title -> saved meeting immediately gets window title.
+        let ctrl1 = MeetingController::default();
+        let id1 = store.start_meeting("Meeting", "parakeet").unwrap();
+        assert!(apply_start_title_and_attendees(
+            &store,
+            &ctrl1,
+            id1,
+            None,
+            Some("Q4 Architecture Review"),
+        ));
+        assert_eq!(store.meeting(id1).unwrap().title, "Q4 Architecture Review");
+        assert_eq!(
+            ctrl1.status().title.as_deref(),
+            Some("Q4 Architecture Review")
+        );
+
+        // 2. Matched calendar event outranks window title and sets attendees.
+        let ctrl2 = MeetingController::default();
+        let id2 = store.start_meeting("Meeting", "parakeet").unwrap();
+        let upcoming = crate::calendar_upcoming::UpcomingEvent {
+            title: "Executive Weekly".to_string(),
+            start: 1_700_000_000,
+            end: 1_700_003_600,
+            calendar_name: "Personal".to_string(),
+            attendee_display_names: vec!["Sam".to_string()],
+        };
+        assert!(apply_start_title_and_attendees(
+            &store,
+            &ctrl2,
+            id2,
+            Some(&upcoming),
+            Some("Fallback Window Title"),
+        ));
+        assert_eq!(store.meeting(id2).unwrap().title, "Executive Weekly");
+        assert_eq!(ctrl2.status().title.as_deref(), Some("Executive Weekly"));
+        assert_eq!(ctrl2.status().attendees, vec!["Sam".to_string()]);
+
+        // 3. Neither calendar nor window title -> leaves default untouched.
+        let ctrl3 = MeetingController::default();
+        let id3 = store.start_meeting("Meeting", "parakeet").unwrap();
+        assert!(!apply_start_title_and_attendees(
+            &store, &ctrl3, id3, None, None
+        ));
+        assert_eq!(store.meeting(id3).unwrap().title, "Meeting");
+        assert_eq!(ctrl3.status().title, None);
     }
 }
