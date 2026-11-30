@@ -641,7 +641,7 @@ mod tests {
                 home(),
             ],
             vec![
-                ev("w1", "Quarterly Roadmap", 1000, 2800, &["Rijul", "Priya"]),
+                ev("w1", "Quarterly Roadmap", 1000, 2800, &["Jordan", "Priya"]),
                 ev("w2", "Executive Sync", 1000, 2800, &["Dana"]),
                 ev("h", "Dentist", 1000, 2800, &[]),
             ],
@@ -705,7 +705,7 @@ mod tests {
         assert_eq!(rows_after[0].title, "Quarterly Roadmap");
         assert_eq!(
             rows_after[0].attendee_display_names,
-            vec!["Rijul".to_string(), "Priya".to_string()]
+            vec!["Jordan".to_string(), "Priya".to_string()]
         );
         assert_eq!(*src.asked.lock().unwrap(), vec!["w1".to_string()]);
 
@@ -723,7 +723,7 @@ mod tests {
         assert_eq!(active_after.title, "Quarterly Roadmap");
         assert_eq!(
             active_after.attendee_display_names,
-            vec!["Rijul".to_string(), "Priya".to_string()]
+            vec!["Jordan".to_string(), "Priya".to_string()]
         );
         assert!(
             !src.asked.lock().unwrap().contains(&"w2".to_string()),

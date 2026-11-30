@@ -174,27 +174,6 @@ impl CalendarState {
         )
     }
 
-    /// Look up the calendar event running now (`±5 min`, nearest start) across the
-    /// user's allowed selected calendars. Never reads unselected or un-opted-in work calendars.
-    pub fn match_active_event_now(&self, app: &AppHandle) -> Option<UpcomingEvent> {
-        let cfg = settings::get_settings(app);
-        if cfg.selected_calendars.is_empty() {
-            return None;
-        }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
-        self.active_event(
-            &cfg.selected_calendars,
-            &cfg.blocked_work_calendars,
-            &cfg.allowed_work_calendars,
-            now,
-        )
-        .ok()
-        .flatten()
-    }
-
     fn set_work_opt_in(
         &self,
         id: &str,
