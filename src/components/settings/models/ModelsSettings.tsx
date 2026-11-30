@@ -440,7 +440,10 @@ export const ModelsSettings: React.FC = () => {
                     status !== "downloading" &&
                     status !== "verifying" &&
                     status !== "extracting" ? (
-                      <p role="alert" className="mt-1 text-xs text-red-400">
+                      <p
+                        role="alert"
+                        className="mt-1 text-xs text-red-600 dark:text-red-400"
+                      >
                         {formatDownloadFailure(failure, t)}
                       </p>
                     ) : null}
@@ -491,7 +494,7 @@ export const ModelsSettings: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => void handleModelDownload(model.id)}
-                        className="rounded-lg border border-red-500/40 px-2.5 py-1 text-xs font-semibold text-red-400 cursor-pointer hover:bg-red-500/10"
+                        className="rounded-lg border border-red-500/40 px-2.5 py-1 text-xs font-semibold text-red-600 dark:text-red-400 cursor-pointer hover:bg-red-500/10"
                       >
                         {t("v022.models.tryAgainButton", "Try again")}
                       </button>
@@ -545,7 +548,10 @@ export const ModelsSettings: React.FC = () => {
               cleanupStatus !== "downloading" &&
               cleanupStatus !== "verifying" &&
               cleanupStatus !== "extracting" ? (
-                <p role="alert" className="mt-1 text-xs text-red-400">
+                <p
+                  role="alert"
+                  className="mt-1 text-xs text-red-600 dark:text-red-400"
+                >
                   {formatDownloadFailure(cleanupFailure, t)}
                 </p>
               ) : null}
@@ -580,23 +586,11 @@ export const ModelsSettings: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void handleModelDownload(localCleanupModel.id)}
-                  className="rounded-lg border border-red-500/40 px-2.5 py-1 text-xs font-semibold text-red-400 cursor-pointer hover:bg-red-500/10"
+                  className="rounded-lg border border-red-500/40 px-2.5 py-1 text-xs font-semibold text-red-600 dark:text-red-400 cursor-pointer hover:bg-red-500/10"
                 >
                   {t("v022.models.tryAgainButton", "Try again")}
                 </button>
-              ) : !localCleanupModel || !localCleanupModel.is_downloaded ? (
-                <button
-                  type="button"
-                  disabled={!localCleanupModel}
-                  onClick={() =>
-                    localCleanupModel &&
-                    void handleModelDownload(localCleanupModel.id)
-                  }
-                  className="rounded-lg border border-mid-gray/40 px-2.5 py-1 text-xs font-semibold text-text cursor-pointer hover:bg-mid-gray/10 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {t("v022.models.downloadButton", "Download")}
-                </button>
-              ) : (
+              ) : localCleanupModel && cleanupStatus === "available" ? (
                 <>
                   <button
                     type="button"
@@ -616,6 +610,18 @@ export const ModelsSettings: React.FC = () => {
                     {t("v022.models.deleteButton", "Delete")}
                   </button>
                 </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!localCleanupModel}
+                  onClick={() =>
+                    localCleanupModel &&
+                    void handleModelDownload(localCleanupModel.id)
+                  }
+                  className="rounded-lg border border-mid-gray/40 px-2.5 py-1 text-xs font-semibold text-text cursor-pointer hover:bg-mid-gray/10 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {t("v022.models.downloadButton", "Download")}
+                </button>
               )}
             </div>
           </div>

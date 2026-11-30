@@ -268,7 +268,7 @@ export const LocalLlmModelRow: React.FC<{ modelId: string }> = ({
           <p
             role="alert"
             data-testid="local-llm-download-error"
-            className="text-xs text-red-400"
+            className="text-xs text-red-600 dark:text-red-400"
           >
             {formatDownloadFailure(failure, t)}
           </p>

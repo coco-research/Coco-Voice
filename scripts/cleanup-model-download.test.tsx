@@ -363,10 +363,12 @@ describe("B1: cleanup model download & failure/retry on Models and Local rows (#
       failedHtml.indexOf('data-testid="local-cleanup-models-section"'),
     );
     expect(failedSlice).toContain('role="alert"');
+    expect(failedSlice).toContain("text-red-600 dark:text-red-400");
     expect(failedSlice).toContain("Download failed: check your connection.");
     expect(failedSlice).toContain(">Try again</button>");
 
-    // 4. Downloaded & inactive -> Use + Delete; Downloaded & active -> In use.
+    // 4. Downloaded & inactive -> Use + Delete, never Download (T-c: getModelStatus sees localCleanupModel);
+    //    Downloaded & active -> In use.
     const downloadedModel = {
       ...QWEN_CLEANUP_UNDOWNLOADED,
       is_downloaded: true,
@@ -392,6 +394,8 @@ describe("B1: cleanup model download & failure/retry on Models and Local rows (#
     );
     expect(downloadedSlice).toContain(">Use</button>");
     expect(downloadedSlice).toContain(">Delete</button>");
+    expect(downloadedSlice).not.toContain(">Download</button>");
+    expect(downloadedSlice).not.toContain('data-testid="cleanup-model-in-use"');
 
     const inUseHtml = withStores(
       {
@@ -457,6 +461,7 @@ describe("B1: cleanup model download & failure/retry on Models and Local rows (#
       expect(retryCalls).toEqual([DEFAULT_CLEANUP_ID]);
       expect(html).toContain('data-testid="local-llm-download-error"');
       expect(html).toContain('role="alert"');
+      expect(html).toContain("text-red-600 dark:text-red-400");
       expect(html).toContain(expectedCopy);
       expect(html).toContain('data-testid="local-llm-retry-button"');
       expect(html).toContain("Try again");
@@ -528,5 +533,174 @@ describe("B1: cleanup model download & failure/retry on Models and Local rows (#
       Object.assign(useModelStore.getInitialState(), prev);
       useModelStore.setState(prev);
     }
+  });
+
+  test("T-a: missing configured local model id falls back to default Qwen3-4B", async () => {
+    const i18n = await makeI18n();
+    const queriedIds: string[] = [];
+    mockGetModelInfoImpl = async (id) => {
+      queriedIds.push(id);
+      return {
+        status: "ok",
+        data:
+          id === LOCAL_LLM_DEFAULT_MODEL_ID ? QWEN_CLEANUP_UNDOWNLOADED : null,
+      };
+    };
+
+    const prevSettings = { ...useSettingsStore.getState() };
+    const prevModels = { ...useModelStore.getState() };
+    try {
+      const nextSettings = {
+        isLoading: false,
+        settings: {
+          ...(prevSettings.settings ?? {}),
+          post_process_enabled: false,
+          post_process_provider_id: "local_llm",
+          post_process_models: { local_llm: "missing/custom-model.gguf" },
+        } as never,
+      };
+      Object.assign(useSettingsStore.getInitialState(), nextSettings);
+      useSettingsStore.setState(nextSettings);
+      useModelStore.setState({
+        loading: false,
+        models: [],
+        localCleanupModel: null,
+        downloadingModels: {},
+        downloadProgress: {},
+        downloadFailures: {},
+      });
+
+      await useModelStore.getState().loadModels();
+      expect(queriedIds).toEqual([
+        "missing/custom-model.gguf",
+        LOCAL_LLM_DEFAULT_MODEL_ID,
+      ]);
+      expect(useModelStore.getState().localCleanupModel?.id).toBe(
+        LOCAL_LLM_DEFAULT_MODEL_ID,
+      );
+
+      Object.assign(useModelStore.getInitialState(), useModelStore.getState());
+      const html = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ModelsSettings />
+        </I18nextProvider>,
+      );
+      const cleanupSlice = html.slice(
+        html.indexOf('data-testid="local-cleanup-models-section"'),
+      );
+      expect(cleanupSlice).toContain("Qwen3 4B (Local LLM)");
+      expect(cleanupSlice).toContain(">Download</button>");
+      expect(cleanupSlice).not.toMatch(/<button[^>]*\sdisabled(?:=""|\s|>)/);
+    } finally {
+      Object.assign(useSettingsStore.getInitialState(), prevSettings);
+      useSettingsStore.setState(prevSettings);
+      Object.assign(useModelStore.getInitialState(), prevModels);
+      useModelStore.setState(prevModels);
+    }
+  });
+
+  test("T-b: loadModels with cleanup model is_downloading=true shows progress instead of Download", async () => {
+    const i18n = await makeI18n();
+    const inFlightCleanup: ModelInfo = {
+      ...QWEN_CLEANUP_UNDOWNLOADED,
+      is_downloaded: false,
+      is_downloading: true,
+    };
+    mockGetModelInfoImpl = async (id) => ({
+      status: "ok",
+      data: id === LOCAL_LLM_DEFAULT_MODEL_ID ? inFlightCleanup : null,
+    });
+
+    const prevSettings = { ...useSettingsStore.getState() };
+    const prevModels = { ...useModelStore.getState() };
+    try {
+      const nextSettings = {
+        isLoading: false,
+        settings: {
+          ...(prevSettings.settings ?? {}),
+          post_process_enabled: false,
+          post_process_provider_id: "local_llm",
+          post_process_models: { local_llm: LOCAL_LLM_DEFAULT_MODEL_ID },
+        } as never,
+      };
+      Object.assign(useSettingsStore.getInitialState(), nextSettings);
+      useSettingsStore.setState(nextSettings);
+      // Simulate reopening the app mid-download: frontend downloadingModels starts empty.
+      useModelStore.setState({
+        loading: false,
+        models: [],
+        localCleanupModel: null,
+        downloadingModels: {},
+        verifyingModels: {},
+        extractingModels: {},
+        downloadProgress: {},
+        downloadFailures: {},
+      });
+
+      await useModelStore.getState().loadModels();
+      expect(
+        useModelStore.getState().downloadingModels[LOCAL_LLM_DEFAULT_MODEL_ID],
+      ).toBe(true);
+
+      Object.assign(useModelStore.getInitialState(), useModelStore.getState());
+      const modelsHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ModelsSettings />
+        </I18nextProvider>,
+      );
+      const cleanupSlice = modelsHtml.slice(
+        modelsHtml.indexOf('data-testid="local-cleanup-models-section"'),
+      );
+      expect(cleanupSlice).toContain("0%");
+      expect(cleanupSlice).toContain(">Cancel</button>");
+      expect(cleanupSlice).not.toContain(">Download</button>");
+
+      const localRowHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <LocalLlmModelRow modelId={LOCAL_LLM_DEFAULT_MODEL_ID} />
+        </I18nextProvider>,
+      );
+      expect(localRowHtml).toContain("Downloading");
+      expect(localRowHtml).toContain(">Cancel</button>");
+      expect(localRowHtml).not.toContain(">Download</button>");
+    } finally {
+      Object.assign(useSettingsStore.getInitialState(), prevSettings);
+      useSettingsStore.setState(prevSettings);
+      Object.assign(useModelStore.getInitialState(), prevModels);
+      useModelStore.setState(prevModels);
+    }
+  });
+
+  test("T-c: downloaded Qwen3-4B not in use shows Use (never Download) because getModelStatus tracks localCleanupModel", async () => {
+    const i18n = await makeI18n();
+    const downloadedCleanup: ModelInfo = {
+      ...QWEN_CLEANUP_UNDOWNLOADED,
+      is_downloaded: true,
+      is_downloading: false,
+    };
+    const html = withStores(
+      {
+        post_process_enabled: false,
+        post_process_provider_id: "apple_intelligence",
+      },
+      {
+        models: SPEECH_ONLY_MODELS,
+        localCleanupModel: downloadedCleanup,
+        currentModel: SPEECH_ONLY_MODELS[0].id,
+      },
+      () =>
+        renderToStaticMarkup(
+          <I18nextProvider i18n={i18n}>
+            <ModelsSettings />
+          </I18nextProvider>,
+        ),
+    );
+    const cleanupSlice = html.slice(
+      html.indexOf('data-testid="local-cleanup-models-section"'),
+    );
+    expect(cleanupSlice).toContain(">Use</button>");
+    expect(cleanupSlice).toContain(">Delete</button>");
+    expect(cleanupSlice).not.toContain(">Download</button>");
+    expect(cleanupSlice).not.toContain('data-testid="cleanup-model-in-use"');
   });
 });
