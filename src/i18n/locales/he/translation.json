@@ -1276,7 +1276,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "נבחרו {{count}}.",
-      "blockedWorkMarked": "סימנת זאת כעבודה: לעולם לא נקרא"
+      "blockedWorkMarked": "סימנת זאת כעבודה: לעולם לא נקרא",
+      "useWorkCalendarForNames": "השתמש ביומן עבודה זה לשמות פגישות",
+      "workOptInOnNote": "{{account}} · הקריאה נשארת ב-Mac זה",
+      "workOptInOffNote": "{{account}} · חסום כברירת מחדל עד להפעלה"
     },
     "files": {
       "chooseFolder": "בחירת תיקייה",

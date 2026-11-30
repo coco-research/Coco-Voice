@@ -716,6 +716,9 @@ pub struct AppSettings {
     #[cfg(feature = "meetings")]
     #[serde(default)]
     pub blocked_work_calendars: Vec<String>,
+    #[cfg(feature = "meetings")]
+    #[serde(default)]
+    pub allowed_work_calendars: Vec<String>,
 }
 
 fn default_model() -> String {
@@ -1491,6 +1494,8 @@ pub fn get_default_settings() -> AppSettings {
         selected_calendars: Vec::new(),
         #[cfg(feature = "meetings")]
         blocked_work_calendars: Vec::new(),
+        #[cfg(feature = "meetings")]
+        allowed_work_calendars: Vec::new(),
     }
 }
 

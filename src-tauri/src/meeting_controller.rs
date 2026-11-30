@@ -702,6 +702,86 @@ fn apply_start_title_and_attendees(
     updated
 }
 
+/// Resolve initial title and attendees for a starting meeting from the calendar state
+/// (explicit Coming up pick first, then an active event running now ± 5 min across
+/// selected allowed calendars) and fall back to the cleaned meeting window title.
+#[allow(clippy::too_many_arguments)]
+fn apply_start_metadata_from_calendar_and_window<F>(
+    store: &crate::managers::meetings::MeetingsStore,
+    meeting: &MeetingController,
+    meeting_id: i64,
+    calendar: Option<&crate::calendar_commands::CalendarState>,
+    selected_calendars: &[String],
+    blocked_work_calendars: &[String],
+    allowed_work_calendars: &[String],
+    now_secs: i64,
+    window_title_fallback: F,
+) -> bool
+where
+    F: FnOnce() -> Option<String>,
+{
+    let calendar_event = calendar.and_then(|state| {
+        state.take_started_for_notes().or_else(|| {
+            if selected_calendars.is_empty() {
+                None
+            } else {
+                state
+                    .active_event(
+                        selected_calendars,
+                        blocked_work_calendars,
+                        allowed_work_calendars,
+                        now_secs,
+                    )
+                    .ok()
+                    .flatten()
+            }
+        })
+    });
+    let has_calendar_title = calendar_event
+        .as_ref()
+        .is_some_and(|ev| !ev.title.trim().is_empty());
+    let window_title = if has_calendar_title {
+        None
+    } else {
+        window_title_fallback()
+    };
+    apply_start_title_and_attendees(
+        store,
+        meeting,
+        meeting_id,
+        calendar_event.as_ref(),
+        window_title.as_deref(),
+    )
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn apply_started_calendar_to_active_meeting(app: AppHandle) -> MeetingStatus {
+    let meeting = controller(&app);
+    if meeting.state().pill_visible() {
+        if let Some(meeting_id) = meeting.meeting_id() {
+            if let Some(calendar) = app.try_state::<crate::calendar_commands::CalendarState>() {
+                if let Some(event) = calendar.take_started_for_notes() {
+                    if let Ok(store) = crate::managers::meetings::MeetingsStore::open_app(&app) {
+                        if apply_start_title_and_attendees(
+                            &store,
+                            &meeting,
+                            meeting_id,
+                            Some(&event),
+                            None,
+                        ) {
+                            let status = meeting.status();
+                            emit_status(&app, status.clone());
+                            return status;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    meeting.status()
+}
+
 fn confirm_meeting_start_inner(
     app: AppHandle,
     mic_only: bool,
@@ -735,23 +815,22 @@ fn confirm_meeting_start_inner(
     if let Some(meeting_id) = status.meeting_id {
         if let Ok(store) = crate::managers::meetings::MeetingsStore::open_app(&app) {
             apply_pending_template(&meeting, &store, meeting_id);
-            let calendar_event = app
-                .try_state::<crate::calendar_commands::CalendarState>()
-                .and_then(|calendar| calendar.take_started_for_notes());
-            let has_calendar_title = calendar_event
-                .as_ref()
-                .is_some_and(|ev| !ev.title.trim().is_empty());
-            let window_title = if has_calendar_title {
-                None
-            } else {
-                cached_window_title.or_else(crate::meetings::detect_live_window_title)
-            };
-            if apply_start_title_and_attendees(
+            let cfg = crate::settings::get_settings(&app);
+            let now_secs = SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let calendar_state = app.try_state::<crate::calendar_commands::CalendarState>();
+            if apply_start_metadata_from_calendar_and_window(
                 &store,
                 &meeting,
                 meeting_id,
-                calendar_event.as_ref(),
-                window_title.as_deref(),
+                calendar_state.as_deref(),
+                &cfg.selected_calendars,
+                &cfg.blocked_work_calendars,
+                &cfg.allowed_work_calendars,
+                now_secs,
+                || cached_window_title.or_else(crate::meetings::detect_live_window_title),
             ) {
                 status = meeting.status();
                 emit_status(&app, status.clone());
@@ -1500,6 +1579,159 @@ mod tests {
         assert_eq!(
             *seen.lock().unwrap(),
             vec![MeetingState::Stopping, MeetingState::Idle]
+        );
+    }
+
+    #[test]
+    fn apply_calendar_event_in_store_updates_active_meeting_after_start() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = crate::managers::meetings::MeetingsStore::open(dir.path())
+            .expect("open meetings store");
+        let meeting_id = store
+            .start_meeting("Meeting", "parakeet")
+            .expect("create meeting");
+        let (ctrl, _) = controller_with_fake();
+        ctrl.open_consent();
+        let started = ctrl.confirm_start().unwrap();
+        assert_eq!(started.state, MeetingState::Recording);
+        assert!(started.title.is_none());
+
+        let event = crate::calendar_upcoming::UpcomingEvent {
+            title: "Q4 Architecture Review".to_string(),
+            start: 1_800_000_000,
+            end: 1_800_001_800,
+            calendar_name: "[Test] Work Exchange".to_string(),
+            attendee_display_names: vec!["Jordan".to_string(), "Priya".to_string()],
+        };
+        assert!(apply_start_title_and_attendees(
+            &store,
+            &ctrl,
+            meeting_id,
+            Some(&event),
+            None,
+        ));
+        let updated = ctrl.status();
+        assert_eq!(updated.title.as_deref(), Some("Q4 Architecture Review"));
+        assert_eq!(
+            updated.attendees,
+            vec!["Jordan".to_string(), "Priya".to_string()]
+        );
+
+        let saved = store.meeting(meeting_id).expect("load saved meeting");
+        assert_eq!(saved.title, "Q4 Architecture Review");
+        let attendees = store
+            .meeting_attendees(meeting_id)
+            .expect("load saved attendees");
+        assert_eq!(attendees, vec!["Jordan".to_string(), "Priya".to_string()]);
+    }
+
+    #[test]
+    fn auto_detected_start_without_coming_up_matches_active_calendar_event_and_sets_attendees() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = crate::managers::meetings::MeetingsStore::open(dir.path())
+            .expect("open meetings store");
+        let now = 1_800_000_000;
+        let fixture_json = serde_json::json!({
+            "calendars": [
+                { "id": "t-personal", "title": "[Test] Product syncs", "account": "Local", "source": "Local" },
+                { "id": "t-work", "title": "[Test] Work Exchange", "account": "Exchange", "source": "Exchange" }
+            ],
+            "events": [
+                {
+                    "calendar_id": "t-personal",
+                    "title": "Weekly Design Review",
+                    "start": now - 60,
+                    "end": now + 1740,
+                    "attendee_display_names": ["Jordan", "Priya"]
+                },
+                {
+                    "calendar_id": "t-work",
+                    "title": "Client Architecture Sync",
+                    "start": now + 120,
+                    "end": now + 1920,
+                    "attendee_display_names": ["Sam", "Taylor"]
+                }
+            ]
+        })
+        .to_string();
+
+        // 1. Auto-detected start (no Coming up pick): selected non-work calendar with
+        //    running event names the meeting and sets attendees, outranking window fallback.
+        let src1 = crate::calendar_upcoming::FixtureCalendarSource::from_json(&fixture_json)
+            .expect("fixture json");
+        let cal1 = crate::calendar_commands::CalendarState::with_policy(Box::new(src1), true);
+        let (ctrl1, _) = controller_with_fake();
+        let id1 = store.start_meeting("Meeting", "parakeet").unwrap();
+        assert!(apply_start_metadata_from_calendar_and_window(
+            &store,
+            &ctrl1,
+            id1,
+            Some(&cal1),
+            &["t-personal".to_string()],
+            &[],
+            &[],
+            now,
+            || Some("Window Fallback".to_string()),
+        ));
+        assert_eq!(store.meeting(id1).unwrap().title, "Weekly Design Review");
+        assert_eq!(
+            ctrl1.status().title.as_deref(),
+            Some("Weekly Design Review")
+        );
+        assert_eq!(
+            store.meeting_attendees(id1).unwrap(),
+            vec!["Jordan".to_string(), "Priya".to_string()]
+        );
+        assert_eq!(
+            ctrl1.status().attendees,
+            vec!["Jordan".to_string(), "Priya".to_string()]
+        );
+
+        // 2. Un-opted-in work calendar is NOT read even if listed in selected_calendars;
+        //    falls back to cleaned window title with no attendees.
+        let src2 = crate::calendar_upcoming::FixtureCalendarSource::from_json(&fixture_json)
+            .expect("fixture json");
+        let cal2 = crate::calendar_commands::CalendarState::with_policy(Box::new(src2), true);
+        let (ctrl2, _) = controller_with_fake();
+        let id2 = store.start_meeting("Meeting", "parakeet").unwrap();
+        assert!(apply_start_metadata_from_calendar_and_window(
+            &store,
+            &ctrl2,
+            id2,
+            Some(&cal2),
+            &["t-work".to_string()],
+            &[],
+            &[],
+            now,
+            || Some("Window Fallback".to_string()),
+        ));
+        assert_eq!(store.meeting(id2).unwrap().title, "Window Fallback");
+        assert!(store.meeting_attendees(id2).unwrap().is_empty());
+
+        // 3. Opted-in work calendar matches active event (+2 min) and sets title + attendees.
+        let src3 = crate::calendar_upcoming::FixtureCalendarSource::from_json(&fixture_json)
+            .expect("fixture json");
+        let cal3 = crate::calendar_commands::CalendarState::with_policy(Box::new(src3), true);
+        let (ctrl3, _) = controller_with_fake();
+        let id3 = store.start_meeting("Meeting", "parakeet").unwrap();
+        assert!(apply_start_metadata_from_calendar_and_window(
+            &store,
+            &ctrl3,
+            id3,
+            Some(&cal3),
+            &["t-work".to_string()],
+            &[],
+            &["t-work".to_string()],
+            now,
+            || Some("Window Fallback".to_string()),
+        ));
+        assert_eq!(
+            store.meeting(id3).unwrap().title,
+            "Client Architecture Sync"
+        );
+        assert_eq!(
+            store.meeting_attendees(id3).unwrap(),
+            vec!["Sam".to_string(), "Taylor".to_string()]
         );
     }
 

@@ -1276,7 +1276,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "Обрано: {{count}}.",
-      "blockedWorkMarked": "Позначено як робочий: ніколи не читається"
+      "blockedWorkMarked": "Позначено як робочий: ніколи не читається",
+      "useWorkCalendarForNames": "Використовувати цей робочий календар для назв зустрічей",
+      "workOptInOnNote": "{{account}} · Читання залишається на цьому Mac",
+      "workOptInOffNote": "{{account}} · Заблоковано за замовчуванням до ввімкнення"
     },
     "files": {
       "chooseFolder": "Вибрати папку",

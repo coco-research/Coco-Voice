@@ -1276,7 +1276,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "{{count}} valda.",
-      "blockedWorkMarked": "Markerad som arbete: läses aldrig"
+      "blockedWorkMarked": "Markerad som arbete: läses aldrig",
+      "useWorkCalendarForNames": "Använd denna arbetskalender för mötesnamn",
+      "workOptInOnNote": "{{account}} · Läsning stannar på denna Mac",
+      "workOptInOffNote": "{{account}} · Blockerad som standard tills den slås på"
     },
     "files": {
       "chooseFolder": "Välj mapp",

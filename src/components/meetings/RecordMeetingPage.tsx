@@ -452,6 +452,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
         <UpcomingMeetings
           mode="page"
           startedKey={startedUpcomingKey}
+          closeOnUnmount={false}
           onOpenConsent={onOpenConsent}
           onStartNotes={onStartUpcoming}
           onBack={onCloseComingUp}
@@ -630,6 +631,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
           <UpcomingMeetings
             mode="card"
             startedKey={startedUpcomingKey}
+            closeOnUnmount={false}
             onOpenConsent={onOpenConsent}
             onStartNotes={onStartUpcoming}
             onOpenView={onOpenComingUp}
@@ -939,6 +941,7 @@ export const RecordMeetingPage: React.FC = () => {
     return () => {
       cancelled = true;
       flushNotepad();
+      void commands.closeUpcomingMeetings();
       for (const u of unlisteners) u();
     };
   }, [flushNotepad, refreshMeetingData, resetFinishedSessionState]);
@@ -1007,11 +1010,25 @@ export const RecordMeetingPage: React.FC = () => {
     pendingUpcomingRef.current = null;
     if (!pending) return;
     setStartedUpcomingKey(upcomingEventKey(pending));
-    void commands.keepUpcomingForNotes(
-      pending.start,
-      pending.title,
-      pending.calendar_name,
-    );
+    if (pending.title.trim()) {
+      setMeetingTitle(pending.title.trim());
+    }
+    void commands
+      .keepUpcomingForNotes(pending.start, pending.title, pending.calendar_name)
+      .then((kept) => {
+        if (
+          kept.status === "ok" &&
+          kept.data &&
+          typeof commands.applyStartedCalendarToActiveMeeting === "function"
+        ) {
+          void commands.applyStartedCalendarToActiveMeeting().then((res) => {
+            if (res.status === "ok" && res.data) {
+              setStatus(res.data);
+              if (res.data.title) setMeetingTitle(res.data.title);
+            }
+          });
+        }
+      });
   };
 
   return (
@@ -1070,6 +1087,7 @@ export const RecordMeetingPage: React.FC = () => {
         setStartRefusal(null);
         void commands.confirmMeetingStart().then((res) => {
           if (res.status === "ok") {
+            if (res.data.title) setMeetingTitle(res.data.title);
             commitPendingUpcoming();
             setStartRefusal(null);
             setKeepFinishedSession(true);
@@ -1084,6 +1102,7 @@ export const RecordMeetingPage: React.FC = () => {
         setConsentOpen(false);
         void commands.confirmMeetingStartMicOnly().then((res) => {
           if (res.status === "ok") {
+            if (res.data.title) setMeetingTitle(res.data.title);
             commitPendingUpcoming();
             setStartRefusal(null);
             setKeepFinishedSession(true);
