@@ -260,23 +260,11 @@ export const LocalLlmModelRow: React.FC<{ modelId: string }> = ({
       title={t("settings.postProcessing.api.localLlm.title")}
       description={t("settings.postProcessing.api.localLlm.description")}
       descriptionMode="tooltip"
-      layout="horizontal"
+      layout={showFailure ? "stacked" : "horizontal"}
       grouped={true}
     >
-      <div className="flex flex-col items-end gap-1">
-        <div className="flex items-center gap-2">
-          {progressBar}
-          {!showFailure && (
-            <span className="text-sm text-text/70 whitespace-nowrap">
-              <span aria-live="polite">{livePhrase}</span>
-              {percentSuffix !== "" && (
-                <span aria-hidden="true">{percentSuffix}</span>
-              )}
-            </span>
-          )}
-          {modelAction}
-        </div>
-        {showFailure && failure && (
+      {showFailure && failure ? (
+        <div className="flex items-center justify-between gap-3">
           <p
             role="alert"
             data-testid="local-llm-download-error"
@@ -284,8 +272,20 @@ export const LocalLlmModelRow: React.FC<{ modelId: string }> = ({
           >
             {formatDownloadFailure(failure, t)}
           </p>
-        )}
-      </div>
+          <div className="shrink-0">{modelAction}</div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2">
+          {progressBar}
+          <span className="text-sm text-text/70 whitespace-nowrap">
+            <span aria-live="polite">{livePhrase}</span>
+            {percentSuffix !== "" && (
+              <span aria-hidden="true">{percentSuffix}</span>
+            )}
+          </span>
+          {modelAction}
+        </div>
+      )}
     </SettingContainer>
   );
 };
