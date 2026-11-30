@@ -132,6 +132,24 @@ impl<G: NotesGenerator> NotesGenerator for GuidedGen<'_, G> {
         self.inner.context_window()
     }
 
+    fn extra_prompt_tokens(&self) -> usize {
+        let mut suffix = String::new();
+        if !self.custom_words.is_empty() {
+            suffix.push_str("\nPreferred spelling of meeting terms and names: ");
+            suffix.push_str(&self.custom_words.join(", "));
+            suffix.push('\n');
+        }
+        if let Some(extra) = self.extra_instructions.as_deref() {
+            suffix.push_str(
+                "\nUser template instructions (keep strict [S<id>] citations; never invent decisions or owners):\n",
+            );
+            suffix.push_str(extra);
+            suffix.push('\n');
+        }
+        crate::meeting_notes_pieces::estimate_tokens(&suffix)
+            .saturating_add(self.inner.extra_prompt_tokens())
+    }
+
     fn generate(&mut self, prompt: &str) -> Result<String> {
         if self.custom_words.is_empty() && self.extra_instructions.is_none() {
             return self.inner.generate(prompt);
@@ -179,10 +197,29 @@ pub fn run_notes_with_quality_and_words<G: NotesGenerator>(
     custom_words: &[String],
     generator: &mut G,
 ) -> Result<NotesQualityReport> {
+    run_notes_with_quality_and_words_with_progress(
+        store,
+        meeting_id,
+        template_body,
+        custom_words,
+        generator,
+        &mut |_| {},
+    )
+}
+
+pub fn run_notes_with_quality_and_words_with_progress<G: NotesGenerator>(
+    store: &MeetingsStore,
+    meeting_id: i64,
+    template_body: Option<&str>,
+    custom_words: &[String],
+    generator: &mut G,
+    on_progress: &mut dyn FnMut(crate::meeting_notes_runner::NotesProgress),
+) -> Result<NotesQualityReport> {
     let started = Instant::now();
     let mut first_ms = None;
-    let mut on_prog = |_| {
+    let mut on_prog = |prog: crate::meeting_notes_runner::NotesProgress| {
         first_ms.get_or_insert_with(|| started.elapsed().as_millis() as u64);
+        on_progress(prog);
     };
     let custom_headings: Vec<String> = template_body
         .map(parse_template_headings)
@@ -499,18 +536,39 @@ pub fn generate_left_out_reasons<G: NotesGenerator>(
 
         if !span_oversized && !span_segs.is_empty() {
             if let Some(gen) = generator.as_deref_mut() {
-                let prompt = build_left_out_reason_prompt(&span_segs);
-                if let Ok(reply) = gen.generate(&prompt) {
-                    if let Some(first_line) = reply.lines().map(str::trim).find(|l| !l.is_empty()) {
-                        if let Some((raw_t, raw_r)) = first_line.split_once('|') {
-                            let clean_t = clamp_words(raw_t.trim_matches(['"', '\'', '-', '*']), 5);
-                            let clean_r =
-                                clamp_words(raw_r.trim_matches(['"', '\'', '-', '*']), 10);
-                            if !clean_t.is_empty() {
-                                topic = clean_t;
-                            }
-                            if !clean_r.is_empty() {
-                                reason = clean_r;
+                let n_ctx = gen
+                    .context_window()
+                    .unwrap_or(crate::meeting_notes_runner::DEFAULT_LOCAL_NOTES_N_CTX);
+                let budget =
+                    crate::meeting_notes_pieces::piece_budget(n_ctx, gen.extra_prompt_tokens());
+                let mut bounded_segs: Vec<&MeetingSegment> = Vec::new();
+                for seg in &span_segs {
+                    bounded_segs.push(*seg);
+                    if crate::meeting_notes_pieces::estimate_tokens(&build_left_out_reason_prompt(
+                        &bounded_segs,
+                    )) > budget
+                    {
+                        bounded_segs.pop();
+                        break;
+                    }
+                }
+                if !bounded_segs.is_empty() {
+                    let prompt = build_left_out_reason_prompt(&bounded_segs);
+                    if let Ok(reply) = gen.generate(&prompt) {
+                        if let Some(first_line) =
+                            reply.lines().map(str::trim).find(|l| !l.is_empty())
+                        {
+                            if let Some((raw_t, raw_r)) = first_line.split_once('|') {
+                                let clean_t =
+                                    clamp_words(raw_t.trim_matches(['"', '\'', '-', '*']), 5);
+                                let clean_r =
+                                    clamp_words(raw_r.trim_matches(['"', '\'', '-', '*']), 10);
+                                if !clean_t.is_empty() {
+                                    topic = clean_t;
+                                }
+                                if !clean_r.is_empty() {
+                                    reason = clean_r;
+                                }
                             }
                         }
                     }

@@ -30,12 +30,10 @@ use crate::meeting_notes_merge::merge_pieces;
 use crate::meeting_notes_pieces::{
     estimate_tokens, is_one_shot, piece_budget, plan_pieces, SEGMENT_TAG_TOKENS,
 };
-use crate::meeting_notes_runner::{
-    require_one_shot_pieces, NotesGenerator, DEFAULT_LOCAL_NOTES_N_CTX, NOTEPAD_KIND,
-};
+use crate::meeting_notes_runner::{NotesGenerator, DEFAULT_LOCAL_NOTES_N_CTX, NOTEPAD_KIND};
 use crate::meeting_notes_v42::{
     generate_left_out_reasons, load_left_out_spans, parse_template_headings,
-    run_notes_with_quality_and_words, save_left_out_spans,
+    run_notes_with_quality_and_words_with_progress, save_left_out_spans,
 };
 use crate::meeting_retention::{maybe_remove_audio_after_notes, sync_meeting_markdown_file};
 use crate::settings::{self, LOCAL_LLM_DEFAULT_MODEL_ID, LOCAL_LLM_PROVIDER_ID};
@@ -1010,9 +1008,7 @@ pub fn rolling_tick_once<G: NotesGenerator>(
         estimate_tokens(&build_notes_prompt(&[], &notepad_points)).saturating_sub(prompt_tokens);
     let all_seg_tokens: Vec<usize> = spoken.iter().map(|s| estimate_tokens(&s.text)).collect();
     let all_pieces = plan_pieces(&all_seg_tokens, notepad_tokens, prompt_tokens, n_ctx);
-    // ponytail: ceiling = 1 piece on a 4,096 context; upgrade path = P2 decides
-    // whether map-merge comes back or is deleted.
-    if is_one_shot(&all_pieces) || require_one_shot_pieces(meeting_id, all_pieces.len()).is_err() {
+    if is_one_shot(&all_pieces) {
         return Ok(None);
     }
 
@@ -1040,7 +1036,32 @@ pub fn rolling_tick_once<G: NotesGenerator>(
         return Ok(None);
     }
 
-    let prompt_segs = prompt_segments(&new_segs);
+    // Bound one rolling tick to a single piece that fits `n_ctx` so a long backlog
+    // never exceeds the local model's context budget.
+    let new_tokens: Vec<usize> = new_segs.iter().map(|s| estimate_tokens(&s.text)).collect();
+    let budget = piece_budget(
+        n_ctx,
+        prompt_tokens.saturating_add(generator.extra_prompt_tokens()),
+    )
+    .saturating_sub(notepad_tokens);
+    let Some(piece_range) = plan_pieces(
+        &new_tokens,
+        notepad_tokens,
+        prompt_tokens.saturating_add(generator.extra_prompt_tokens()),
+        n_ctx,
+    )
+    .into_iter()
+    .find(|r| {
+        new_tokens[r.clone()]
+            .iter()
+            .fold(0usize, |acc, n| acc.saturating_add(n + SEGMENT_TAG_TOKENS))
+            <= budget
+    }) else {
+        return Ok(None);
+    };
+    let piece_segs = &new_segs[piece_range];
+
+    let prompt_segs = prompt_segments(piece_segs);
     let prompt = build_notes_prompt(&prompt_segs, &notepad_points);
     let started = Instant::now();
     let reply = generator.generate(&prompt)?;
@@ -1053,7 +1074,12 @@ pub fn rolling_tick_once<G: NotesGenerator>(
         .map(|l| ((l.kind, l.owner), l.text, l.citations))
         .collect();
 
-    let max_new_id = new_segs.iter().map(|s| s.id).max().unwrap_or(last_seg_id);
+    let max_new_id = piece_segs.iter().map(|s| s.id).max().unwrap_or(last_seg_id);
+    let piece_end_ms = piece_segs
+        .iter()
+        .map(|s| s.end_ms)
+        .max()
+        .unwrap_or(last_end_ms);
     let seg_start_by_id: HashMap<i64, i64> = spoken.iter().map(|s| (s.id, s.start_ms)).collect();
 
     let so_far_lines: Vec<PipelineNoteLine> = {
@@ -1061,7 +1087,7 @@ pub fn rolling_tick_once<G: NotesGenerator>(
         let entry = jobs.entry(meeting_id).or_default();
         entry.pieces.push(parsed);
         entry.last_segment_id = max_new_id;
-        entry.last_segment_end_ms = latest_end_ms;
+        entry.last_segment_end_ms = piece_end_ms;
         entry.measured_tok_per_sec = tok_per_sec;
 
         let merged = merge_pieces(entry.pieces.clone());
@@ -1237,29 +1263,36 @@ where
         }
     };
 
-    // ponytail: ceiling = 1 piece on a 4,096 context; upgrade path = P2 decides
-    // whether map-merge comes back or is deleted.
-    if require_one_shot_pieces(meeting_id, all_pieces.len()).is_err() {
-        apply_fallback_title_if_default(store, pipeline, meeting_id);
-        let _ = store.set_status(meeting_id, "notes_failed");
-        pipeline.finish_job_failed(meeting_id, NotesFailReason::Failed);
-        return Ok(AfterStopOutcome::Failed {
-            reason: NotesFailReason::Failed,
-        });
-    }
-
     let used_rolling_pieces;
     let saved_notes: Vec<StoredNote>;
     let mut oversized_segments: Vec<i64> = Vec::new();
 
     if fits_one_shot || existing_pieces.is_empty() || has_custom_headings {
         used_rolling_pieces = false;
-        let run = run_notes_with_quality_and_words(
+        let run = run_notes_with_quality_and_words_with_progress(
             store,
             meeting_id,
             config.template_body.as_deref(),
             &config.custom_words,
             &mut generator,
+            &mut |prog| {
+                pipeline.update_progress(
+                    meeting_id,
+                    prog.elapsed_secs,
+                    estimate_secs,
+                    prog.calls_done as u32,
+                    prog.calls_total as u32,
+                );
+                on_progress(NotesProgressPayload {
+                    meeting_id,
+                    phase: "finishing".to_string(),
+                    elapsed_secs: prog.elapsed_secs,
+                    estimate_secs,
+                    progress_label: format_finishing_label(prog.elapsed_secs, estimate_secs),
+                    calls_done: prog.calls_done as u32,
+                    calls_total: prog.calls_total as u32,
+                });
+            },
         );
         match run {
             Ok(report) => {
@@ -2135,7 +2168,7 @@ mod tests {
     }
 
     #[test]
-    fn rolling_yields_during_dictation_and_queue_depth_and_guards_multi_piece_meetings() {
+    fn rolling_yields_during_dictation_and_queue_depth_and_handles_multi_piece_meetings() {
         let dir = tempfile::tempdir().unwrap();
         let store = MeetingsStore::open(dir.path()).unwrap();
         let pipeline = MeetingPipelineState::new();
@@ -2165,12 +2198,12 @@ mod tests {
         assert!(rolling_tick_once(&store, &pipeline, id, false, 3, &mut gen)
             .unwrap()
             .is_none());
-        // Under the 4,096 one-shot guard, multi-piece meetings never call the
-        // model during rolling ticks either.
-        assert!(rolling_tick_once(&store, &pipeline, id, false, 2, &mut gen)
+        // Multi-piece meeting runs one bounded rolling piece when idle and queue <= 2.
+        let rolling = rolling_tick_once(&store, &pipeline, id, false, 2, &mut gen)
             .unwrap()
-            .is_none());
-        assert_eq!(gen.calls, 0);
+            .expect("multi-piece meeting should produce rolling notes");
+        assert_eq!(gen.calls, 1);
+        assert!(!rolling.lines.is_empty());
 
         store.finalise(id, false).unwrap();
         let out = run_after_stop_with_generator(
@@ -2182,18 +2215,25 @@ mod tests {
             |_| {},
         )
         .unwrap();
-        assert_eq!(
-            out,
-            AfterStopOutcome::Failed {
-                reason: NotesFailReason::Failed
+        match out {
+            AfterStopOutcome::Ready {
+                title,
+                notes_count,
+                used_rolling_pieces,
+                ..
+            } => {
+                assert_eq!(title, "Engineering Roadmap Review");
+                assert!(notes_count >= 1);
+                assert!(used_rolling_pieces);
             }
-        );
-        assert_eq!(store.meeting(id).unwrap().status, "notes_failed");
+            other => panic!("expected Ready outcome for multi-piece meeting, got {other:?}"),
+        }
+        assert_eq!(store.meeting(id).unwrap().status, "notes_ready");
         assert_eq!(store.segments(id).unwrap().len(), 45);
     }
 
     #[test]
-    fn multi_piece_meeting_never_calls_map_or_merge_on_any_of_three_paths() {
+    fn multi_piece_meeting_succeeds_via_map_merge_on_all_three_paths() {
         let dir = tempfile::tempdir().unwrap();
         let store = MeetingsStore::open(dir.path()).unwrap();
         let pipeline = MeetingPipelineState::new();
@@ -2217,110 +2257,130 @@ mod tests {
         }
         store.finalise(id, false).unwrap();
 
-        let recorded_prompts = Arc::new(Mutex::new(Vec::<String>::new()));
+        struct BoundedCapturingGen {
+            prompts: Arc<Mutex<Vec<String>>>,
+        }
+        impl NotesGenerator for BoundedCapturingGen {
+            fn generate(&mut self, prompt: &str) -> Result<String> {
+                let est = estimate_tokens(prompt);
+                let limit =
+                    DEFAULT_LOCAL_NOTES_N_CTX - crate::meeting_notes_pieces::NOTES_MAX_TOKENS;
+                assert!(
+                    est <= limit,
+                    "prompt ({est} est. tokens) exceeded context limit ({limit})"
+                );
+                self.prompts.lock().unwrap().push(prompt.to_string());
+                if prompt.starts_with("Merge these partial meeting notes") {
+                    let lines: Vec<String> = prompt
+                        .lines()
+                        .filter_map(|l| l.strip_prefix("- ").map(str::to_string))
+                        .collect();
+                    return Ok(lines.join("\n"));
+                }
+                if prompt.starts_with("Write a short title") {
+                    return Ok("Platform Architecture Rollout".to_string());
+                }
+                let first_tag = prompt
+                    .split("[S")
+                    .skip(1)
+                    .filter_map(|s| s.split(']').next())
+                    .find(|tag| !tag.is_empty() && tag.bytes().all(|b| b.is_ascii_digit()))
+                    .unwrap_or("1");
+                Ok(format!(
+                    "SUMMARY: Reviewed architecture milestone from segment {first_tag} [S{first_tag}]"
+                ))
+            }
+        }
 
-        // Path 1: Rolling during recording (`rolling_tick_once`).
-        let mut rolling_gen = PromptCapturingGen {
-            inner: FakeGen::ok("Should Not Run"),
-            prompts: Arc::clone(&recorded_prompts),
+        // Path 1: Rolling during recording (`rolling_tick_once`) maps one bounded piece.
+        let rolling_prompts = Arc::new(Mutex::new(Vec::<String>::new()));
+        let mut rolling_gen = BoundedCapturingGen {
+            prompts: Arc::clone(&rolling_prompts),
         };
         let rolling_out =
             rolling_tick_once(&store, &pipeline, id, false, 0, &mut rolling_gen).unwrap();
         assert!(
-            rolling_out.is_none(),
-            "rolling_tick_once must not produce rolling pieces for a multi-piece meeting"
+            rolling_out.is_some(),
+            "rolling_tick_once must map one bounded piece for a multi-piece meeting"
         );
-        assert!(
-            recorded_prompts.lock().unwrap().is_empty(),
-            "rolling_tick_once must never reach a map or merge prompt"
-        );
+        assert_eq!(rolling_prompts.lock().unwrap().len(), 1);
 
-        // Path 2: After-Stop (`run_after_stop_with_generator`).
+        // Path 2: After-Stop (`run_after_stop_with_generator`) with rolling pieces present
+        // maps remaining tail pieces and produces `notes_ready`.
+        let after_stop_prompts = Arc::new(Mutex::new(Vec::<String>::new()));
         let after_stop_out = run_after_stop_with_generator(
             &store,
             &pipeline,
             id,
             &AfterStopConfig::default(),
-            Ok(PromptCapturingGen {
-                inner: FakeGen::ok("Should Not Run"),
-                prompts: Arc::clone(&recorded_prompts),
+            Ok(BoundedCapturingGen {
+                prompts: Arc::clone(&after_stop_prompts),
             }),
             |_| {},
         )
         .unwrap();
-        assert_eq!(
-            after_stop_out,
-            AfterStopOutcome::Failed {
-                reason: NotesFailReason::Failed
+        match after_stop_out {
+            AfterStopOutcome::Ready {
+                notes_count,
+                used_rolling_pieces,
+                ..
+            } => {
+                assert!(notes_count >= 2);
+                assert!(used_rolling_pieces);
             }
-        );
-        assert_eq!(store.meeting(id).unwrap().status, "notes_failed");
-        assert_eq!(store.segments(id).unwrap().len(), 40);
-        assert!(
-            recorded_prompts.lock().unwrap().is_empty(),
-            "after-Stop must never reach a map or merge prompt"
-        );
-
-        // Path 3: Retry (`run_after_stop_with_generator` on a `notes_failed` meeting,
-        // the exact pipeline entry point invoked by `trigger_retry_meeting_notes` /
-        // `retry_meeting_notes`), even if stale rolling pieces were present.
-        {
-            let mut jobs = pipeline.lock_jobs();
-            let entry = jobs.entry(id).or_default();
-            entry.pieces.push(vec![(
-                (NoteKind::Summary, None),
-                "stale rolling piece".to_string(),
-                vec![1],
-            )]);
-            entry.last_segment_id = 1;
+            other => panic!("expected Ready after-Stop outcome, got {other:?}"),
         }
+        assert_eq!(store.meeting(id).unwrap().status, "notes_ready");
+        assert!(!after_stop_prompts.lock().unwrap().is_empty());
+
+        // Path 3: Retry (`run_after_stop_with_generator` with fresh pipeline / empty rolling pieces,
+        // simulating retry after a prior failure) maps all pieces and merges cleanly.
+        let retry_pipeline = MeetingPipelineState::new();
+        let retry_prompts = Arc::new(Mutex::new(Vec::<String>::new()));
         let retry_out = run_after_stop_with_generator(
             &store,
-            &pipeline,
+            &retry_pipeline,
             id,
             &AfterStopConfig::default(),
-            Ok(PromptCapturingGen {
-                inner: FakeGen::ok("Should Not Run"),
-                prompts: Arc::clone(&recorded_prompts),
+            Ok(BoundedCapturingGen {
+                prompts: Arc::clone(&retry_prompts),
             }),
             |_| {},
         )
         .unwrap();
-        assert_eq!(
-            retry_out,
-            AfterStopOutcome::Failed {
-                reason: NotesFailReason::Failed
+        match retry_out {
+            AfterStopOutcome::Ready {
+                notes_count,
+                used_rolling_pieces,
+                ..
+            } => {
+                assert!(notes_count >= 2);
+                assert!(!used_rolling_pieces);
             }
-        );
-        assert_eq!(store.meeting(id).unwrap().status, "notes_failed");
+            other => panic!("expected Ready Retry outcome, got {other:?}"),
+        }
+        assert_eq!(store.meeting(id).unwrap().status, "notes_ready");
         assert_eq!(store.segments(id).unwrap().len(), 40);
-        assert!(store.notes(id).unwrap().is_empty());
+        assert!(store.notes(id).unwrap().len() >= 2);
         assert!(
-            recorded_prompts.lock().unwrap().is_empty(),
-            "Retry must never reach a map or merge prompt"
+            retry_prompts.lock().unwrap().len() >= 3,
+            "Retry must map multiple pieces and merge cleanly"
         );
 
-        // Direct runner entry point also returns the exact existing OverBudget reason.
-        let mut direct_gen = PromptCapturingGen {
-            inner: FakeGen::ok("Should Not Run"),
-            prompts: Arc::clone(&recorded_prompts),
+        // Direct runner entry point also succeeds via map-merge.
+        let direct_prompts = Arc::new(Mutex::new(Vec::<String>::new()));
+        let mut direct_gen = BoundedCapturingGen {
+            prompts: Arc::clone(&direct_prompts),
         };
-        let direct_err = crate::meeting_notes_runner::generate_meeting_notes(
+        let direct_out = crate::meeting_notes_runner::generate_meeting_notes(
             &store,
             id,
             &mut direct_gen,
             &mut |_| {},
         )
-        .expect_err("direct runner must refuse multi-piece meeting");
-        assert!(
-            format!("{direct_err:#}")
-                .contains(crate::meeting_notes_runner::NOTES_OVER_BUDGET_REASON),
-            "expected existing OverBudget reason, got: {direct_err:#}"
-        );
-        assert!(
-            recorded_prompts.lock().unwrap().is_empty(),
-            "direct runner must never reach a map or merge prompt"
-        );
+        .expect("direct runner must succeed for multi-piece meeting");
+        assert!(direct_out.notes.len() >= 2);
+        assert!(direct_prompts.lock().unwrap().len() >= 3);
     }
 
     struct ContextWindowErrorGen {
