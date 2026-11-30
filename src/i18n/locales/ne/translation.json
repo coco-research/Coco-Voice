@@ -1275,7 +1275,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "{{count}} छानियो।",
-      "blockedWorkMarked": "तपाईंले यसलाई कामको रूपमा चिन्ह लगाउनुभयो: कहिल्यै पढिँदैन"
+      "blockedWorkMarked": "तपाईंले यसलाई कामको रूपमा चिन्ह लगाउनुभयो: कहिल्यै पढिँदैन",
+      "useWorkCalendarForNames": "बैठकको नामका लागि यो कार्य पात्रो प्रयोग गर्नुहोस्",
+      "workOptInOnNote": "{{account}} · पढाइ यही Mac मा रहन्छ",
+      "workOptInOffNote": "{{account}} · अन नगरेसम्म पूर्वनिर्धारित रूपमा रोकिएको"
     },
     "files": {
       "chooseFolder": "फोल्डर छान्नुहोस्",

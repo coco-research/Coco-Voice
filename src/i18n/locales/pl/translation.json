@@ -1275,7 +1275,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "Wybrano: {{count}}.",
-      "blockedWorkMarked": "Oznaczono jako służbowy: nigdy nieczytany"
+      "blockedWorkMarked": "Oznaczono jako służbowy: nigdy nieczytany",
+      "useWorkCalendarForNames": "Używaj tego kalendarza służbowego do nazw spotkań",
+      "workOptInOnNote": "{{account}} · Odczyt pozostaje na tym Macu",
+      "workOptInOffNote": "{{account}} · Domyślnie zablokowany do czasu włączenia"
     },
     "files": {
       "chooseFolder": "Wybierz folder",

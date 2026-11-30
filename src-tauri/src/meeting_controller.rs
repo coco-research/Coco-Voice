@@ -667,6 +667,55 @@ fn confirm_start_if_visible(
     }
 }
 
+fn apply_calendar_event_in_store(
+    store: &crate::managers::meetings::MeetingsStore,
+    meeting: &MeetingController,
+    meeting_id: i64,
+    event: &crate::calendar_upcoming::UpcomingEvent,
+) -> MeetingStatus {
+    let clean_title = event.title.trim();
+    if !clean_title.is_empty() {
+        let _ = store.rename_meeting(meeting_id, clean_title);
+        meeting.set_title(Some(clean_title.to_string()));
+    }
+    if !event.attendee_display_names.is_empty() {
+        let _ = store.set_meeting_attendees(meeting_id, &event.attendee_display_names);
+        meeting.set_attendees(event.attendee_display_names.clone());
+    }
+    meeting.status()
+}
+
+fn apply_calendar_event_to_meeting(
+    app: &AppHandle,
+    meeting: &MeetingController,
+    meeting_id: i64,
+    event: &crate::calendar_upcoming::UpcomingEvent,
+) -> MeetingStatus {
+    let status = if let Ok(store) = crate::managers::meetings::MeetingsStore::open_app(app) {
+        apply_calendar_event_in_store(&store, meeting, meeting_id, event)
+    } else {
+        meeting.status()
+    };
+    emit_status(app, status.clone());
+    status
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn apply_started_calendar_to_active_meeting(app: AppHandle) -> MeetingStatus {
+    let meeting = controller(&app);
+    if meeting.state().pill_visible() {
+        if let Some(meeting_id) = meeting.meeting_id() {
+            if let Some(calendar) = app.try_state::<crate::calendar_commands::CalendarState>() {
+                if let Some(event) = calendar.take_started_for_notes() {
+                    return apply_calendar_event_to_meeting(&app, &meeting, meeting_id, &event);
+                }
+            }
+        }
+    }
+    meeting.status()
+}
+
 fn confirm_meeting_start_inner(
     app: AppHandle,
     mic_only: bool,
@@ -701,21 +750,11 @@ fn confirm_meeting_start_inner(
             let _ = meeting.take_pending_template_id();
         }
         if let Some(calendar) = app.try_state::<crate::calendar_commands::CalendarState>() {
-            if let Some(event) = calendar.take_started_for_notes() {
-                if let Ok(store) = crate::managers::meetings::MeetingsStore::open_app(&app) {
-                    let clean_title = event.title.trim();
-                    if !clean_title.is_empty() {
-                        let _ = store.rename_meeting(meeting_id, clean_title);
-                        meeting.set_title(Some(clean_title.to_string()));
-                    }
-                    if !event.attendee_display_names.is_empty() {
-                        let _ =
-                            store.set_meeting_attendees(meeting_id, &event.attendee_display_names);
-                        meeting.set_attendees(event.attendee_display_names.clone());
-                    }
-                }
-                status = meeting.status();
-                emit_status(&app, status.clone());
+            let matched_event = calendar
+                .take_started_for_notes()
+                .or_else(|| calendar.match_active_event_now(&app));
+            if let Some(event) = matched_event {
+                status = apply_calendar_event_to_meeting(&app, &meeting, meeting_id, &event);
             }
         }
         crate::meeting_pipeline::start_rolling_if_managed(&app, meeting_id);
@@ -1457,5 +1496,41 @@ mod tests {
             *seen.lock().unwrap(),
             vec![MeetingState::Stopping, MeetingState::Idle]
         );
+    }
+
+    #[test]
+    fn apply_calendar_event_in_store_updates_active_meeting_after_start() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = crate::managers::meetings::MeetingsStore::open(dir.path())
+            .expect("open meetings store");
+        let meeting_id = store
+            .start_meeting("Meeting", "parakeet")
+            .expect("create meeting");
+        let (ctrl, _) = controller_with_fake();
+        ctrl.open_consent();
+        let started = ctrl.confirm_start().unwrap();
+        assert_eq!(started.state, MeetingState::Recording);
+        assert!(started.title.is_none());
+
+        let event = crate::calendar_upcoming::UpcomingEvent {
+            title: "Q4 Architecture Review".to_string(),
+            start: 1_800_000_000,
+            end: 1_800_001_800,
+            calendar_name: "[Test] Work Exchange".to_string(),
+            attendee_display_names: vec!["Rijul".to_string(), "Priya".to_string()],
+        };
+        let updated = apply_calendar_event_in_store(&store, &ctrl, meeting_id, &event);
+        assert_eq!(updated.title.as_deref(), Some("Q4 Architecture Review"));
+        assert_eq!(
+            updated.attendees,
+            vec!["Rijul".to_string(), "Priya".to_string()]
+        );
+
+        let saved = store.meeting(meeting_id).expect("load saved meeting");
+        assert_eq!(saved.title, "Q4 Architecture Review");
+        let attendees = store
+            .meeting_attendees(meeting_id)
+            .expect("load saved attendees");
+        assert_eq!(attendees, vec!["Rijul".to_string(), "Priya".to_string()]);
     }
 }

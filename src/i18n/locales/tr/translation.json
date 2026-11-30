@@ -1275,7 +1275,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "{{count}} seçildi.",
-      "blockedWorkMarked": "İş olarak işaretlediniz: asla okunmaz"
+      "blockedWorkMarked": "İş olarak işaretlediniz: asla okunmaz",
+      "useWorkCalendarForNames": "Toplantı adları için bu iş takvimini kullan",
+      "workOptInOnNote": "{{account}} · Okuma bu Mac'te kalır",
+      "workOptInOffNote": "{{account}} · Açılana kadar varsayılan olarak engellenir"
     },
     "files": {
       "chooseFolder": "Klasör seç",

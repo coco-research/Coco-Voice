@@ -20,6 +20,10 @@ use std::sync::Mutex;
 /// Maximum rows shown in Coming up (I16 / D-X4).
 pub const MAX_UPCOMING_ROWS: usize = 10;
 
+/// Window around meeting start (`now ± 5 min`) used to auto-match a running or
+/// about-to-start calendar event when recording starts without Coming up.
+pub const ACTIVE_EVENT_WINDOW_SECS: i64 = 5 * 60;
+
 /// Allowed title prefixes in isolated test-calendar mode so real personal or
 /// employer calendars on a developer Mac are never listed or read.
 pub const TEST_CALENDAR_PREFIXES: [&str; 2] = ["coco voice test", "[test]"];
@@ -121,6 +125,10 @@ pub struct CalendarChoice {
     pub title: String,
     pub account: String,
     pub blocked: Option<BlockedReason>,
+    #[serde(default)]
+    pub is_work: bool,
+    #[serde(default)]
+    pub work_opt_in: bool,
 }
 
 /// The only fields kept about an upcoming meeting.
@@ -163,17 +171,27 @@ pub fn work_reason(calendar: &CalendarInfo) -> Option<BlockedReason> {
     hit.then_some(BlockedReason::Work)
 }
 
-fn effective_block(calendar: &CalendarInfo, user_work_ids: &[String]) -> Option<BlockedReason> {
-    if user_work_ids.contains(&calendar.id) {
+/// True when the calendar matches [`work_reason`] or was explicitly marked as work.
+pub fn is_work_calendar(calendar: &CalendarInfo, user_work_ids: &[String]) -> bool {
+    user_work_ids.contains(&calendar.id) || work_reason(calendar).is_some()
+}
+
+/// Work calendars stay blocked by default until explicitly opted in per calendar.
+pub fn effective_block_with_opt_in(
+    calendar: &CalendarInfo,
+    user_work_ids: &[String],
+    allowed_work_ids: &[String],
+) -> Option<BlockedReason> {
+    if is_work_calendar(calendar, user_work_ids) && !allowed_work_ids.contains(&calendar.id) {
         Some(BlockedReason::Work)
     } else {
-        work_reason(calendar)
+        None
     }
 }
 
 /// Picker rows. Today the picker starts empty and blocked rows are never selectable.
 pub fn calendar_choices(calendars: &[CalendarInfo], _selected: &[String]) -> Vec<CalendarChoice> {
-    calendar_choices_with_work(calendars, &[], false)
+    calendar_choices_with_opt_in(calendars, &[], &[], false)
 }
 
 pub fn calendar_choices_with_work(
@@ -181,21 +199,37 @@ pub fn calendar_choices_with_work(
     user_work_ids: &[String],
     test_only: bool,
 ) -> Vec<CalendarChoice> {
+    calendar_choices_with_opt_in(calendars, user_work_ids, &[], test_only)
+}
+
+pub fn calendar_choices_with_opt_in(
+    calendars: &[CalendarInfo],
+    user_work_ids: &[String],
+    allowed_work_ids: &[String],
+    test_only: bool,
+) -> Vec<CalendarChoice> {
     calendars
         .iter()
         .filter(|c| !test_only || is_allowed_test_calendar(c))
-        .map(|c| CalendarChoice {
-            id: c.id.clone(),
-            title: c.title.clone(),
-            account: c.account.clone(),
-            blocked: effective_block(c, user_work_ids),
+        .map(|c| {
+            let is_work = is_work_calendar(c, user_work_ids);
+            let work_opt_in = is_work && allowed_work_ids.contains(&c.id);
+            let blocked = effective_block_with_opt_in(c, user_work_ids, allowed_work_ids);
+            CalendarChoice {
+                id: c.id.clone(),
+                title: c.title.clone(),
+                account: c.account.clone(),
+                blocked,
+                is_work,
+                work_opt_in,
+            }
         })
         .collect()
 }
 
-/// What may be saved as `selected_calendars`: known calendars that are not work.
+/// What may be saved as `selected_calendars`: known calendars that are not blocked.
 pub fn sanitize_selection(ids: &[String], calendars: &[CalendarInfo]) -> Vec<String> {
-    sanitize_selection_with_work(ids, calendars, &[], false)
+    sanitize_selection_with_opt_in(ids, calendars, &[], &[], false)
 }
 
 pub fn sanitize_selection_with_work(
@@ -204,18 +238,105 @@ pub fn sanitize_selection_with_work(
     user_work_ids: &[String],
     test_only: bool,
 ) -> Vec<String> {
+    sanitize_selection_with_opt_in(ids, calendars, user_work_ids, &[], test_only)
+}
+
+pub fn sanitize_selection_with_opt_in(
+    ids: &[String],
+    calendars: &[CalendarInfo],
+    user_work_ids: &[String],
+    allowed_work_ids: &[String],
+    test_only: bool,
+) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for id in ids {
         let ok = calendars.iter().any(|c| {
             &c.id == id
                 && (!test_only || is_allowed_test_calendar(c))
-                && effective_block(c, user_work_ids).is_none()
+                && effective_block_with_opt_in(c, user_work_ids, allowed_work_ids).is_none()
         });
         if ok && !out.contains(id) {
             out.push(id.clone());
         }
     }
     out
+}
+
+/// Pick the calendar event running now or starting within `window_secs`, breaking ties
+/// by nearest start time (`|start - now|`). Ignores ended or blank-title events.
+pub fn match_active_event(
+    events: &[UpcomingEvent],
+    now: i64,
+    window_secs: i64,
+) -> Option<UpcomingEvent> {
+    let window = window_secs.max(0);
+    let max_start = now.saturating_add(window);
+    events
+        .iter()
+        .filter(|e| !e.title.trim().is_empty() && e.end > now && e.start <= max_start)
+        .min_by(|a, b| {
+            let ka = (a.start.abs_diff(now), a.start, a.title.as_str());
+            let kb = (b.start.abs_diff(now), b.start, b.title.as_str());
+            ka.cmp(&kb)
+        })
+        .cloned()
+}
+
+fn sanitize_attendee_names(raw_names: Vec<String>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for n in raw_names {
+        let n = n.trim().to_string();
+        if !n.is_empty() && !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    names
+}
+
+/// Read-only lookup for an active calendar event (`now ± window_secs`, nearest start)
+/// across selected calendars that are not blocked. With nothing selected, or only
+/// blocked work calendars selected, the calendar source is never queried for events.
+pub fn find_active_event_with_opt_in(
+    source: &dyn CalendarSource,
+    selected: &[String],
+    user_work_ids: &[String],
+    allowed_work_ids: &[String],
+    test_only: bool,
+    now: i64,
+    window_secs: i64,
+) -> Result<Option<UpcomingEvent>, String> {
+    if selected.is_empty() {
+        return Ok(None);
+    }
+    let calendars = source.calendars()?;
+    let allowed: Vec<&CalendarInfo> = calendars
+        .iter()
+        .filter(|c| {
+            selected.contains(&c.id)
+                && (!test_only || is_allowed_test_calendar(c))
+                && effective_block_with_opt_in(c, user_work_ids, allowed_work_ids).is_none()
+        })
+        .collect();
+    if allowed.is_empty() {
+        return Ok(None);
+    }
+    let ids: Vec<String> = allowed.iter().map(|c| c.id.clone()).collect();
+    let window = window_secs.max(0);
+    let query_end = now.saturating_add(window).saturating_add(1);
+    let mut events: Vec<UpcomingEvent> = Vec::new();
+    for raw in source.events(&ids, now, query_end)? {
+        let Some(calendar_entry) = allowed.iter().find(|c| c.id == raw.calendar_id) else {
+            continue;
+        };
+        events.push(UpcomingEvent {
+            title: raw.title,
+            start: raw.start,
+            end: raw.end,
+            calendar_name: calendar_entry.title.clone(),
+            attendee_display_names: sanitize_attendee_names(raw.attendee_display_names),
+        });
+    }
+    Ok(match_active_event(&events, now, window))
 }
 
 #[derive(Default)]
@@ -256,6 +377,27 @@ impl UpcomingStore {
         now: i64,
         horizon_secs: i64,
     ) -> Result<Vec<UpcomingEvent>, String> {
+        self.refresh_with_opt_in(
+            source,
+            selected,
+            user_work_ids,
+            &[],
+            test_only,
+            now,
+            horizon_secs,
+        )
+    }
+
+    pub fn refresh_with_opt_in(
+        &self,
+        source: &dyn CalendarSource,
+        selected: &[String],
+        user_work_ids: &[String],
+        allowed_work_ids: &[String],
+        test_only: bool,
+        now: i64,
+        horizon_secs: i64,
+    ) -> Result<Vec<UpcomingEvent>, String> {
         if selected.is_empty() {
             self.held_mut().upcoming.clear();
             return Ok(vec![]);
@@ -266,7 +408,7 @@ impl UpcomingStore {
             .filter(|c| {
                 selected.contains(&c.id)
                     && (!test_only || is_allowed_test_calendar(c))
-                    && effective_block(c, user_work_ids).is_none()
+                    && effective_block_with_opt_in(c, user_work_ids, allowed_work_ids).is_none()
             })
             .collect();
         if allowed.is_empty() {
@@ -282,19 +424,12 @@ impl UpcomingStore {
             if raw.end <= now || raw.start >= now + horizon_secs {
                 continue;
             }
-            let mut names: Vec<String> = Vec::new();
-            for n in raw.attendee_display_names {
-                let n = n.trim().to_string();
-                if !n.is_empty() && !names.contains(&n) {
-                    names.push(n);
-                }
-            }
             events.push(UpcomingEvent {
                 title: raw.title,
                 start: raw.start,
                 end: raw.end,
                 calendar_name: calendar_entry.title.clone(),
-                attendee_display_names: names,
+                attendee_display_names: sanitize_attendee_names(raw.attendee_display_names),
             });
         }
         events.sort_by_key(|e| e.start);
@@ -495,6 +630,164 @@ mod tests {
         assert_eq!(kept.map(|e| e.title), Some("A".to_string()));
         store.end_notes();
         assert!(store.held().1.is_none());
+    }
+
+    #[test]
+    fn work_calendar_is_never_read_until_opted_in_and_opt_in_is_per_calendar() {
+        let src = FakeCalendar::new(
+            vec![
+                make_calendar("w1", "Work", "user@corp.test", "Exchange"),
+                make_calendar("w2", "Team", "user@enterprise.test", "Office 365"),
+                home(),
+            ],
+            vec![
+                ev("w1", "Quarterly Roadmap", 1000, 2800, &["Rijul", "Priya"]),
+                ev("w2", "Executive Sync", 1000, 2800, &["Dana"]),
+                ev("h", "Dentist", 1000, 2800, &[]),
+            ],
+        );
+
+        // Default: both work calendars are blocked and NEVER queried, even if passed in selected.
+        let default_choices = calendar_choices_with_opt_in(&src.calendars, &[], &[], false);
+        assert!(default_choices[0].is_work);
+        assert!(!default_choices[0].work_opt_in);
+        assert!(default_choices[0].blocked == Some(BlockedReason::Work));
+        assert!(default_choices[1].is_work);
+        assert!(!default_choices[1].work_opt_in);
+        assert!(default_choices[1].blocked == Some(BlockedReason::Work));
+        assert!(!default_choices[2].is_work);
+
+        let attempted = vec!["w1".to_string(), "w2".to_string()];
+        assert!(
+            sanitize_selection_with_opt_in(&attempted, &src.calendars, &[], &[], false).is_empty()
+        );
+
+        let store = UpcomingStore::default();
+        let rows_before = store
+            .refresh_with_opt_in(&src, &attempted, &[], &[], false, 900, 3600)
+            .unwrap();
+        assert!(rows_before.is_empty());
+        assert_eq!(*src.calls.lock().unwrap(), 0);
+        assert!(src.asked.lock().unwrap().is_empty());
+
+        let active_before = find_active_event_with_opt_in(
+            &src,
+            &attempted,
+            &[],
+            &[],
+            false,
+            1000,
+            ACTIVE_EVENT_WINDOW_SECS,
+        )
+        .unwrap();
+        assert!(active_before.is_none());
+        assert_eq!(*src.calls.lock().unwrap(), 0);
+        assert!(src.asked.lock().unwrap().is_empty());
+
+        // Opt in w1 ONLY: w1 can now be selected and read; w2 stays blocked and is NEVER queried.
+        let allowed_w1 = vec!["w1".to_string()];
+        let choices_after = calendar_choices_with_opt_in(&src.calendars, &[], &allowed_w1, false);
+        assert!(choices_after[0].is_work);
+        assert!(choices_after[0].work_opt_in);
+        assert!(choices_after[0].blocked.is_none());
+        assert!(choices_after[1].is_work);
+        assert!(!choices_after[1].work_opt_in);
+        assert!(choices_after[1].blocked == Some(BlockedReason::Work));
+
+        let kept =
+            sanitize_selection_with_opt_in(&attempted, &src.calendars, &[], &allowed_w1, false);
+        assert_eq!(kept, vec!["w1".to_string()]);
+
+        let rows_after = store
+            .refresh_with_opt_in(&src, &attempted, &[], &allowed_w1, false, 900, 3600)
+            .unwrap();
+        assert_eq!(rows_after.len(), 1);
+        assert_eq!(rows_after[0].title, "Quarterly Roadmap");
+        assert_eq!(
+            rows_after[0].attendee_display_names,
+            vec!["Rijul".to_string(), "Priya".to_string()]
+        );
+        assert_eq!(*src.asked.lock().unwrap(), vec!["w1".to_string()]);
+
+        let active_after = find_active_event_with_opt_in(
+            &src,
+            &attempted,
+            &[],
+            &allowed_w1,
+            false,
+            1000,
+            ACTIVE_EVENT_WINDOW_SECS,
+        )
+        .unwrap()
+        .expect("opted-in work calendar should match active meeting");
+        assert_eq!(active_after.title, "Quarterly Roadmap");
+        assert_eq!(
+            active_after.attendee_display_names,
+            vec!["Rijul".to_string(), "Priya".to_string()]
+        );
+        assert!(
+            !src.asked.lock().unwrap().contains(&"w2".to_string()),
+            "second work calendar must never be queried"
+        );
+
+        // Opting w1 back out immediately stops all reads again.
+        src.asked.lock().unwrap().clear();
+        let active_revoked = find_active_event_with_opt_in(
+            &src,
+            &attempted,
+            &[],
+            &[],
+            false,
+            1000,
+            ACTIVE_EVENT_WINDOW_SECS,
+        )
+        .unwrap();
+        assert!(active_revoked.is_none());
+        assert!(src.asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn match_active_event_respects_window_and_picks_nearest_start() {
+        let now = 10_000;
+        let mk = |title: &str, start: i64, end: i64| UpcomingEvent {
+            title: title.to_string(),
+            start,
+            end,
+            calendar_name: "Personal".to_string(),
+            attendee_display_names: vec![],
+        };
+
+        // Already ended and > 5 min away are ignored.
+        let outside = vec![
+            mk("Finished", now - 1800, now),
+            mk("Too far ahead", now + 301, now + 2100),
+            mk("   ", now, now + 1800),
+        ];
+        assert!(match_active_event(&outside, now, ACTIVE_EVENT_WINDOW_SECS).is_none());
+
+        // Exact +5 min boundary matches.
+        let boundary = vec![mk("Starts in 5m", now + 300, now + 2100)];
+        assert_eq!(
+            match_active_event(&boundary, now, ACTIVE_EVENT_WINDOW_SECS).map(|e| e.title),
+            Some("Starts in 5m".to_string())
+        );
+
+        // Ongoing meeting (started 12 min ago, ends in 18 min) matches when alone.
+        let ongoing = vec![mk("Ongoing Sync", now - 720, now + 1080)];
+        assert_eq!(
+            match_active_event(&ongoing, now, ACTIVE_EVENT_WINDOW_SECS).map(|e| e.title),
+            Some("Ongoing Sync".to_string())
+        );
+
+        // Back-to-back / overlapping: nearest start wins (2 min ahead beats 58 min ago).
+        let back_to_back = vec![
+            mk("Previous Hour", now - 3480, now + 120),
+            mk("Next Standup", now + 120, now + 1920),
+        ];
+        assert_eq!(
+            match_active_event(&back_to_back, now, ACTIVE_EVENT_WINDOW_SECS).map(|e| e.title),
+            Some("Next Standup".to_string())
+        );
     }
 
     #[test]

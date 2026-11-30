@@ -1275,7 +1275,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "{{count}} 件選択済み。",
-      "blockedWorkMarked": "仕事用としてマーク済み：読み取りません"
+      "blockedWorkMarked": "仕事用としてマーク済み：読み取りません",
+      "useWorkCalendarForNames": "この仕事用カレンダーを会議名に使用する",
+      "workOptInOnNote": "{{account}} · 読み取りはこのMac上にとどまります",
+      "workOptInOffNote": "{{account}} · オンにするまで既定でブロックされます"
     },
     "files": {
       "chooseFolder": "フォルダを選択",

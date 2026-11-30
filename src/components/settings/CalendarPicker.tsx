@@ -8,6 +8,7 @@ interface CalendarPickerViewProps {
   selected: string[];
   onToggle: (id: string, on: boolean) => void;
   onMarkAsWork?: (id: string) => void;
+  onToggleWorkOptIn?: (id: string, enabled: boolean) => void;
 }
 
 export const CALENDAR_PERMISSION_USAGE_COPY =
@@ -19,10 +20,13 @@ export const CalendarPickerView: React.FC<CalendarPickerViewProps> = ({
   selected,
   onToggle,
   onMarkAsWork,
+  onToggleWorkOptIn,
 }) => {
   const { t } = useTranslation();
   const [markingWork, setMarkingWork] = useState(false);
-  const unblockedChoices = choices.filter((c) => c.blocked === null);
+  const unblockedChoices = choices.filter(
+    (c) => !c.is_work && c.blocked === null,
+  );
 
   return (
     <div
@@ -54,9 +58,61 @@ export const CalendarPickerView: React.FC<CalendarPickerViewProps> = ({
         ) : (
           <ul className="space-y-1.5">
             {choices.map((c) => {
+              const isWork = Boolean(c.is_work) || c.blocked === "work";
+              const workOptIn = isWork && Boolean(c.work_opt_in);
               const blocked = c.blocked !== null;
-              const checked = !blocked && selected.includes(c.id);
               const reasonId = `calendar-reason-${c.id}`;
+
+              if (isWork && onToggleWorkOptIn) {
+                const optInLabel = t(
+                  "meetings.calendar.useWorkCalendarForNames",
+                  "Use this work calendar for meeting names",
+                );
+                return (
+                  <li
+                    key={c.id}
+                    data-testid={`calendar-row-work-${c.id}`}
+                    className="flex items-center justify-between gap-3 py-1.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm text-text">{c.title}</div>
+                      <div id={reasonId} className="text-xs text-mid-gray">
+                        {workOptIn
+                          ? t("meetings.calendar.workOptInOnNote", {
+                              account: c.account,
+                              defaultValue:
+                                "{{account}} · Reading stays on this Mac",
+                            })
+                          : t("meetings.calendar.workOptInOffNote", {
+                              account: c.account,
+                              defaultValue:
+                                "{{account}} · Blocked by default until turned on",
+                            })}
+                      </div>
+                      <div className="text-xs font-medium text-text/80 mt-0.5">
+                        {optInLabel}
+                      </div>
+                    </div>
+                    <label className="inline-flex shrink-0 items-center cursor-pointer">
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        data-testid={`work-calendar-optin-${c.id}`}
+                        className="sr-only peer"
+                        checked={workOptIn}
+                        aria-label={`${optInLabel}: ${c.title}`}
+                        aria-describedby={reasonId}
+                        onChange={(e) =>
+                          onToggleWorkOptIn(c.id, e.target.checked)
+                        }
+                      />
+                      <div className="relative h-6 w-11 rounded-full bg-mid-gray/25 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-logo-primary peer-checked:bg-background-ui after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:h-5 after:w-5 after:rounded-full after:border after:border-gray-300 after:bg-white after:transition-all peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white" />
+                    </label>
+                  </li>
+                );
+              }
+
+              const checked = !blocked && selected.includes(c.id);
               return (
                 <li
                   key={c.id}
@@ -186,6 +242,16 @@ export const CalendarPicker: React.FC = () => {
       onMarkAsWork={(id) => {
         void commands.markCalendarAsWorkSetting(id).then(() => {
           loadChoices();
+          void refreshSettings();
+        });
+      }}
+      onToggleWorkOptIn={(id, enabled) => {
+        void commands.setWorkCalendarOptInSetting(id, enabled).then((r) => {
+          if (r.status === "ok") {
+            setChoices(r.data);
+          } else {
+            loadChoices();
+          }
           void refreshSettings();
         });
       }}
