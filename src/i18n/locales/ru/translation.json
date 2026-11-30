@@ -1009,6 +1009,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} мин",
+      "dateAndUnderOneMin": "{{date}} · < 1 мин",
       "notesReady": "Заметки готовы",
       "transcriptOnly": "Только расшифровка",
       "exportMarkdown": "Export Markdown",

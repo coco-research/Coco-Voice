@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
-use chrono::DateTime;
+use chrono::{DateTime, Local, TimeZone};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Emitter, Manager};
@@ -699,11 +699,189 @@ pub fn sweep_interrupted_meetings(
     Ok(swept)
 }
 
-/// Build a fallback title formatted as `"Meeting · <date time>"`.
-pub fn fallback_meeting_title(started_at: i64) -> String {
+/// Build a fallback title formatted as `"Meeting · <date time>"` in the given time zone.
+pub fn fallback_meeting_title_in_tz<Tz: TimeZone>(started_at: i64, tz: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
     DateTime::from_timestamp(started_at, 0)
-        .map(|dt| format!("Meeting · {}", dt.format("%b %-d %H:%M")))
+        .map(|dt| {
+            let zoned = dt.with_timezone(tz);
+            format!("Meeting · {}", zoned.format("%b %-d %H:%M"))
+        })
         .unwrap_or_else(|| "Meeting".to_string())
+}
+
+/// Build a fallback title formatted as `"Meeting · <local date time>"`.
+pub fn fallback_meeting_title(started_at: i64) -> String {
+    fallback_meeting_title_in_tz(started_at, &Local)
+}
+
+/// Returns true if a title is generic (e.g. `"Meeting"`, `"Untitled"`) or expresses only a
+/// recording duration (e.g. `"1 minute"`, `"< 1 min"`, `"30 seconds"`, `"01:25"`, `"1 min call"`).
+pub fn is_generic_or_duration_title(title: &str) -> bool {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "meeting"
+            | "meetings"
+            | "the meeting"
+            | "a meeting"
+            | "untitled"
+            | "untitled meeting"
+            | "new meeting"
+            | "meeting notes"
+            | "notes"
+            | "transcript"
+            | "call"
+            | "audio"
+            | "recording"
+            | "summary"
+            | "meeting — mac slept"
+    ) || lower.starts_with("meeting · ")
+    {
+        return true;
+    }
+    is_duration_only_title(&lower)
+}
+
+fn is_duration_only_title(lower: &str) -> bool {
+    let mut s = lower.trim();
+    for prefix in [
+        "less than ",
+        "under ",
+        "about ",
+        "around ",
+        "nearly ",
+        "over ",
+        "<=",
+        "≤",
+        "<",
+        "~",
+    ] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest.trim_start();
+        }
+    }
+    let tokens: Vec<String> = s
+        .split(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | ','))
+        .map(|tok| tok.trim_matches(|c: char| matches!(c, '.' | ':' | ';' | '(' | ')' | '·')))
+        .filter(|tok| !tok.is_empty())
+        .map(str::to_string)
+        .collect();
+    if tokens.is_empty() {
+        return false;
+    }
+
+    let mut saw_duration_signal = false;
+    for tok in &tokens {
+        if is_clock_token(tok) || is_compact_duration_token(tok) || is_duration_unit_word(tok) {
+            saw_duration_signal = true;
+            continue;
+        }
+        if is_number_token(tok)
+            || matches!(
+                tok.as_str(),
+                "a" | "an"
+                    | "and"
+                    | "of"
+                    | "the"
+                    | "meeting"
+                    | "call"
+                    | "recording"
+                    | "session"
+                    | "note"
+                    | "notes"
+                    | "length"
+                    | "duration"
+            )
+        {
+            continue;
+        }
+        return false;
+    }
+    saw_duration_signal
+}
+
+fn is_clock_token(tok: &str) -> bool {
+    let parts: Vec<&str> = tok.split(':').collect();
+    (parts.len() == 2 || parts.len() == 3)
+        && parts.iter().all(|part| {
+            !part.is_empty() && part.len() <= 2 && part.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
+fn is_compact_duration_token(tok: &str) -> bool {
+    let split = tok
+        .bytes()
+        .position(|b| !b.is_ascii_digit() && b != b'.')
+        .unwrap_or(tok.len());
+    if split == 0 || split == tok.len() {
+        return false;
+    }
+    let num = &tok[..split];
+    let unit = &tok[split..];
+    num.bytes().any(|b| b.is_ascii_digit()) && is_duration_unit_word(unit)
+}
+
+fn is_duration_unit_word(tok: &str) -> bool {
+    matches!(
+        tok,
+        "s" | "sec"
+            | "secs"
+            | "second"
+            | "seconds"
+            | "m"
+            | "min"
+            | "mins"
+            | "minute"
+            | "minutes"
+            | "h"
+            | "hr"
+            | "hrs"
+            | "hour"
+            | "hours"
+    )
+}
+
+fn is_number_token(tok: &str) -> bool {
+    if tok
+        .bytes()
+        .all(|b| b.is_ascii_digit() || b == b'.' || b == b'/')
+        && tok.bytes().any(|b| b.is_ascii_digit())
+    {
+        return true;
+    }
+    matches!(
+        tok,
+        "zero"
+            | "one"
+            | "two"
+            | "three"
+            | "four"
+            | "five"
+            | "six"
+            | "seven"
+            | "eight"
+            | "nine"
+            | "ten"
+            | "eleven"
+            | "twelve"
+            | "thirteen"
+            | "fourteen"
+            | "fifteen"
+            | "twenty"
+            | "thirty"
+            | "forty"
+            | "fifty"
+            | "sixty"
+            | "half"
+            | "quarter"
+    )
 }
 
 /// Clean an untrusted model-written title into 1..=6 plain words, or `None` if unusable.
@@ -728,7 +906,7 @@ pub fn sanitize_generated_title(raw: &str) -> Option<String> {
         .join(" ")
         .trim_end_matches(['.', ':', ';', ','])
         .to_string();
-    if cleaned.is_empty() {
+    if cleaned.is_empty() || is_generic_or_duration_title(&cleaned) {
         return None;
     }
     Some(cleaned)
@@ -736,7 +914,27 @@ pub fn sanitize_generated_title(raw: &str) -> Option<String> {
 
 fn is_default_meeting_title(title: &str) -> bool {
     let trimmed = title.trim();
-    trimmed.is_empty() || trimmed == "Meeting" || trimmed == "Meeting — Mac slept"
+    trimmed.is_empty()
+        || trimmed == "Meeting"
+        || trimmed == "Meeting — Mac slept"
+        || trimmed.starts_with("Meeting · ")
+}
+
+fn apply_fallback_title_if_default(
+    store: &MeetingsStore,
+    pipeline: &MeetingPipelineState,
+    meeting_id: i64,
+) {
+    if pipeline.is_renamed(meeting_id) {
+        return;
+    }
+    if let Ok(meeting) = store.meeting(meeting_id) {
+        let trimmed = meeting.title.trim();
+        if trimmed.is_empty() || trimmed == "Meeting" {
+            let fallback = fallback_meeting_title(meeting.started_at);
+            let _ = store.rename_meeting(meeting_id, &fallback);
+        }
+    }
 }
 
 fn generate_short_title<G: NotesGenerator>(
@@ -956,6 +1154,7 @@ where
         .filter(|s| !s.text.trim().is_empty())
         .collect();
     if spoken.is_empty() {
+        apply_fallback_title_if_default(store, pipeline, meeting_id);
         pipeline.finish_job_empty(meeting_id);
         return Ok(AfterStopOutcome::Empty);
     }
@@ -977,6 +1176,7 @@ where
         Ok(g) => match g.context_window() {
             Ok(v) => v,
             Err(_) => {
+                apply_fallback_title_if_default(store, pipeline, meeting_id);
                 let _ = store.set_status(meeting_id, "notes_failed");
                 pipeline.finish_job_failed(meeting_id, NotesFailReason::Failed);
                 return Ok(AfterStopOutcome::Failed {
@@ -1030,6 +1230,7 @@ where
     let mut generator = match generator_result {
         Ok(g) => g,
         Err(reason) => {
+            apply_fallback_title_if_default(store, pipeline, meeting_id);
             let _ = store.set_status(meeting_id, "notes_failed");
             pipeline.finish_job_failed(meeting_id, reason);
             return Ok(AfterStopOutcome::Failed { reason });
@@ -1039,6 +1240,7 @@ where
     // ponytail: ceiling = 1 piece on a 4,096 context; upgrade path = P2 decides
     // whether map-merge comes back or is deleted.
     if require_one_shot_pieces(meeting_id, all_pieces.len()).is_err() {
+        apply_fallback_title_if_default(store, pipeline, meeting_id);
         let _ = store.set_status(meeting_id, "notes_failed");
         pipeline.finish_job_failed(meeting_id, NotesFailReason::Failed);
         return Ok(AfterStopOutcome::Failed {
@@ -1065,6 +1267,7 @@ where
                 saved_notes = store.notes(meeting_id)?;
             }
             Err(_) => {
+                apply_fallback_title_if_default(store, pipeline, meeting_id);
                 let _ = store.set_status(meeting_id, "notes_failed");
                 pipeline.finish_job_failed(meeting_id, NotesFailReason::Failed);
                 return Ok(AfterStopOutcome::Failed {
@@ -2376,6 +2579,156 @@ mod tests {
                 .iter()
                 .all(|p| !p.contains("User template instructions")),
             "notes prompt for a meeting started without a template must stay on default sections"
+        );
+    }
+
+    #[test]
+    fn fallback_title_uses_local_timezone_and_rejects_duration_or_generic_llm_titles() {
+        use chrono::FixedOffset;
+
+        // 2026-11-30 20:30:00 UTC is 15:30 EST (-05:00) and Dec 1 02:00 IST (+05:30).
+        let ts = 1_796_070_600i64;
+        let est = FixedOffset::west_opt(5 * 3600).unwrap();
+        let ist = FixedOffset::east_opt(5 * 3600 + 1800).unwrap();
+        assert_eq!(
+            fallback_meeting_title_in_tz(ts, &est),
+            "Meeting · Nov 30 15:30"
+        );
+        assert_eq!(
+            fallback_meeting_title_in_tz(ts, &ist),
+            "Meeting · Dec 1 02:00"
+        );
+        assert_eq!(
+            fallback_meeting_title(ts),
+            fallback_meeting_title_in_tz(ts, &Local)
+        );
+
+        // Duration-only and generic strings must be rejected by sanitize_generated_title.
+        for bad in [
+            "1 minute",
+            "1 min",
+            "< 1 min",
+            "<1 minute",
+            "5 minutes",
+            "30 seconds",
+            "1 minute meeting",
+            "2-minute call",
+            "01:25",
+            "1h 30m",
+            "less than a minute",
+            "Meeting",
+            "\"Meeting\"",
+            "Untitled",
+            "Meeting notes",
+        ] {
+            assert_eq!(
+                sanitize_generated_title(bad),
+                None,
+                "must reject generic/duration title {bad:?}"
+            );
+        }
+
+        // Real titles (including numbers) must pass cleanly.
+        for good in [
+            "Q4 2026 Launch Plan",
+            "30 Day Roadmap Review",
+            "1:1 with Sarah",
+            "5-Minute Standup Action Items",
+        ] {
+            assert_eq!(
+                sanitize_generated_title(good).as_deref(),
+                Some(good),
+                "must accept real title {good:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn failed_notes_keeps_window_title_or_applies_local_fallback_and_allows_upgrade_on_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let pipeline = MeetingPipelineState::new();
+
+        // 1. Meeting named from window title keeps its name when notes fail (no model).
+        let (window_id, _, _) = seed_meeting_with_audio(&store, dir.path());
+        store
+            .rename_meeting(window_id, "Teams Sprint Review")
+            .unwrap();
+        let fail_window = run_after_stop_with_generator::<FakeGen, _>(
+            &store,
+            &pipeline,
+            window_id,
+            &AfterStopConfig::default(),
+            Err(NotesFailReason::NoModel),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            fail_window,
+            AfterStopOutcome::Failed {
+                reason: NotesFailReason::NoModel
+            }
+        );
+        assert_eq!(
+            store.meeting(window_id).unwrap().title,
+            "Teams Sprint Review"
+        );
+
+        // 2. Unnamed meeting gets local-time fallback when notes fail, and upgrades on retry
+        // when the model produces a real title (rejecting duration-only titles).
+        let (default_id, _, _) = seed_meeting_with_audio(&store, dir.path());
+        let expected_fallback =
+            fallback_meeting_title(store.meeting(default_id).unwrap().started_at);
+        let fail_default = run_after_stop_with_generator::<FakeGen, _>(
+            &store,
+            &pipeline,
+            default_id,
+            &AfterStopConfig::default(),
+            Err(NotesFailReason::NoModel),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            fail_default,
+            AfterStopOutcome::Failed {
+                reason: NotesFailReason::NoModel
+            }
+        );
+        assert_eq!(store.meeting(default_id).unwrap().title, expected_fallback);
+
+        // Retry with duration-only title -> stays on local-time fallback, never "1 minute".
+        let bad_retry = run_after_stop_with_generator(
+            &store,
+            &pipeline,
+            default_id,
+            &AfterStopConfig::default(),
+            Ok(FakeGen::ok("1 minute")),
+            |_| {},
+        )
+        .unwrap();
+        assert!(matches!(
+            bad_retry,
+            AfterStopOutcome::Ready { ref title, .. } if title == &expected_fallback
+        ));
+        assert_eq!(store.meeting(default_id).unwrap().title, expected_fallback);
+
+        // Retry with real title -> upgrades the fallback title cleanly.
+        let good_retry = run_after_stop_with_generator(
+            &store,
+            &pipeline,
+            default_id,
+            &AfterStopConfig::default(),
+            Ok(FakeGen::ok("Desktop Launch Checklist")),
+            |_| {},
+        )
+        .unwrap();
+        assert!(matches!(
+            good_retry,
+            AfterStopOutcome::Ready { ref title, .. } if title == "Desktop Launch Checklist"
+        ));
+        assert_eq!(
+            store.meeting(default_id).unwrap().title,
+            "Desktop Launch Checklist"
         );
     }
 }

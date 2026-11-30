@@ -14,7 +14,7 @@ import { useSettings } from "../../hooks/useSettings";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useUpdateStore } from "../../stores/updateStore";
 import {
-  formatDurationMinutes,
+  formatMeetingDateAndDuration,
   NOTES_READY_TONE,
   OUTLINED_BTN_SM,
   type MeetingListItem,
@@ -303,11 +303,12 @@ export const HomeViewSection: React.FC<HomeViewSectionProps> = ({
       i18n.language,
       DATE_OPTS,
     );
-    const mins = formatDurationMinutes(m.started_at, m.ended_at);
-    const fullMeta =
-      mins !== null
-        ? t("meetings.list.dateAndDuration", { date: dStr, minutes: mins })
-        : dStr;
+    const fullMeta = formatMeetingDateAndDuration(
+      dStr,
+      m.started_at,
+      m.ended_at,
+      t,
+    );
     const suffix = fullMeta.startsWith(dStr) ? fullMeta.slice(dStr.length) : "";
     const dot = m.notes_ready ? DOT_FILLED : DOT_OPEN;
     const badge = m.notes_ready

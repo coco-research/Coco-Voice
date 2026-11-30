@@ -66,6 +66,9 @@ pub struct MeetingOffer {
     pub body: String,
     /// Always false. This module has no capture path.
     pub starts_capture: bool,
+    /// Cleaned meeting name from the app or browser window title, when present.
+    #[serde(default)]
+    pub window_title: Option<String>,
 }
 
 #[derive(Default)]
@@ -88,18 +91,23 @@ impl OfferState {
         }
         self.suppressed
             .retain(|id| input.apps.iter().any(|app| app.bundle_id == *id));
-        self.native_offer(input).or_else(|| self.meet_offer(input))
+        let native = self.native_offer(input);
+        if native.as_ref().is_some_and(|offer| offer.in_call) {
+            return native;
+        }
+        let browser = self.browser_offer(input);
+        if browser.as_ref().is_some_and(|offer| offer.in_call) {
+            return browser;
+        }
+        native.or(browser)
     }
 
     fn native_offer(&self, input: &DetectInput<'_>) -> Option<MeetingOffer> {
         let mut first_open: Option<MeetingOffer> = None;
         if !self.suppressed.contains(ZOOM_BUNDLE) {
             if let Some(app) = find_app(input.apps, ZOOM_BUNDLE) {
-                let offer = native(
-                    "zoom",
-                    ZOOM_BUNDLE,
-                    title_has(app, input.accessibility_granted, "Zoom Meeting"),
-                );
+                let (in_call, window_title) = zoom_window_state(app, input.accessibility_granted);
+                let offer = native("zoom", ZOOM_BUNDLE, in_call, window_title);
                 if offer.in_call {
                     return Some(offer);
                 }
@@ -111,11 +119,9 @@ impl OfferState {
                 continue;
             }
             if let Some(app) = find_app(input.apps, bundle_id) {
-                let offer = native(
-                    "teams",
-                    bundle_id,
-                    title_has(app, input.accessibility_granted, TEAMS_CALL_MARK),
-                );
+                let (in_call, window_title) =
+                    native_teams_window_state(app, input.accessibility_granted);
+                let offer = native("teams", bundle_id, in_call, window_title);
                 if offer.in_call {
                     return Some(offer);
                 }
@@ -127,12 +133,12 @@ impl OfferState {
         first_open
     }
 
-    fn meet_offer(&self, input: &DetectInput<'_>) -> Option<MeetingOffer> {
-        // Titles are the only signal. Without Accessibility already granted there is no offer,
-        // and only a meeting-code title counts as a call; any other Meet title says it may be open.
+    fn browser_offer(&self, input: &DetectInput<'_>) -> Option<MeetingOffer> {
+        // Titles are the only signal. Without Accessibility already granted there is no offer.
         if !input.accessibility_granted {
             return None;
         }
+        let mut first_open: Option<MeetingOffer> = None;
         for bundle_id in MEET_BROWSERS {
             if self.suppressed.contains(*bundle_id) {
                 continue;
@@ -140,24 +146,16 @@ impl OfferState {
             let Some(app) = find_app(input.apps, bundle_id) else {
                 continue;
             };
-            let matched = app.window_titles.iter().any(|title| meet_title(title));
-            if matched {
-                let in_call = app.window_titles.iter().any(|title| meet_call_title(title));
-                let body = if in_call {
-                    "Google Meet is in a call."
-                } else {
-                    "Google Meet may be open."
-                };
-                return Some(MeetingOffer {
-                    bundle_id: (*bundle_id).to_string(),
-                    app: "meet".to_string(),
-                    in_call,
-                    body: body.to_string(),
-                    starts_capture: false,
-                });
+            if let Some(offer) = browser_offer_for_app(bundle_id, app) {
+                if offer.in_call {
+                    return Some(offer);
+                }
+                if first_open.is_none() {
+                    first_open = Some(offer);
+                }
             }
         }
-        None
+        first_open
     }
 }
 
@@ -165,8 +163,571 @@ fn find_app<'a>(apps: &'a [RunningApp], bundle_id: &str) -> Option<&'a RunningAp
     apps.iter().find(|app| app.bundle_id == bundle_id)
 }
 
-fn title_has(app: &RunningApp, accessibility_granted: bool, mark: &str) -> bool {
-    accessibility_granted && app.window_titles.iter().any(|title| title.contains(mark))
+fn browser_offer_for_app(bundle_id: &str, app: &RunningApp) -> Option<MeetingOffer> {
+    let mut open_offer: Option<MeetingOffer> = None;
+
+    // Check browser-hosted Microsoft Teams windows first if any is in a call.
+    let mut teams_seen = false;
+    let mut teams_in_call = false;
+    let mut teams_title: Option<String> = None;
+    for raw in &app.window_titles {
+        if let Some((in_call, cleaned)) = classify_browser_teams_title(raw) {
+            teams_seen = true;
+            if in_call {
+                teams_in_call = true;
+                if teams_title.is_none() {
+                    teams_title = cleaned;
+                }
+            }
+        }
+    }
+    if teams_in_call {
+        return Some(native("teams", bundle_id, true, teams_title));
+    }
+
+    // Check Google Meet windows.
+    let mut meet_seen = false;
+    let mut meet_in_call = false;
+    let mut meet_call_cleaned: Option<String> = None;
+    let mut meet_open_cleaned: Option<String> = None;
+    for raw in &app.window_titles {
+        let stripped = strip_leading_unread_badge(strip_browser_suffix(raw));
+        if meet_title(stripped) {
+            meet_seen = true;
+            let cleaned = clean_meet_window_title(stripped);
+            if meet_call_title(stripped) {
+                meet_in_call = true;
+                if meet_call_cleaned.is_none() {
+                    meet_call_cleaned = cleaned;
+                }
+            } else if meet_open_cleaned.is_none() {
+                meet_open_cleaned = cleaned;
+            }
+        }
+    }
+    if meet_in_call {
+        return Some(MeetingOffer {
+            bundle_id: bundle_id.to_string(),
+            app: "meet".to_string(),
+            in_call: true,
+            body: "Google Meet is in a call.".to_string(),
+            starts_capture: false,
+            window_title: meet_call_cleaned.or(meet_open_cleaned),
+        });
+    }
+
+    if teams_seen {
+        open_offer = Some(native("teams", bundle_id, false, None));
+    } else if meet_seen {
+        open_offer = Some(MeetingOffer {
+            bundle_id: bundle_id.to_string(),
+            app: "meet".to_string(),
+            in_call: false,
+            body: "Google Meet may be open.".to_string(),
+            starts_capture: false,
+            window_title: meet_open_cleaned,
+        });
+    }
+    open_offer
+}
+
+fn zoom_window_state(app: &RunningApp, accessibility_granted: bool) -> (bool, Option<String>) {
+    if !accessibility_granted {
+        return (false, None);
+    }
+    let mut in_call = false;
+    let mut call_title: Option<String> = None;
+    let mut named_title: Option<String> = None;
+    for raw in &app.window_titles {
+        let trimmed = strip_leading_unread_badge(raw.trim());
+        let is_call = trimmed.contains("Zoom Meeting") || trimmed.contains("Zoom Webinar");
+        let cleaned = clean_zoom_window_title(trimmed);
+        if is_call {
+            in_call = true;
+            if call_title.is_none() {
+                call_title = cleaned;
+            }
+        } else if named_title.is_none() {
+            named_title = cleaned;
+        }
+    }
+    let window_title = if in_call {
+        call_title.or(named_title)
+    } else {
+        named_title
+    };
+    (in_call, window_title)
+}
+
+fn native_teams_window_state(
+    app: &RunningApp,
+    accessibility_granted: bool,
+) -> (bool, Option<String>) {
+    if !accessibility_granted {
+        return (false, None);
+    }
+    let mut in_call = false;
+    let mut call_title: Option<String> = None;
+    for raw in &app.window_titles {
+        let trimmed = strip_leading_unread_badge(raw.trim());
+        if let Some((is_call, cleaned)) = classify_teams_core_title(trimmed, false) {
+            if is_call {
+                in_call = true;
+                if call_title.is_none() {
+                    call_title = cleaned;
+                }
+            }
+        }
+    }
+    (in_call, call_title)
+}
+
+fn classify_browser_teams_title(raw: &str) -> Option<(bool, Option<String>)> {
+    let stripped = strip_leading_unread_badge(strip_browser_suffix(raw));
+    classify_teams_core_title(stripped, true)
+}
+
+fn classify_teams_core_title(
+    title: &str,
+    require_teams_suffix: bool,
+) -> Option<(bool, Option<String>)> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some((prefix, explicit_meeting)) = strip_teams_suffix(trimmed) {
+        let prefix = prefix.trim();
+        if explicit_meeting {
+            let cleaned = finalize_meeting_window_title(prefix);
+            return Some((true, cleaned));
+        }
+        if is_teams_non_call_view(prefix) {
+            return Some((false, None));
+        }
+        if prefix.contains(TEAMS_CALL_MARK) {
+            let cleaned = finalize_meeting_window_title(prefix);
+            return Some((true, cleaned));
+        }
+        let cleaned = finalize_meeting_window_title(prefix);
+        return Some((cleaned.is_some(), cleaned));
+    }
+    if require_teams_suffix {
+        return None;
+    }
+    if trimmed.contains(TEAMS_CALL_MARK) {
+        let cleaned = finalize_meeting_window_title(trimmed);
+        return Some((true, cleaned));
+    }
+    None
+}
+
+fn strip_browser_suffix(title: &str) -> &str {
+    let mut s = title.trim();
+    const BROWSER_MARKERS: &[&str] = &[
+        " - Google Chrome",
+        " – Google Chrome",
+        " — Google Chrome",
+        " - Microsoft Edge",
+        " – Microsoft Edge",
+        " — Microsoft Edge",
+        " - Brave",
+        " – Brave",
+        " — Brave",
+        " - Mozilla Firefox",
+        " – Mozilla Firefox",
+        " — Mozilla Firefox",
+        " - Safari",
+        " – Safari",
+        " — Safari",
+        " - Arc",
+        " – Arc",
+        " — Arc",
+    ];
+    for marker in BROWSER_MARKERS {
+        if let Some(idx) = rfind_ascii_case_insensitive(s, marker) {
+            let after = &s[idx + marker.len()..];
+            if after.is_empty()
+                || after.starts_with(" - ")
+                || after.starts_with(" – ")
+                || after.starts_with(" — ")
+                || after.starts_with(" (")
+            {
+                s = s[..idx].trim_end();
+                break;
+            }
+        }
+    }
+    for audio_suffix in [
+        " - Audio playing",
+        " – Audio playing",
+        " - Audio muted",
+        " – Audio muted",
+    ] {
+        if let Some(prefix) = strip_suffix_ascii_case_insensitive(s, audio_suffix) {
+            s = prefix.trim_end();
+        }
+    }
+    s
+}
+
+fn strip_leading_unread_badge(mut title: &str) -> &str {
+    loop {
+        let trimmed = title.trim_start();
+        let bytes = trimmed.as_bytes();
+        let close = match bytes.first() {
+            Some(b'(') => b')',
+            Some(b'[') => b']',
+            _ => return trimmed,
+        };
+        let Some(end) = bytes.iter().position(|&b| b == close) else {
+            return trimmed;
+        };
+        if end <= 1
+            || !bytes[1..end]
+                .iter()
+                .all(|b| b.is_ascii_digit() || *b == b'+')
+        {
+            return trimmed;
+        }
+        let rest = &trimmed[end + 1..];
+        if !rest.starts_with(' ') {
+            return trimmed;
+        }
+        title = rest.trim_start();
+    }
+}
+
+fn strip_teams_suffix(title: &str) -> Option<(&str, bool)> {
+    const MEETING_SUFFIXES: &[&str] = &[
+        " | Microsoft Teams Meeting",
+        " - Microsoft Teams Meeting",
+        " – Microsoft Teams Meeting",
+        " — Microsoft Teams Meeting",
+        " | Teams Meeting",
+        " - Teams Meeting",
+    ];
+    for suffix in MEETING_SUFFIXES {
+        if let Some(prefix) = strip_suffix_ascii_case_insensitive(title, suffix) {
+            return Some((prefix.trim_end(), true));
+        }
+    }
+    if title.eq_ignore_ascii_case("Microsoft Teams Meeting") {
+        return Some(("", true));
+    }
+    const APP_SUFFIXES: &[&str] = &[
+        " | Microsoft Teams",
+        " - Microsoft Teams",
+        " – Microsoft Teams",
+        " — Microsoft Teams",
+        " | Microsoft Teams (work or school)",
+        " - Microsoft Teams (work or school)",
+        " | Microsoft Teams classic",
+        " - Microsoft Teams classic",
+    ];
+    for suffix in APP_SUFFIXES {
+        if let Some(prefix) = strip_suffix_ascii_case_insensitive(title, suffix) {
+            let prefix = prefix.trim_end();
+            let prefix = strip_suffix_ascii_case_insensitive(prefix, " (Meeting)")
+                .map(str::trim_end)
+                .unwrap_or(prefix);
+            return Some((prefix, false));
+        }
+    }
+    if title.eq_ignore_ascii_case("Microsoft Teams")
+        || title.eq_ignore_ascii_case("Microsoft Teams (work or school)")
+        || title.eq_ignore_ascii_case("Microsoft Teams classic")
+    {
+        return Some(("", false));
+    }
+    None
+}
+
+fn is_teams_non_call_view(prefix: &str) -> bool {
+    let trimmed = prefix.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let first_segment = trimmed
+        .split('|')
+        .next()
+        .unwrap_or(trimmed)
+        .trim()
+        .to_ascii_lowercase();
+    matches!(
+        first_segment.as_str(),
+        "" | "chat"
+            | "activity"
+            | "calendar"
+            | "calls"
+            | "teams"
+            | "files"
+            | "apps"
+            | "assignments"
+            | "feed"
+            | "home"
+            | "settings"
+            | "people"
+            | "wiki"
+            | "meet"
+            | "notifications"
+            | "search"
+            | "microsoft teams"
+            | "sign in"
+            | "loading"
+    )
+}
+
+fn clean_zoom_window_title(title: &str) -> Option<String> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    for prefix in [
+        "Zoom Meeting - ",
+        "Zoom Meeting – ",
+        "Zoom Meeting — ",
+        "Zoom Meeting | ",
+        "Zoom Meeting: ",
+        "Zoom Webinar - ",
+        "Zoom Webinar – ",
+        "Zoom Webinar — ",
+        "Zoom Webinar | ",
+        "Zoom Webinar: ",
+    ] {
+        if let Some(rest) = strip_prefix_ascii_case_insensitive(trimmed, prefix) {
+            return finalize_meeting_window_title(rest);
+        }
+    }
+    for suffix in [
+        " - Zoom Meeting",
+        " – Zoom Meeting",
+        " — Zoom Meeting",
+        " | Zoom Meeting",
+        " - Zoom Webinar",
+        " – Zoom Webinar",
+        " — Zoom Webinar",
+        " | Zoom Webinar",
+        " - Zoom Workplace",
+        " – Zoom Workplace",
+        " — Zoom Workplace",
+        " | Zoom Workplace",
+        " - Zoom",
+        " – Zoom",
+        " — Zoom",
+        " | Zoom",
+    ] {
+        if let Some(rest) = strip_suffix_ascii_case_insensitive(trimmed, suffix) {
+            if is_zoom_non_call_view(rest) {
+                return None;
+            }
+            return finalize_meeting_window_title(rest);
+        }
+    }
+    None
+}
+
+fn is_zoom_non_call_view(prefix: &str) -> bool {
+    let lower = prefix.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "" | "zoom"
+            | "zoom workplace"
+            | "zoom meeting"
+            | "zoom webinar"
+            | "home"
+            | "settings"
+            | "preferences"
+            | "chat"
+            | "team chat"
+            | "mail"
+            | "calendar"
+            | "meetings"
+            | "contacts"
+            | "clips"
+            | "whiteboards"
+            | "notes"
+            | "sign in"
+    )
+}
+
+fn clean_meet_window_title(title: &str) -> Option<String> {
+    let trimmed = title.trim();
+    if let Some(rest) = trimmed.strip_prefix("Meet - ") {
+        let rest = rest.trim();
+        if is_bare_meet_code(rest) {
+            return None;
+        }
+        return finalize_meeting_window_title(rest);
+    }
+    for suffix in [
+        " - Google Meet",
+        " – Google Meet",
+        " — Google Meet",
+        " | Google Meet",
+    ] {
+        if let Some(prefix) = strip_suffix_ascii_case_insensitive(trimmed, suffix) {
+            return finalize_meeting_window_title(prefix);
+        }
+    }
+    None
+}
+
+fn is_bare_meet_code(s: &str) -> bool {
+    let bytes = s.trim().as_bytes();
+    bytes.len() == 12
+        && bytes[0..3].iter().all(|b| b.is_ascii_lowercase())
+        && bytes[3] == b'-'
+        && bytes[4..8].iter().all(|b| b.is_ascii_lowercase())
+        && bytes[8] == b'-'
+        && bytes[9..12].iter().all(|b| b.is_ascii_lowercase())
+}
+
+fn finalize_meeting_window_title(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .trim()
+        .trim_matches(|c: char| matches!(c, '-' | '–' | '—' | '|' | ':' | '·'))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.is_empty() {
+        return None;
+    }
+    let lower = cleaned.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "meeting"
+            | "meetings"
+            | "call"
+            | "untitled"
+            | "untitled meeting"
+            | "zoom"
+            | "zoom meeting"
+            | "zoom workplace"
+            | "zoom webinar"
+            | "teams"
+            | "microsoft teams"
+            | "microsoft teams meeting"
+            | "google meet"
+            | "meet"
+            | "new tab"
+    ) {
+        return None;
+    }
+    if crate::meeting_pipeline::is_generic_or_duration_title(&cleaned) {
+        return None;
+    }
+    // Reject bare numeric meeting IDs like "123 456 7890" or "Meeting ID: 123 456 7890".
+    let id_body = strip_prefix_ascii_case_insensitive(&cleaned, "meeting id:")
+        .or_else(|| strip_prefix_ascii_case_insensitive(&cleaned, "id:"))
+        .unwrap_or(&cleaned)
+        .trim();
+    if !id_body.is_empty()
+        && id_body
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '-' | '_'))
+    {
+        return None;
+    }
+    Some(cleaned)
+}
+
+fn rfind_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    (0..=h.len() - n.len()).rev().find(|&i| {
+        haystack.is_char_boundary(i)
+            && haystack.is_char_boundary(i + n.len())
+            && h[i..i + n.len()].eq_ignore_ascii_case(n)
+    })
+}
+
+fn strip_suffix_ascii_case_insensitive<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
+    if suffix.len() > s.len() {
+        return None;
+    }
+    let split = s.len() - suffix.len();
+    if s.is_char_boundary(split) && s[split..].eq_ignore_ascii_case(suffix) {
+        Some(&s[..split])
+    } else {
+        None
+    }
+}
+
+fn strip_prefix_ascii_case_insensitive<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    if prefix.len() > s.len() {
+        return None;
+    }
+    if s.is_char_boundary(prefix.len()) && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        Some(&s[prefix.len()..])
+    } else {
+        None
+    }
+}
+
+/// Pure helper that extracts the best cleaned meeting window title from running apps,
+/// ignoring offer dismissal suppression. Prefers active calls over idle open meeting tabs.
+fn detect_meeting_window_title(accessibility_granted: bool, apps: &[RunningApp]) -> Option<String> {
+    if !accessibility_granted {
+        return None;
+    }
+    let mut open_fallback: Option<String> = None;
+
+    if let Some(app) = find_app(apps, ZOOM_BUNDLE) {
+        let (in_call, title) = zoom_window_state(app, true);
+        if in_call {
+            if let Some(t) = title {
+                return Some(t);
+            }
+        } else if open_fallback.is_none() {
+            open_fallback = title;
+        }
+    }
+
+    for bundle_id in TEAMS_BUNDLES {
+        if let Some(app) = find_app(apps, bundle_id) {
+            let (in_call, title) = native_teams_window_state(app, true);
+            if in_call {
+                if let Some(t) = title {
+                    return Some(t);
+                }
+            }
+        }
+    }
+
+    for bundle_id in MEET_BROWSERS {
+        let Some(app) = find_app(apps, bundle_id) else {
+            continue;
+        };
+        if let Some(offer) = browser_offer_for_app(bundle_id, app) {
+            if offer.in_call {
+                if let Some(t) = offer.window_title {
+                    return Some(t);
+                }
+            } else if open_fallback.is_none() {
+                open_fallback = offer.window_title;
+            }
+        }
+    }
+
+    open_fallback
+}
+
+/// Read any cleaned meeting window title cached on the latest offer without blocking on AX.
+pub fn cached_offer_window_title(app: &AppHandle) -> Option<String> {
+    let runtime = app.try_state::<OfferRuntime>()?;
+    let title = lock(&runtime.last)
+        .as_ref()
+        .and_then(|offer| offer.window_title.clone());
+    title
+}
+
+/// Snapshot running apps and return a cleaned meeting window title if one is open/in a call.
+pub fn detect_live_window_title() -> Option<String> {
+    let (accessibility_granted, apps) = snapshot_running_apps();
+    detect_meeting_window_title(accessibility_granted, &apps)
 }
 
 fn meet_title(title: &str) -> bool {
@@ -196,7 +757,7 @@ fn meet_call_title(title: &str) -> bool {
     }
 }
 
-fn native(app: &str, bundle_id: &str, in_call: bool) -> MeetingOffer {
+fn native(app: &str, bundle_id: &str, in_call: bool, window_title: Option<String>) -> MeetingOffer {
     let body = match (app, in_call) {
         ("zoom", true) => "Zoom is in a call.",
         ("zoom", false) => "Zoom is open.",
@@ -209,6 +770,7 @@ fn native(app: &str, bundle_id: &str, in_call: bool) -> MeetingOffer {
         in_call,
         body: body.to_string(),
         starts_capture: false,
+        window_title,
     }
 }
 
@@ -1003,5 +1565,140 @@ mod tests {
             rejected.is_none(),
             "non-CFString must be rejected via CFGetTypeID"
         );
+    }
+
+    #[test]
+    fn extracts_cleaned_window_titles_for_zoom_teams_chrome_teams_and_meet() {
+        let mut state = OfferState::default();
+
+        // Native Teams (new & classic) strips suffixes and carries cleaned title.
+        let teams_call = vec![app(
+            "com.microsoft.teams2",
+            &["Sprint Review | Microsoft Teams Meeting"],
+        )];
+        let offer = state
+            .decide(&input(true, "14.4", false, true, &teams_call))
+            .expect("teams call offer");
+        assert_eq!(offer.app, "teams");
+        assert!(offer.in_call);
+        assert_eq!(offer.window_title.as_deref(), Some("Sprint Review"));
+
+        // Browser-hosted Teams in Chrome (with unread count and profile suffix).
+        let chrome_teams = vec![app(
+            "com.google.Chrome",
+            &["(2) Q4 Architecture Review | Microsoft Teams - Google Chrome - Work"],
+        )];
+        let offer = state
+            .decide(&input(true, "14.4", false, true, &chrome_teams))
+            .expect("chrome teams call offer");
+        assert_eq!(offer.app, "teams");
+        assert_eq!(offer.bundle_id, "com.google.Chrome");
+        assert!(offer.in_call);
+        assert_eq!(offer.body, "Teams is in a call.");
+        assert_eq!(
+            offer.window_title.as_deref(),
+            Some("Q4 Architecture Review")
+        );
+
+        // Browser Teams non-call tabs (Chat, Calendar, Chat about "Meeting notes") are not calls.
+        for non_call in [
+            "Chat | Microsoft Teams - Google Chrome",
+            "Chat | Alice Smith | Microsoft Teams - Google Chrome",
+            "Chat | Meeting notes | Microsoft Teams - Google Chrome",
+            "Calendar | Microsoft Teams - Google Chrome",
+            "Activity | Microsoft Teams",
+            "Microsoft Teams - Google Chrome",
+        ] {
+            let apps = vec![app("com.google.Chrome", &[non_call])];
+            let offer = state
+                .decide(&input(true, "14.4", false, true, &apps))
+                .expect("teams tab recognized as open");
+            assert_eq!(offer.app, "teams", "expected teams for {non_call:?}");
+            assert!(!offer.in_call, "must not be in_call for {non_call:?}");
+            assert_eq!(
+                offer.window_title, None,
+                "non-call tab {non_call:?} must not become a meeting title"
+            );
+        }
+
+        // Generic Teams call title ("Meeting | Microsoft Teams") is in_call with no window_title.
+        let generic_teams = vec![app(
+            "com.google.Chrome",
+            &["Meeting | Microsoft Teams - Google Chrome"],
+        )];
+        let offer = state
+            .decide(&input(true, "14.4", false, true, &generic_teams))
+            .expect("generic teams call");
+        assert!(offer.in_call);
+        assert_eq!(offer.window_title, None);
+
+        // Active browser Teams call outranks idle Zoom open window.
+        let idle_zoom_active_chrome_teams = vec![
+            app(ZOOM_BUNDLE, &["Zoom Workplace"]),
+            app(
+                "com.google.Chrome",
+                &["Customer Onboarding | Microsoft Teams - Google Chrome"],
+            ),
+        ];
+        let offer = state
+            .decide(&input(
+                true,
+                "14.4",
+                false,
+                true,
+                &idle_zoom_active_chrome_teams,
+            ))
+            .expect("active chrome teams outranks idle zoom");
+        assert_eq!(offer.app, "teams");
+        assert!(offer.in_call);
+        assert_eq!(offer.window_title.as_deref(), Some("Customer Onboarding"));
+
+        // Zoom named call title strips "Zoom Meeting" / "Zoom".
+        let zoom_named = vec![app(
+            ZOOM_BUNDLE,
+            &["Zoom Workplace", "Zoom Meeting - Board Prep"],
+        )];
+        let offer = state
+            .decide(&input(true, "14.4", false, true, &zoom_named))
+            .expect("zoom named call");
+        assert_eq!(offer.app, "zoom");
+        assert!(offer.in_call);
+        assert_eq!(offer.window_title.as_deref(), Some("Board Prep"));
+
+        let zoom_bare = vec![app(ZOOM_BUNDLE, &["Zoom Meeting"])];
+        let offer = state
+            .decide(&input(true, "14.4", false, true, &zoom_bare))
+            .expect("zoom bare call");
+        assert!(offer.in_call);
+        assert_eq!(offer.window_title, None);
+
+        // Google Meet: named tab carries cleaned title, bare code does not.
+        let meet_named = vec![app(
+            "com.google.Chrome",
+            &["Design Critique - Google Meet - Google Chrome"],
+        )];
+        let offer = state
+            .decide(&input(true, "14.4", false, true, &meet_named))
+            .expect("meet named tab");
+        assert_eq!(offer.app, "meet");
+        assert_eq!(offer.window_title.as_deref(), Some("Design Critique"));
+
+        let meet_code = vec![app(
+            "com.google.Chrome",
+            &["Meet - abc-defg-hij - Google Chrome"],
+        )];
+        let offer = state
+            .decide(&input(true, "14.4", false, true, &meet_code))
+            .expect("meet code call");
+        assert!(offer.in_call);
+        assert_eq!(offer.window_title, None);
+
+        // detect_meeting_window_title works even when the offer was dismissed.
+        state.dismiss("com.google.Chrome");
+        assert_eq!(
+            detect_meeting_window_title(true, &chrome_teams).as_deref(),
+            Some("Q4 Architecture Review")
+        );
+        assert_eq!(detect_meeting_window_title(false, &chrome_teams), None);
     }
 }
