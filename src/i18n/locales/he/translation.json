@@ -1009,6 +1009,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} דק׳",
+      "dateAndUnderOneMin": "{{date}} · < 1 דק׳",
       "notesReady": "הסיכום מוכן",
       "transcriptOnly": "תמלול בלבד",
       "exportMarkdown": "Export Markdown",

@@ -1009,6 +1009,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} 分钟",
+      "dateAndUnderOneMin": "{{date}} · < 1 分钟",
       "notesReady": "纪要已就绪",
       "transcriptOnly": "仅转写",
       "exportMarkdown": "Export Markdown",

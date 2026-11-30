@@ -30,6 +30,7 @@ export interface MeetingOffer {
   app: "zoom" | "teams" | "meet" | string;
   inCall: boolean;
   startsCapture: boolean;
+  windowTitle?: string | null;
 }
 
 export interface MeetingStatus {

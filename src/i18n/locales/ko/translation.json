@@ -1009,6 +1009,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}}분",
+      "dateAndUnderOneMin": "{{date}} · < 1분",
       "notesReady": "노트 준비됨",
       "transcriptOnly": "전사만 있음",
       "exportMarkdown": "Export Markdown",

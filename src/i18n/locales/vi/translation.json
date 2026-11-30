@@ -1009,6 +1009,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} phút",
+      "dateAndUnderOneMin": "{{date}} · < 1 phút",
       "notesReady": "Ghi chú đã sẵn sàng",
       "transcriptOnly": "Chỉ bản chép lời",
       "exportMarkdown": "Export Markdown",
