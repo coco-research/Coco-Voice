@@ -14,7 +14,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, Result};
+#[cfg(any(test, not(target_os = "macos")))]
+use anyhow::anyhow;
+use anyhow::Result;
 use chrono::{DateTime, Local, TimeZone};
 use serde::{Deserialize, Serialize};
 use specta::Type;
