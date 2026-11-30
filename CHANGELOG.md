@@ -6,6 +6,17 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.20.10](https://github.com/coco-research/Coco-Voice/compare/v0.20.9...v0.20.10) (2026-11-30)
+
+
+### Fixed
+
+* carry cleaned meeting window titles, use local-time fallback, and show under-1-min duration ([#395](https://github.com/coco-research/Coco-Voice/issues/395)) ([c0c4709](https://github.com/coco-research/Coco-Voice/commit/c0c470988c0c99cce303f6574667c2311f1e5e47))
+* enable Qwen3-4B download on Models and show retry on failure ([#394](https://github.com/coco-research/Coco-Voice/issues/394)) ([7401420](https://github.com/coco-research/Coco-Voice/commit/7401420241b9d9d19be8c6e819d53c325d1ece8b))
+* keep notice descriptions readable in Light appearance ([#392](https://github.com/coco-research/Coco-Voice/issues/392)) ([db07c4a](https://github.com/coco-research/Coco-Voice/commit/db07c4a91d893fc600a0096545fad3d0ce408a1f))
+* keep the Try again button in the shortcut notice on one line ([#389](https://github.com/coco-research/Coco-Voice/issues/389)) ([06a2fc9](https://github.com/coco-research/Coco-Voice/commit/06a2fc9e916ec3c79ce23d58970ab25a7e99fd18))
+* match active calendar event at start, fix Coming up race, and add work-calendar opt-in ([#396](https://github.com/coco-research/Coco-Voice/issues/396)) ([f20f11d](https://github.com/coco-research/Coco-Voice/commit/f20f11dc00c2c59d44a6674bdecd99fffe4a4515))
+
 ## [0.20.9](https://github.com/coco-research/Coco-Voice/compare/v0.20.8...v0.20.9) (2026-11-26)
 
 
