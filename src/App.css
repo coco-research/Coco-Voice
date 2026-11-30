@@ -1,6 +1,22 @@
 @import "tailwindcss";
 @import "./styles/theme.css";
 
+/* Bind Tailwind `dark:` utilities to the app's `data-theme` setting first,
+   falling back to the OS preference only when `theme` is `"system"` (no `data-theme`). */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(
+      :root:not([data-theme="light"]),
+      :root:not([data-theme="light"]) *
+    ) {
+      @slot;
+    }
+  }
+}
+
 @theme inline {
   --color-text: var(--color-text);
   --color-background: var(--color-background);
