@@ -2793,4 +2793,177 @@ mod tests {
             "Desktop Launch Checklist"
         );
     }
+
+    #[test]
+    fn after_stop_multi_piece_merge_error_saves_deterministic_notes_and_marks_notes_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let pipeline = MeetingPipelineState::new();
+        let id = store.start_meeting("Meeting", "parakeet").unwrap();
+        let body =
+            "We reviewed release blockers, rollout timing, and packaging validation. ".repeat(14);
+        let mut seg_ids = Vec::new();
+        for i in 0..16i64 {
+            let sid = store
+                .insert_segment(
+                    id,
+                    i * 20_000,
+                    i * 20_000 + 18_000,
+                    crate::managers::meetings::MeetingChannel::Me,
+                    &body,
+                )
+                .unwrap();
+            seg_ids.push(sid);
+        }
+
+        struct MergeErrPipelineGen {
+            map_calls: usize,
+            merge_failed: bool,
+        }
+        impl NotesGenerator for MergeErrPipelineGen {
+            fn generate(&mut self, prompt: &str) -> Result<String> {
+                if prompt.starts_with("Write a short title") {
+                    return Ok("Release Blockers Review".to_string());
+                }
+                if prompt.starts_with("Label this short transcript excerpt") {
+                    return Ok("Packaging details | Extra detail left out.".to_string());
+                }
+                if prompt.starts_with("Merge these partial meeting notes") {
+                    self.merge_failed = true;
+                    return Err(anyhow!("synthetic merge call failure"));
+                }
+                self.map_calls += 1;
+                let tag = prompt
+                    .split("[S")
+                    .skip(1)
+                    .filter_map(|s| s.split(']').next())
+                    .find(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+                    .unwrap_or("1");
+                Ok(format!(
+                    "SUMMARY: Piece {} deterministic item [S{tag}]",
+                    self.map_calls
+                ))
+            }
+        }
+
+        let out = run_after_stop_with_generator(
+            &store,
+            &pipeline,
+            id,
+            &AfterStopConfig::default(),
+            Ok(MergeErrPipelineGen {
+                map_calls: 0,
+                merge_failed: false,
+            }),
+            |_| {},
+        )
+        .unwrap();
+
+        assert!(
+            matches!(out, AfterStopOutcome::Ready { ref title, .. } if title == "Release Blockers Review"),
+            "after-Stop must reach Ready when merge fails and deterministic merge has notes, got {out:?}"
+        );
+        let meeting = store.meeting(id).unwrap();
+        assert_eq!(meeting.status, "notes_ready");
+        let saved = store.notes(id).unwrap();
+        assert!(
+            saved.len() >= 2,
+            "deterministic notes from multiple pieces must be saved, got {saved:?}"
+        );
+        assert!(saved.iter().any(|n| n.citations.contains(&seg_ids[0])));
+        assert!(
+            saved
+                .iter()
+                .flat_map(|n| n.citations.iter().copied())
+                .max()
+                .unwrap_or(0)
+                > seg_ids[0]
+        );
+    }
+
+    #[test]
+    fn rolling_tick_bounds_large_segment_backlog_inside_context_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let pipeline = MeetingPipelineState::new();
+        let id = store
+            .start_meeting("Rolling Backlog Sync", "parakeet")
+            .unwrap();
+        // 24 segments spanning 12 minutes (~4,200 est. tokens total > single-piece budget).
+        let body = "We reviewed cross-team launch milestones, QA runs, and sign-off readiness. "
+            .repeat(14);
+        let mut seg_ids = Vec::new();
+        for i in 0..24i64 {
+            let sid = store
+                .insert_segment(
+                    id,
+                    i * 30_000,
+                    i * 30_000 + 25_000,
+                    crate::managers::meetings::MeetingChannel::Me,
+                    &body,
+                )
+                .unwrap();
+            seg_ids.push(sid);
+        }
+
+        let extra_tokens = 300usize;
+        let hard_cap = piece_budget(DEFAULT_LOCAL_NOTES_N_CTX, 0);
+
+        struct RollingBudgetGen {
+            extra: usize,
+            hard_cap: usize,
+            prompts: Vec<String>,
+        }
+        impl NotesGenerator for RollingBudgetGen {
+            fn extra_prompt_tokens(&self) -> usize {
+                self.extra
+            }
+            fn generate(&mut self, prompt: &str) -> Result<String> {
+                let total_est = estimate_tokens(prompt).saturating_add(self.extra);
+                assert!(
+                    total_est <= self.hard_cap,
+                    "rolling prompt ({total_est} est. tokens incl. wrapper) exceeded budget ({})",
+                    self.hard_cap
+                );
+                self.prompts.push(prompt.to_string());
+                let tag = prompt
+                    .split("[S")
+                    .skip(1)
+                    .filter_map(|s| s.split(']').next())
+                    .find(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+                    .unwrap_or("1");
+                Ok(format!(
+                    "SUMMARY: Rolling bounded piece {} [S{tag}]",
+                    self.prompts.len()
+                ))
+            }
+        }
+
+        let mut gen = RollingBudgetGen {
+            extra: extra_tokens,
+            hard_cap,
+            prompts: Vec::new(),
+        };
+        let first = rolling_tick_once(&store, &pipeline, id, false, 0, &mut gen)
+            .unwrap()
+            .expect("first rolling tick must produce notes for the first fitting piece");
+        assert_eq!(gen.prompts.len(), 1);
+        assert!(!first.lines.is_empty());
+
+        let last_after_first = {
+            let jobs = pipeline.lock_jobs();
+            jobs.get(&id).map(|j| j.last_segment_id).unwrap_or(0)
+        };
+        assert!(
+            last_after_first > 0 && last_after_first < *seg_ids.last().unwrap(),
+            "first rolling tick must advance only through one fitting piece (got last_seg_id={last_after_first}, max={})",
+            seg_ids.last().unwrap()
+        );
+
+        let second = rolling_tick_once(&store, &pipeline, id, false, 0, &mut gen)
+            .unwrap()
+            .expect("second rolling tick must process the next bounded piece");
+        assert_eq!(gen.prompts.len(), 2);
+        assert!(second.lines.len() >= 2);
+    }
 }

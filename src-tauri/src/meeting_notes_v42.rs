@@ -1052,4 +1052,177 @@ mod tests {
             "Open risks section must contain parsed risk line: {risks:?}"
         );
     }
+
+    #[test]
+    fn guided_gen_extra_prompt_tokens_grows_with_custom_words_and_template() {
+        struct InnerGen {
+            inner_extra: usize,
+            seen_prompts: Vec<String>,
+        }
+        impl NotesGenerator for InnerGen {
+            fn extra_prompt_tokens(&self) -> usize {
+                self.inner_extra
+            }
+            fn generate(&mut self, prompt: &str) -> Result<String> {
+                self.seen_prompts.push(prompt.to_string());
+                Ok(String::new())
+            }
+        }
+
+        let empty_words: Vec<String> = Vec::new();
+        let custom_words: Vec<String> = (0..30).map(|i| format!("DomainGlossaryTerm{i}")).collect();
+        let template_extra =
+            "Group open risks by release owner and preserve exact milestones. ".repeat(20);
+
+        let mut inner = InnerGen {
+            inner_extra: 0,
+            seen_prompts: Vec::new(),
+        };
+        let base_extra = GuidedGen {
+            inner: &mut inner,
+            extra_instructions: None,
+            custom_words: &empty_words,
+        }
+        .extra_prompt_tokens();
+        assert_eq!(base_extra, 0);
+
+        let words_only = GuidedGen {
+            inner: &mut inner,
+            extra_instructions: None,
+            custom_words: &custom_words,
+        }
+        .extra_prompt_tokens();
+        assert!(
+            words_only > 0,
+            "extra_prompt_tokens must grow when custom words are present"
+        );
+
+        let template_only = GuidedGen {
+            inner: &mut inner,
+            extra_instructions: Some(template_extra.clone()),
+            custom_words: &empty_words,
+        }
+        .extra_prompt_tokens();
+        assert!(
+            template_only > 0,
+            "extra_prompt_tokens must grow when template instructions are present"
+        );
+
+        let mut guided_both = GuidedGen {
+            inner: &mut inner,
+            extra_instructions: Some(template_extra),
+            custom_words: &custom_words,
+        };
+        let both = guided_both.extra_prompt_tokens();
+        assert!(
+            both > words_only && both > template_only,
+            "extra_prompt_tokens must include both words ({words_only}) and template ({template_only}), got {both}"
+        );
+        let probe_base = "BASE PROMPT";
+        let _ = guided_both.generate(probe_base).unwrap();
+        let sent = inner.seen_prompts.last().expect("prompt recorded");
+        let appended = sent
+            .strip_prefix(probe_base)
+            .expect("GuidedGen must append suffix to base prompt");
+        assert_eq!(
+            both,
+            crate::meeting_notes_pieces::estimate_tokens(appended),
+            "extra_prompt_tokens must match the exact suffix GuidedGen appends"
+        );
+
+        let mut inner_with_base = InnerGen {
+            inner_extra: 77,
+            seen_prompts: Vec::new(),
+        };
+        let combined = GuidedGen {
+            inner: &mut inner_with_base,
+            extra_instructions: Some("Keep bullets brief.".to_string()),
+            custom_words: &custom_words,
+        }
+        .extra_prompt_tokens();
+        assert!(combined >= 77 + words_only);
+    }
+
+    #[test]
+    fn generate_left_out_reasons_bounds_long_uncovered_span_inside_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let id = store
+            .start_meeting("Long Uncovered Discussion", "parakeet")
+            .unwrap();
+        // 30 adjacent uncovered segments (~5,400 est. tokens total) merge into one single
+        // left-out span because each consecutive gap is 1 s (<= 15 s).
+        let long_text =
+            "We discussed rollout metrics, latency traces, and packaging tradeoffs. ".repeat(12);
+        let mut all_segs = Vec::new();
+        for i in 0..30i64 {
+            let start_ms = i * 5_000;
+            let end_ms = start_ms + 4_000;
+            store
+                .insert_segment(
+                    id,
+                    start_ms,
+                    end_ms,
+                    crate::managers::meetings::MeetingChannel::Others,
+                    &long_text,
+                )
+                .unwrap();
+        }
+        let stored_segs = store.segments(id).unwrap();
+        for s in &stored_segs {
+            all_segs.push(s);
+        }
+
+        let extra_tokens = 400usize;
+        let budget = crate::meeting_notes_pieces::piece_budget(
+            crate::meeting_notes_runner::DEFAULT_LOCAL_NOTES_N_CTX,
+            extra_tokens,
+        );
+        let unbounded_tokens =
+            crate::meeting_notes_pieces::estimate_tokens(&build_left_out_reason_prompt(&all_segs));
+        assert!(
+            unbounded_tokens > budget,
+            "fixture must exceed budget ({budget}) when unbounded, got {unbounded_tokens}"
+        );
+
+        struct BoundedLeftOutGen {
+            extra: usize,
+            budget: usize,
+            prompts: Vec<String>,
+        }
+        impl NotesGenerator for BoundedLeftOutGen {
+            fn extra_prompt_tokens(&self) -> usize {
+                self.extra
+            }
+            fn generate(&mut self, prompt: &str) -> Result<String> {
+                let est = crate::meeting_notes_pieces::estimate_tokens(prompt);
+                assert!(
+                    est <= self.budget,
+                    "left-out prompt ({est} est. tokens) exceeded budget ({})",
+                    self.budget
+                );
+                self.prompts.push(prompt.to_string());
+                Ok("Rollout tradeoffs | Covered packaging metrics not in main notes.".to_string())
+            }
+        }
+
+        let mut gen = BoundedLeftOutGen {
+            extra: extra_tokens,
+            budget,
+            prompts: Vec::new(),
+        };
+        let records = generate_left_out_reasons(&store, id, &[], Some(&mut gen)).unwrap();
+        assert_eq!(records.len(), 1, "30 adjacent segments merge into one span");
+        assert_eq!(
+            records[0].segment_ids.len(),
+            30,
+            "full span segment ids must stay persisted even when prompt excerpt is bounded"
+        );
+        assert_eq!(
+            gen.prompts.len(),
+            1,
+            "bounded left-out prompt must still call the generator"
+        );
+        assert_eq!(records[0].topic, "Rollout tradeoffs");
+    }
 }
