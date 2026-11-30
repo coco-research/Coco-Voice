@@ -11,6 +11,7 @@ import {
   type CleanupNote,
   type CleanupStrings,
 } from "@/lib/utils/cleanupStatus";
+import { formatDownloadFailure } from "@/lib/utils/downloadFailure";
 import { useModelStore } from "@/stores/modelStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 
@@ -102,21 +103,31 @@ const isDownloaded = async (modelId: string) => {
   }
 };
 
-const LocalLlmModelRow: React.FC<{ modelId: string }> = ({ modelId }) => {
+export const LocalLlmModelRow: React.FC<{ modelId: string }> = ({
+  modelId,
+}) => {
   const { t } = useTranslation();
-  const [info, setInfo] = useState<ModelInfo | null | undefined>(undefined);
+  const storeCleanupModel = useModelStore((s) =>
+    s.localCleanupModel?.id === modelId ? s.localCleanupModel : null,
+  );
+  const [fetchedInfo, setFetchedInfo] = useState<ModelInfo | null | undefined>(
+    undefined,
+  );
+  const info =
+    fetchedInfo !== undefined ? fetchedInfo : (storeCleanupModel ?? undefined);
   const progress = useModelStore((s) => s.downloadProgress[modelId]);
   const downloading = useModelStore((s) => modelId in s.downloadingModels);
   const verifying = useModelStore((s) => modelId in s.verifyingModels);
+  const failure = useModelStore((s) => s.downloadFailures[modelId]);
   const downloadModel = useModelStore((s) => s.downloadModel);
   const cancelDownload = useModelStore((s) => s.cancelDownload);
 
   const refresh = useCallback(async () => {
     try {
       const result = await commands.getModelInfo(modelId);
-      setInfo(result.status === "ok" ? result.data : null);
+      setFetchedInfo(result.status === "ok" ? result.data : null);
     } catch {
-      setInfo(null);
+      setFetchedInfo(null);
     }
   }, [modelId]);
 
@@ -154,6 +165,7 @@ const LocalLlmModelRow: React.FC<{ modelId: string }> = ({ modelId }) => {
 
   const busy = downloading || verifying || Boolean(info?.is_downloading);
   const ready = Boolean(info?.is_downloaded) && !busy;
+  const showFailure = Boolean(failure) && !busy && !ready;
   // Bounded for the status string. The bar clamp lives in ProgressBar.
   const percent = Math.max(
     0,
@@ -199,6 +211,22 @@ const LocalLlmModelRow: React.FC<{ modelId: string }> = ({ modelId }) => {
         {t("settings.postProcessing.api.localLlm.cancel")}
       </Button>
     );
+  } else if (showFailure) {
+    modelAction = (
+      <Button
+        type="button"
+        variant="primary"
+        size="sm"
+        data-testid="local-llm-retry-button"
+        onClick={() => {
+          void downloadModel(modelId).finally(() => {
+            void refresh();
+          });
+        }}
+      >
+        {t("v022.models.tryAgainButton", "Try again")}
+      </Button>
+    );
   } else if (info && !ready) {
     modelAction = (
       <Button
@@ -235,15 +263,28 @@ const LocalLlmModelRow: React.FC<{ modelId: string }> = ({ modelId }) => {
       layout="horizontal"
       grouped={true}
     >
-      <div className="flex items-center gap-2">
-        {progressBar}
-        <span className="text-sm text-text/70 whitespace-nowrap">
-          <span aria-live="polite">{livePhrase}</span>
-          {percentSuffix !== "" && (
-            <span aria-hidden="true">{percentSuffix}</span>
+      <div className="flex flex-col items-end gap-1">
+        <div className="flex items-center gap-2">
+          {progressBar}
+          {!showFailure && (
+            <span className="text-sm text-text/70 whitespace-nowrap">
+              <span aria-live="polite">{livePhrase}</span>
+              {percentSuffix !== "" && (
+                <span aria-hidden="true">{percentSuffix}</span>
+              )}
+            </span>
           )}
-        </span>
-        {modelAction}
+          {modelAction}
+        </div>
+        {showFailure && failure && (
+          <p
+            role="alert"
+            data-testid="local-llm-download-error"
+            className="text-xs text-red-400"
+          >
+            {formatDownloadFailure(failure, t)}
+          </p>
+        )}
       </div>
     </SettingContainer>
   );

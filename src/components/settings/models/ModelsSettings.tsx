@@ -5,23 +5,22 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, Globe, RefreshCw } from "lucide-react";
 import type { ModelCardStatus } from "@/components/onboarding";
 import RecommendedBadge from "@/components/onboarding/RecommendedBadge";
-import { useModelStore } from "@/stores/modelStore";
+import { LOCAL_LLM_DEFAULT_MODEL_ID, useModelStore } from "@/stores/modelStore";
 import { useSettings } from "@/hooks/useSettings";
 import {
   getLanguageLabel,
   MODEL_CAPABILITY_LANGUAGES,
   supportsLanguageCode,
 } from "@/lib/constants/languages.ts";
+import { formatDownloadFailure } from "@/lib/utils/downloadFailure";
 import { formatModelSize } from "@/lib/utils/format";
-import type { DownloadFailureCause, ModelInfo } from "@/bindings";
+import type { ModelInfo } from "@/bindings";
 
 const DOT_FILLED = "●";
 
 const modelSupportsLanguage = (model: ModelInfo, langCode: string): boolean => {
   return supportsLanguageCode(model.supported_languages, langCode);
 };
-
-const LOCAL_LLM_DEFAULT_MODEL_ID = "Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf";
 
 const isCleanupLlmModel = (model: ModelInfo): boolean => {
   return model.engine_type === "LlamaCpp";
@@ -87,31 +86,6 @@ export function formatSpeechModelSubtitle(
     .join(" · ");
 }
 
-function formatDownloadFailure(
-  cause: DownloadFailureCause,
-  t: TFunction,
-): string {
-  switch (cause) {
-    case "network":
-      return t(
-        "v022.models.downloadFailedNetwork",
-        "Download failed: check your connection.",
-      );
-    case "disk_space":
-      return t(
-        "v022.models.downloadFailedDiskSpace",
-        "Download failed: not enough free disk space.",
-      );
-    case "checksum":
-      return t(
-        "v022.models.downloadFailedChecksum",
-        "Download failed: file check did not match.",
-      );
-    default:
-      return t("v022.models.downloadFailedOther", "Download failed.");
-  }
-}
-
 export const ModelsSettings: React.FC = () => {
   const { t } = useTranslation();
   const { settings, setPostProcessProvider, updateSetting } = useSettings();
@@ -124,6 +98,7 @@ export const ModelsSettings: React.FC = () => {
   const languageSearchInputRef = useRef<HTMLInputElement>(null);
   const {
     models,
+    localCleanupModel: storeCleanupModel,
     currentModel,
     downloadingModels,
     downloadProgress,
@@ -172,13 +147,29 @@ export const ModelsSettings: React.FC = () => {
     return getLanguageLabel(languageFilter) || "";
   }, [languageFilter, t]);
 
+  const localCleanupModel = useMemo(() => {
+    if (storeCleanupModel && isCleanupLlmModel(storeCleanupModel)) {
+      return storeCleanupModel;
+    }
+    const cleanupModels = models.filter(isCleanupLlmModel);
+    return (
+      cleanupModels.find((m) => m.id === LOCAL_LLM_DEFAULT_MODEL_ID) ??
+      cleanupModels[0] ??
+      null
+    );
+  }, [models, storeCleanupModel]);
+
+  const findTrackedModel = (modelId: string): ModelInfo | undefined =>
+    models.find((m: ModelInfo) => m.id === modelId) ??
+    (localCleanupModel?.id === modelId ? localCleanupModel : undefined);
+
   const getModelStatus = (modelId: string): ModelCardStatus => {
     if (modelId in extractingModels) return "extracting";
     if (modelId in verifyingModels) return "verifying";
     if (modelId in downloadingModels) return "downloading";
     if (switchingModelId === modelId) return "switching";
     if (modelId === currentModel) return "active";
-    const model = models.find((m: ModelInfo) => m.id === modelId);
+    const model = findTrackedModel(modelId);
     if (model?.is_downloaded) return "available";
     return "downloadable";
   };
@@ -197,7 +188,7 @@ export const ModelsSettings: React.FC = () => {
   };
 
   const handleModelDelete = async (modelId: string) => {
-    const model = models.find((m: ModelInfo) => m.id === modelId);
+    const model = findTrackedModel(modelId);
     const modelName = model?.name || modelId;
     const isActive = modelId === currentModel;
 
@@ -228,13 +219,8 @@ export const ModelsSettings: React.FC = () => {
     }
   };
 
-  const { speechModels, localCleanupModel } = useMemo(() => {
+  const speechModels = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const cleanupModels = models.filter(isCleanupLlmModel);
-    const cleanupCandidate =
-      cleanupModels.find((m) => m.id === LOCAL_LLM_DEFAULT_MODEL_ID) ??
-      cleanupModels[0] ??
-      null;
 
     const speech = models.filter((model: ModelInfo) => {
       if (isCleanupLlmModel(model)) return false;
@@ -261,7 +247,7 @@ export const ModelsSettings: React.FC = () => {
       return 0;
     });
 
-    return { speechModels: speech, localCleanupModel: cleanupCandidate };
+    return speech;
   }, [models, languageFilter, searchQuery, currentModel]);
 
   // AC-D13: Local clean-up model (Qwen3-4B) is "In use" ONLY when post-processing
@@ -606,7 +592,7 @@ export const ModelsSettings: React.FC = () => {
                     localCleanupModel &&
                     void handleModelDownload(localCleanupModel.id)
                   }
-                  className="rounded-lg border border-mid-gray/40 px-2.5 py-1 text-xs font-semibold text-text cursor-pointer hover:bg-mid-gray/10 disabled:opacity-50"
+                  className="rounded-lg border border-mid-gray/40 px-2.5 py-1 text-xs font-semibold text-text cursor-pointer hover:bg-mid-gray/10 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {t("v022.models.downloadButton", "Download")}
                 </button>
@@ -614,9 +600,9 @@ export const ModelsSettings: React.FC = () => {
                 <>
                   <button
                     type="button"
-                    onClick={() => {
-                      void updateSetting("post_process_enabled", true);
-                      void setPostProcessProvider("local_llm");
+                    onClick={async () => {
+                      await updateSetting("post_process_enabled", true);
+                      await setPostProcessProvider("local_llm");
                     }}
                     className="rounded-lg border border-mid-gray/40 px-2.5 py-1 text-xs font-semibold text-text cursor-pointer hover:bg-mid-gray/10"
                   >
