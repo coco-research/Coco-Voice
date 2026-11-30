@@ -1276,7 +1276,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "Đã chọn {{count}}.",
-      "blockedWorkMarked": "Bạn đã đánh dấu là lịch công việc: không bao giờ đọc"
+      "blockedWorkMarked": "Bạn đã đánh dấu là lịch công việc: không bao giờ đọc",
+      "useWorkCalendarForNames": "Dùng lịch công việc này cho tên cuộc họp",
+      "workOptInOnNote": "{{account}} · Việc đọc chỉ diễn ra trên máy Mac này",
+      "workOptInOffNote": "{{account}} · Bị chặn theo mặc định cho đến khi bật"
     },
     "files": {
       "chooseFolder": "Chọn thư mục",

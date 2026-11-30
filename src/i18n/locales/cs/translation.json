@@ -1276,7 +1276,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "Vybráno: {{count}}.",
-      "blockedWorkMarked": "Označili jste jako pracovní: nikdy se nečte"
+      "blockedWorkMarked": "Označili jste jako pracovní: nikdy se nečte",
+      "useWorkCalendarForNames": "Použít tento pracovní kalendář pro názvy schůzek",
+      "workOptInOnNote": "{{account}} · Čtení zůstává na tomto Macu",
+      "workOptInOffNote": "{{account}} · Ve výchozím stavu blokováno, dokud není zapnuto"
     },
     "files": {
       "chooseFolder": "Vybrat složku",

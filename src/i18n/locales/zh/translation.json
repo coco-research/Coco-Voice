@@ -1276,7 +1276,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "已选择 {{count}} 个。",
-      "blockedWorkMarked": "您已标记为工作日程：绝不读取"
+      "blockedWorkMarked": "您已标记为工作日程：绝不读取",
+      "useWorkCalendarForNames": "使用此工作日历获取会议名称",
+      "workOptInOnNote": "{{account}} · 读取仅保留在此 Mac 上",
+      "workOptInOffNote": "{{account}} · 默认阻止，开启后才会读取"
     },
     "files": {
       "chooseFolder": "选择文件夹",

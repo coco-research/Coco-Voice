@@ -83,6 +83,8 @@ const keptEvents: Array<{
   title: string;
   calendar_name: string;
 }> = [];
+let closeUpcomingCount = 0;
+let applyStartedCalendarCount = 0;
 const eventHandlers = new Map<
   string,
   Set<(ev: { payload?: unknown }) => void>
@@ -224,7 +226,14 @@ mock.module("../src/bindings.meetings", () => ({
       keptEvents.push({ start, title, calendar_name });
       return { status: "ok", data: sample };
     },
-    closeUpcomingMeetings: async () => ({ status: "ok", data: null }),
+    closeUpcomingMeetings: async () => {
+      closeUpcomingCount += 1;
+      return { status: "ok", data: null };
+    },
+    applyStartedCalendarToActiveMeeting: async () => {
+      applyStartedCalendarCount += 1;
+      return { status: "ok", data: recordingStatus };
+    },
   },
 }));
 
@@ -521,6 +530,8 @@ async function openConsentFromComingUp() {
 describe("Coming up row started status and event hold", () => {
   beforeEach(() => {
     keptEvents.length = 0;
+    closeUpcomingCount = 0;
+    applyStartedCalendarCount = 0;
     eventHandlers.clear();
     currentMeetingStatus = idleStatus;
     currentMeetingSegments = [];
@@ -604,6 +615,9 @@ describe("Coming up row started status and event hold", () => {
   test("ok start marks row as Notes started and calls keepUpcomingForNotes once", async () => {
     const mounted = await openConsentFromComingUp();
     try {
+      // B3a unmount race fix: opening consent must NOT close/drop upcoming events in memory.
+      expect(closeUpcomingCount).toBe(0);
+
       const dialogNodes = collectElements(
         mounted.getTree(),
         (el) => el.props["data-testid"] === "frame-2-consent",
@@ -623,6 +637,9 @@ describe("Coming up row started status and event hold", () => {
           calendar_name: sample.calendar_name,
         },
       ]);
+      // B3a order race fix: kept event is immediately applied to the active recording.
+      expect(applyStartedCalendarCount).toBe(1);
+      expect(closeUpcomingCount).toBe(0);
 
       const stopBtns = collectElements(
         mounted.getTree(),

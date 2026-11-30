@@ -304,10 +304,12 @@ export const UpcomingMeetingsList: React.FC<UpcomingMeetingsListProps> = ({
   );
 };
 
-function selectedCount(settings: unknown): number {
+function selectedIds(settings: unknown): string[] {
   const v = (settings as { selected_calendars?: unknown } | null)
     ?.selected_calendars;
-  return Array.isArray(v) ? v.length : 0;
+  return Array.isArray(v)
+    ? v.filter((x): x is string => typeof x === "string")
+    : [];
 }
 
 /**
@@ -317,6 +319,7 @@ function selectedCount(settings: unknown): number {
 export const UpcomingMeetings: React.FC<{
   mode?: "card" | "page";
   startedKey?: string | null;
+  closeOnUnmount?: boolean;
   onOpenConsent: () => void;
   onStartNotes?: (meeting: UpcomingMeeting) => void;
   onOpenView?: () => void;
@@ -325,6 +328,7 @@ export const UpcomingMeetings: React.FC<{
 }> = ({
   mode = "card",
   startedKey = null,
+  closeOnUnmount = true,
   onOpenConsent,
   onStartNotes,
   onOpenView,
@@ -334,7 +338,9 @@ export const UpcomingMeetings: React.FC<{
   const { settings } = useSettings();
   const [meetings, setMeetings] = useState<UpcomingMeeting[]>([]);
   const [permissionDenied, setPermissionDenied] = useState(false);
-  const picked = selectedCount(settings);
+  const pickedIds = selectedIds(settings);
+  const picked = pickedIds.length;
+  const pickedKey = [...pickedIds].sort().join("\0");
 
   useEffect(() => {
     let cancelled = false;
@@ -361,9 +367,11 @@ export const UpcomingMeetings: React.FC<{
     return () => {
       cancelled = true;
       setMeetings([]);
-      void commands.closeUpcomingMeetings();
+      if (closeOnUnmount) {
+        void commands.closeUpcomingMeetings();
+      }
     };
-  }, [picked]);
+  }, [picked, pickedKey, closeOnUnmount]);
 
   return (
     <UpcomingMeetingsList
