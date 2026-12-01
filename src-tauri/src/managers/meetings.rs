@@ -416,6 +416,27 @@ impl MeetingsStore {
         Ok(id)
     }
 
+    /// Remove transcript rows by ID without touching audio files on disk (used when
+    /// retroactive bleed suppression identifies an earlier `Me` echo line).
+    pub fn delete_segment_rows(&self, meeting_id: i64, ids: &[i64]) -> Result<usize> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.connection()?;
+        let tx = conn.transaction()?;
+        let mut removed = 0usize;
+        {
+            let mut stmt = tx.prepare(
+                "DELETE FROM meeting_segments WHERE meeting_id = ?1 AND id = ?2",
+            )?;
+            for &seg_id in ids {
+                removed += stmt.execute(params![meeting_id, seg_id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(removed)
+    }
+
     pub fn segments(&self, meeting_id: i64) -> Result<Vec<MeetingSegment>> {
         let conn = self.connection()?;
         let mut stmt = conn.prepare(
@@ -2195,5 +2216,35 @@ mod tests {
             24 * 60 * 60 - 1
         )));
         assert!(should_run_daily_purge(Duration::from_secs(24 * 60 * 60)));
+    }
+
+    #[test]
+    fn delete_segment_rows_scopes_to_meeting_and_preserves_other_rows() {
+        let dir = tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let m1 = store.start_meeting("M1", "parakeet").unwrap();
+        let m2 = store.start_meeting("M2", "parakeet").unwrap();
+
+        let s1 = store
+            .insert_segment(m1, 0, 1_000, MeetingChannel::Others, "hello")
+            .unwrap();
+        let s2 = store
+            .insert_segment(m1, 100, 1_100, MeetingChannel::Me, "hello")
+            .unwrap();
+        let s3 = store
+            .insert_segment(m2, 0, 1_000, MeetingChannel::Me, "keep me")
+            .unwrap();
+
+        assert_eq!(store.delete_segment_rows(m1, &[]).unwrap(), 0);
+        // Attempting to delete m2's segment via m1 must not remove it.
+        assert_eq!(store.delete_segment_rows(m1, &[s2, s3]).unwrap(), 1);
+
+        let m1_segs = store.segments(m1).unwrap();
+        assert_eq!(m1_segs.len(), 1);
+        assert_eq!(m1_segs[0].id, s1);
+
+        let m2_segs = store.segments(m2).unwrap();
+        assert_eq!(m2_segs.len(), 1);
+        assert_eq!(m2_segs[0].id, s3);
     }
 }

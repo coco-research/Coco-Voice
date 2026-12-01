@@ -18,6 +18,7 @@ import {
   formatMeetingParticipantsLine,
   segmentChannelLabel,
 } from "./channelLabels";
+import { mergeOrderedSegments } from "./LiveTranscriptSection";
 
 // Same slack the overlay uses: within ~a line of the bottom counts as pinned.
 const PIN_SLACK_PX = 16;
@@ -29,29 +30,13 @@ function formatOffset(ms: number): string {
   return `${minutes}:${seconds}`;
 }
 
-function sameSegment(a: MeetingSegmentView, b: MeetingSegmentView): boolean {
-  return (
-    a.meeting_id === b.meeting_id &&
-    a.channel === b.channel &&
-    a.start_ms === b.start_ms &&
-    a.end_ms === b.end_ms
-  );
-}
-
-// Oldest first, no duplicates. A segment can arrive on the event before the
-// stored list is read, so the two sources are merged.
-// ponytail: linear scan per segment; a meeting has one row per chunk, so small.
+// Oldest first by (start_ms, channel), no duplicates. A segment can arrive on the
+// event before the stored list is read, so the two sources are merged.
 function mergeSegments(
   current: MeetingSegmentView[],
   incoming: MeetingSegmentView[],
 ): MeetingSegmentView[] {
-  const next = [...current];
-  for (const segment of incoming) {
-    if (!next.some((existing) => sameSegment(existing, segment))) {
-      next.push(segment);
-    }
-  }
-  return next.sort((a, b) => a.start_ms - b.start_ms);
+  return mergeOrderedSegments(current, incoming);
 }
 
 function warningKey(warning: MeetingWarning): string {

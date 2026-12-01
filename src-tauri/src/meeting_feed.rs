@@ -8,6 +8,7 @@ use std::thread::{self, JoinHandle};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::audio_toolkit::audio::AppendWav;
+use crate::managers::meeting_bleed::{AudioBleedGate, BleedDecision, TranscriptBleedFilter};
 use crate::managers::meeting_chunker::{ChannelChunker, FinishedChunk};
 use crate::managers::meetings::{MeetingChannel, MeetingsStore};
 use crate::managers::transcription::TranscriptionManager;
@@ -63,6 +64,7 @@ pub(crate) struct Feed {
     pub(crate) me_wav: Mutex<Option<AppendWav>>,
     pub(crate) me: Mutex<ChannelChunker>,
     pub(crate) others: Mutex<ChannelChunker>,
+    pub(crate) bleed_gate: Mutex<AudioBleedGate>,
     pub(crate) tx: Mutex<Option<Sender<Job>>>,
     pub(crate) write_failed: AtomicBool,
     pub(crate) heard: AtomicBool,
@@ -89,7 +91,9 @@ impl Feed {
         if !write_optional(&self.me_wav, &self.write_failed, samples) {
             return;
         }
-        self.push_chunker(&self.me, samples);
+        // Raw mic.wav stays untouched; only the chunker/ASR copy passes through the bleed gate.
+        let cleaned = self.bleed_gate.lock().unwrap_or_else(poison).filter_me(samples);
+        self.push_chunker(&self.me, &cleaned);
     }
 
     pub(crate) fn push_me_chunker(&self, samples: &[f32]) {
@@ -97,7 +101,8 @@ impl Feed {
         if *paused {
             return;
         }
-        self.push_chunker(&self.me, samples);
+        let cleaned = self.bleed_gate.lock().unwrap_or_else(poison).filter_me(samples);
+        self.push_chunker(&self.me, &cleaned);
     }
 
     pub(crate) fn push_others(&self, samples: &[f32]) {
@@ -111,6 +116,7 @@ impl Feed {
         if !write_wav(&self.system_wav, &self.write_failed, samples) {
             return;
         }
+        self.bleed_gate.lock().unwrap_or_else(poison).push_far(samples);
         self.push_chunker(&self.others, samples);
     }
 
@@ -221,8 +227,16 @@ pub(crate) fn spawn_worker(
     app: Option<AppHandle>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
+        let mut bleed_filter = TranscriptBleedFilter::new();
         while let Ok(job) = rx.recv() {
-            record_chunk(&store, id, job, test_transcribe.as_ref(), app.as_ref());
+            record_chunk(
+                &store,
+                id,
+                job,
+                test_transcribe.as_ref(),
+                app.as_ref(),
+                &mut bleed_filter,
+            );
         }
     })
 }
@@ -233,6 +247,7 @@ fn record_chunk(
     job: Job,
     test_transcribe: Option<&TranscribeFn>,
     app: Option<&AppHandle>,
+    bleed_filter: &mut TranscriptBleedFilter,
 ) {
     let transcribed = if let Some(transcribe) = test_transcribe {
         transcribe(job.samples)
@@ -247,13 +262,37 @@ fn record_chunk(
         Err("transcription manager missing".to_string())
     };
     match transcribed {
-        Ok(text) => {
-            if store
-                .insert_segment(id, job.start_ms, job.end_ms, job.channel, &text)
-                .is_err()
-            {
-                log::warn!("meeting {id} segment insert failed");
-                return;
+        Ok(raw_text) => {
+            let text = match job.channel {
+                MeetingChannel::Me => match bleed_filter.filter_me(job.start_ms, job.end_ms, &raw_text) {
+                    BleedDecision::Drop => return,
+                    BleedDecision::Keep(cleaned) => cleaned,
+                },
+                MeetingChannel::Others => raw_text,
+            };
+            let seg_id = match store.insert_segment(id, job.start_ms, job.end_ms, job.channel, &text) {
+                Ok(seg_id) => seg_id,
+                Err(_) => {
+                    log::warn!("meeting {id} segment insert failed");
+                    return;
+                }
+            };
+            match job.channel {
+                MeetingChannel::Me => {
+                    bleed_filter.record_me(seg_id, job.start_ms, job.end_ms, &text);
+                }
+                MeetingChannel::Others => {
+                    let retro = bleed_filter.record_others_and_find_retro_bleed(
+                        job.start_ms,
+                        job.end_ms,
+                        &text,
+                    );
+                    if !retro.is_empty() {
+                        if let Err(err) = store.delete_segment_rows(id, &retro) {
+                            log::warn!("meeting {id} retro bleed cleanup failed: {err}");
+                        }
+                    }
+                }
             }
             if let Some(app) = app {
                 let _ = app.emit(
@@ -290,9 +329,68 @@ fn record_chunk(
 mod tests {
     use super::*;
     use crate::managers::meeting_chunker::CHANNEL_ME;
+    use std::collections::VecDeque;
+    use std::sync::mpsc;
 
     #[test]
     fn non_fake_chunker_without_app_returns_err() {
         assert!(chunker(None, CHANNEL_ME, false).is_err());
+    }
+
+    #[test]
+    fn worker_suppresses_me_bleed_both_orders_and_trims_double_talk_edge() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let id = store.start_meeting("Bleed Worker", "parakeet").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let replies = Arc::new(Mutex::new(VecDeque::from([
+            // 1. Others arrives first
+            "Good morning everyone, thanks for joining the weekly product review.".to_string(),
+            // 2. Me echo arrives second -> dropped immediately
+            "Good morning everyone, thanks for joining the weekly product review.".to_string(),
+            // 3. Me echo arrives BEFORE Others -> inserted then retroactively deleted
+            "Our first priority is fixing the local model download button.".to_string(),
+            // 4. Others arrives for that turn -> deletes #3
+            "Our first priority is fixing the local model download button in the Models tab.".to_string(),
+            // 5. Double-talk Others
+            "When the remote voice comes out of the Mac speakers, the microphone picks it right back up.".to_string(),
+            // 6. Double-talk Me with echoed leading sentence -> trimmed to Me's real words
+            "When the remote voice comes out of the Mac speaker. Yeah, and then it duplicates your exact sentence under my name.".to_string(),
+        ])));
+        let transcribe: TranscribeFn =
+            Arc::new(move |_| Ok(replies.lock().unwrap().pop_front().unwrap_or_default()));
+        let worker = spawn_worker(store.clone(), id, rx, Some(transcribe), None);
+
+        let jobs = [
+            (MeetingChannel::Others, 2_000, 6_000),
+            (MeetingChannel::Me, 2_050, 6_050),
+            (MeetingChannel::Me, 26_500, 30_000),
+            (MeetingChannel::Others, 26_200, 32_000),
+            (MeetingChannel::Others, 114_600, 120_180),
+            (MeetingChannel::Me, 114_630, 121_800),
+        ];
+        for (channel, start_ms, end_ms) in jobs {
+            tx.send(Job {
+                channel,
+                start_ms,
+                end_ms,
+                samples: vec![0.1; 480],
+                _pending: PendingGuard::acquire(),
+            })
+            .unwrap();
+        }
+        drop(tx);
+        worker.join().unwrap();
+
+        let segs = store.segments(id).unwrap();
+        assert_eq!(segs.len(), 4, "expected 3 Others + 1 trimmed Me, got: {segs:?}");
+        assert_eq!(segs[0].channel, "others");
+        assert_eq!(segs[1].channel, "others");
+        assert_eq!(segs[2].channel, "others");
+        assert_eq!(segs[3].channel, "me");
+        assert_eq!(
+            segs[3].text,
+            "Yeah, and then it duplicates your exact sentence under my name."
+        );
     }
 }

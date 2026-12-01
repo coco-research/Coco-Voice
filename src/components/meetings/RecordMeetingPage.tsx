@@ -13,7 +13,10 @@ import {
 } from "../../bindings.meetings";
 import { useSettings } from "../../hooks/useSettings";
 import { formatMeetingParticipantsLine } from "./channelLabels";
-import { LiveTranscriptSection } from "./LiveTranscriptSection";
+import {
+  LiveTranscriptSection,
+  mergeOrderedSegments,
+} from "./LiveTranscriptSection";
 import { UpcomingMeetings, upcomingEventKey } from "./UpcomingMeetings";
 import type { UpcomingMeeting } from "./upcoming";
 import {
@@ -803,7 +806,9 @@ export const RecordMeetingPage: React.FC = () => {
         setNotesSnapshot(null);
         setMeetingTitle(ev.payload.title ?? "");
         void commands.meetingSegments(ev.payload.meeting_id).then((res) => {
-          if (!cancelled && res.status === "ok") setSegments(res.data);
+          if (!cancelled && res.status === "ok") {
+            setSegments((prev) => mergeOrderedSegments(prev, res.data));
+          }
         });
         void refreshMeetingData(ev.payload.meeting_id);
       }
@@ -817,7 +822,7 @@ export const RecordMeetingPage: React.FC = () => {
         activeMeetingIdRef.current === null ||
         ev.payload.meeting_id === activeMeetingIdRef.current
       ) {
-        setSegments((prev) => [...prev, ev.payload]);
+        setSegments((prev) => mergeOrderedSegments(prev, [ev.payload]));
       }
     })
       .then((u) => unlisteners.push(u))

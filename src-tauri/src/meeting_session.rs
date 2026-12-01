@@ -14,6 +14,7 @@ use std::thread::JoinHandle;
 use tauri::{AppHandle, Manager};
 
 use crate::audio_toolkit::audio::AppendWav;
+use crate::managers::meeting_bleed::AudioBleedGate;
 use crate::managers::meeting_capture::MeetingMic;
 use crate::managers::meeting_chunker::{
     plan_meeting_model, MeetingStartRefusal, CHANNEL_ME, CHANNEL_OTHERS,
@@ -470,16 +471,22 @@ impl MeetingRecorders for MeetingSession {
 }
 
 #[cfg(target_os = "macos")]
+impl TapBuf {
+    /// Attach the live feed and drop pre-arm tap samples captured while DB/WAV/mic were
+    /// still opening so `Others` (`system.wav`) and `Me` (`mic.wav`) share one `t = 0` clock.
+    fn arm_aligned(&mut self, feed: &Arc<Feed>) -> usize {
+        self.feed = Some(Arc::clone(feed));
+        let dropped = self.pending.len();
+        self.pending.clear();
+        dropped
+    }
+}
+
+#[cfg(target_os = "macos")]
 impl TapHold {
     fn arm(&self, feed: &Arc<Feed>) {
-        let pending = {
-            let mut buf = self.gate.lock().unwrap_or_else(poison);
-            buf.feed = Some(Arc::clone(feed));
-            std::mem::take(&mut buf.pending)
-        };
-        if !pending.is_empty() {
-            feed.push_others(&pending);
-        }
+        let mut buf = self.gate.lock().unwrap_or_else(poison);
+        let _ = buf.arm_aligned(feed);
     }
 }
 
@@ -580,12 +587,17 @@ fn flush_one(wav: &Mutex<AppendWav>, failed: &AtomicBool) {
     }
 }
 
-fn arm_mic(app: &AppHandle, meeting_id: i64, feed: Arc<Feed>) -> anyhow::Result<MeetingMic> {
+fn arm_mic(
+    app: &AppHandle,
+    meeting_id: i64,
+    feed: Arc<Feed>,
+    session_origin: std::time::Instant,
+) -> anyhow::Result<MeetingMic> {
     let dir = crate::portable::app_data_dir(app)?
         .join("meetings")
         .join(meeting_id.to_string());
     let selected = crate::settings::get_settings(app).selected_microphone;
-    let mic = MeetingMic::from_wav(dir.join("mic.wav"), selected, std::time::Instant::now())?;
+    let mic = MeetingMic::from_wav(dir.join("mic.wav"), selected, session_origin)?;
     let hooked = Arc::clone(&feed);
     mic.set_on_samples(Arc::new(move |samples| {
         hooked.push_me_chunker(samples);
@@ -741,6 +753,7 @@ impl MeetingSession {
             me_wav: Mutex::new(me_wav),
             me: Mutex::new(me_chunker),
             others: Mutex::new(others_chunker),
+            bleed_gate: Mutex::new(AudioBleedGate::new()),
             tx: Mutex::new(Some(tx)),
             write_failed: AtomicBool::new(false),
             heard: AtomicBool::new(false),
@@ -748,15 +761,12 @@ impl MeetingSession {
             warnings: Mutex::new(Vec::new()),
             mic_name: Mutex::new(None),
         });
-        #[cfg(target_os = "macos")]
-        if let Some(hold) = hold.as_ref() {
-            hold.arm(&feed);
-        }
+        let session_origin = std::time::Instant::now();
         let mic: Option<Arc<dyn SessionMic>> = if live {
             match self
                 .app
                 .as_ref()
-                .map(|app| arm_mic(app, id, Arc::clone(&feed)))
+                .map(|app| arm_mic(app, id, Arc::clone(&feed), session_origin))
             {
                 Some(Ok(mic)) => {
                     if mic.fell_back() {
@@ -786,6 +796,12 @@ impl MeetingSession {
                 None
             }
         };
+        // Arm the tap onto the shared feed right after the mic opens, discarding pre-arm
+        // tap samples so both tracks share `session_origin` (`t = 0`).
+        #[cfg(target_os = "macos")]
+        if let Some(hold) = hold.as_ref() {
+            hold.arm(&feed);
+        }
         // Tracks, row, WAVs, and mic are all open; nothing past this point can refuse (M-c1, F1).
         self.load_meeting_model(id, model);
         let worker = spawn_worker(
@@ -2020,5 +2036,122 @@ mod tests {
         );
 
         session.end(MeetingEnd::Stopped);
+    }
+
+    #[test]
+    fn bleed_gate_keeps_raw_mic_wav_untouched_while_suppressing_echo_segments() {
+        let _lock = test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let session = MeetingSession {
+            app: Some(app.handle().clone()),
+            active: Mutex::new(None),
+            test_root: Some(dir.path().to_path_buf()),
+            test_models: Some(("parakeet".to_string(), vec!["parakeet".to_string()])),
+            test_transcribe: Some(Arc::new(|_| Ok("remote speaker sentence".to_string()))),
+            test_pin: None,
+            test_load: None,
+            test_clear: None,
+            #[cfg(target_os = "macos")]
+            test_tap_start: None,
+            test_mic_armed: None,
+            test_mic: None,
+        };
+        let id = session.start_for_test(true).unwrap();
+
+        // Synthesize 2 s of broadband speech on Others and a 35 ms / -12 dB echo on Me.
+        let mut state: u64 = 0x1234_5678_9ABC_DEF0;
+        let mut prev = 0.0_f32;
+        let total = 32_000usize;
+        let mut far = Vec::with_capacity(total);
+        for _ in 0..total {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let white = ((state >> 33) as f32 / (u32::MAX as f32 / 2.0)) - 1.0;
+            prev = 0.72 * prev + 0.28 * white;
+            far.push((prev * 0.45).clamp(-0.98, 0.98));
+        }
+        let delay = 560usize; // 35 ms
+        let gain = 0.2512_f32;
+        let mut bleed = vec![0.0_f32; total];
+        for i in delay..total {
+            bleed[i] = far[i - delay] * gain;
+        }
+        let silence = vec![0.0_f32; 16_000];
+
+        for (f, m) in far.chunks(480).zip(bleed.chunks(480)) {
+            session.push_others(f);
+            session.push_me(m);
+        }
+        for s in silence.chunks(480) {
+            session.push_others(s);
+            session.push_me(s);
+        }
+        session.end(MeetingEnd::Stopped);
+
+        // 1. Raw mic.wav must still contain the un-gated bleed audio (never modified).
+        let mic_wav = dir
+            .path()
+            .join("meetings")
+            .join(id.to_string())
+            .join("mic.wav");
+        let saved_mic = read_wav_samples(&mic_wav).unwrap();
+        let saved_peak = saved_mic[1_600..total]
+            .iter()
+            .fold(0.0_f32, |acc, s| acc.max(s.abs()));
+        assert!(
+            saved_peak > 0.03,
+            "raw mic.wav must remain untouched by bleed gating, got peak={saved_peak}"
+        );
+
+        // 2. Stored transcript must have Others only and zero false Me echo segments.
+        let segs = store.segments(id).unwrap();
+        assert!(
+            segs.iter().any(|s| s.channel == "others"),
+            "expected Others segment in {segs:?}"
+        );
+        assert!(
+            segs.iter().all(|s| s.channel != "me"),
+            "pure bleed must produce zero Me segments, got {segs:?}"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn tap_buf_arm_aligned_discards_pre_arm_pending_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let system = AppendWav::create(&dir.path().join("system.wav")).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let feed = Arc::new(Feed {
+            system_wav: Mutex::new(system),
+            me_wav: Mutex::new(None),
+            me: Mutex::new(crate::managers::meeting_chunker::ChannelChunker::energy(
+                CHANNEL_ME,
+            )),
+            others: Mutex::new(crate::managers::meeting_chunker::ChannelChunker::energy(
+                CHANNEL_OTHERS,
+            )),
+            bleed_gate: Mutex::new(AudioBleedGate::new()),
+            tx: Mutex::new(Some(tx)),
+            write_failed: AtomicBool::new(false),
+            heard: AtomicBool::new(false),
+            pause_gate: RwLock::new(false),
+            warnings: Mutex::new(Vec::new()),
+            mic_name: Mutex::new(None),
+        });
+        let mut buf = TapBuf {
+            pending: vec![0.4_f32; 4_800], // 300 ms buffered before mic armed
+            feed: None,
+        };
+        let dropped = buf.arm_aligned(&feed);
+        assert_eq!(dropped, 4_800);
+        assert!(buf.pending.is_empty());
+        assert!(buf.feed.is_some());
+        // Nothing from pre-arm buffer should have been written to system.wav or marked heard.
+        assert!(!feed.heard.load(Ordering::Relaxed));
     }
 }
