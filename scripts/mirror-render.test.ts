@@ -105,6 +105,37 @@ test("Whisper, CC-BY and Qwen renderings carry their required lines", () => {
   expect(qwen.attribution).toContain(
     "Redistributed unmodified by Coco Research.",
   );
+
+  const qwen2507 = docs("unsloth/Qwen3-4B-Instruct-2507-GGUF");
+  expect(qwen2507.readme).toContain(
+    "Unofficial mirror of Qwen3-4B-Instruct-2507 by Qwen, converted to GGUF " +
+      "by Unsloth. Not affiliated with or endorsed by Qwen.",
+  );
+  expect(qwen2507.readme).not.toContain("handy-computer");
+  expect(qwen2507.readme).not.toContain("{UNKNOWN:");
+  expect(qwen2507.attribution).toContain("Copyright 2024 Alibaba Cloud");
+  expect(qwen2507.attribution).toContain("There is no NOTICE for this model.");
+  expect(qwen2507.attribution).not.toContain("handy-computer");
+
+  const realLicences = readFileSync(
+    join(root, "src-tauri/src/catalog/model_licences.json"),
+    "utf8",
+  );
+  const qwen2507Entry = mirrorSet(catalog, holds).find(
+    (item) => item.id === "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+  );
+  expect(qwen2507Entry).toBeDefined();
+  const rendered = renderMirrorTexts(
+    templates,
+    qwen2507Entry!,
+    row("unsloth/Qwen3-4B-Instruct-2507-GGUF"),
+    null,
+    realLicences,
+  );
+  expect(rendered.readme).toContain("Qwen3-4B-Instruct-2507");
+  expect(rendered.attribution).toContain(
+    "cdbee75f17c01a7cc42f958dc650907174af0554",
+  );
 });
 
 const ID = "handy-computer/canary-180m-flash-gguf";

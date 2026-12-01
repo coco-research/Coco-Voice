@@ -296,7 +296,8 @@ describe("V-D10 focused text formatting, Y7 privacy guards, and V-K1 seeded winn
 
   test("clean-up card binds only to a LlamaCpp clean-up model, never Qwen3-ASR or qwen- speech models", async () => {
     const i18n = await createTestI18n();
-    const DEFAULT_CLEANUP_ID = "Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf";
+    const DEFAULT_CLEANUP_ID =
+      "unsloth/Qwen3-4B-Instruct-2507-GGUF/Qwen3-4B-Instruct-2507-Q4_K_M.gguf";
     const QWEN_ASR_ID =
       "handy-computer/Qwen3-ASR-0.6B-gguf/Qwen3-ASR-0.6B-Q8_0.gguf";
 

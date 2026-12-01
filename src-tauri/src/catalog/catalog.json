@@ -2586,9 +2586,37 @@
       "sha256": "c871fc811b33a16a5607c4d4166cfa2c0a1d359f7796e3da255e3e922f59139b"
     },
     {
+      "id": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "name": "Qwen3 4B Instruct (Aug 2025)",
+      "description": "Default on-device model for transcription cleanup, meeting notes, and Ask via llama.cpp. Apache-2.0 license. Runs entirely offline with Metal acceleration.",
+      "architecture": "qwen3",
+      "base_model": "Qwen/Qwen3-4B-Instruct-2507",
+      "license": "apache-2.0",
+      "revision": "a06e946bb6b655725eafa393f4a9745d460374c9",
+      "languages": ["en", "zh", "es", "fr", "de", "ja", "ko", "pt", "ru", "ar"],
+      "capabilities": {
+        "streaming": true,
+        "translate": false,
+        "lang_detect": false
+      },
+      "speed_score": 60,
+      "accuracy_score": 92,
+      "files": [
+        {
+          "filename": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+          "quant": "Q4_K_M",
+          "size_bytes": 2497281120
+        }
+      ],
+      "default_quant": "Q4_K_M",
+      "recommended": true,
+      "recommended_rank": 1,
+      "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
+    },
+    {
       "id": "Qwen/Qwen3-4B-GGUF",
-      "name": "Qwen3 4B (Local LLM)",
-      "description": "Default on-device model for transcription cleanup via llama.cpp. Apache-2.0 license. Runs entirely offline with Metal acceleration.",
+      "name": "Qwen3 4B (Apr 2025)",
+      "description": "Previous default on-device model for transcription cleanup and meeting notes via llama.cpp. Apache-2.0 license. Kept for existing users; runs entirely offline with Metal acceleration.",
       "architecture": "qwen3",
       "license": "apache-2.0",
       "revision": "bc640142c66e1fdd12af0bd68f40445458f3869b",
@@ -2608,8 +2636,8 @@
         }
       ],
       "default_quant": "Q4_K_M",
-      "recommended": true,
-      "recommended_rank": 1,
+      "recommended": false,
+      "recommended_rank": 2,
       "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
     }
   ]

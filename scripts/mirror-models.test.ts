@@ -32,10 +32,10 @@ function probe() {
   return { io, stdout, stderr };
 }
 
-test("today's catalog gives 45 models", () => {
+test("today's catalog gives 46 models", () => {
   const set = mirrorSet(catalog, holds);
-  expect(set).toHaveLength(45);
-  expect(new Set(set.map((entry) => entry.targetRepo)).size).toBe(45);
+  expect(set).toHaveLength(46);
+  expect(new Set(set.map((entry) => entry.targetRepo)).size).toBe(46);
   for (const entry of set) {
     expect(entry.targetRepo).toBe(
       `${MIRROR_TARGET_ORG}/${entry.sourceRepo.split("/").pop()}`,
@@ -60,6 +60,16 @@ test("today's catalog gives 45 models", () => {
     "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
   );
   expect(qwen?.targetRepo).toBe(`${MIRROR_TARGET_ORG}/Qwen3-4B-GGUF`);
+  const qwen2507 = set.find(
+    (entry) => entry.id === "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+  );
+  expect(qwen2507?.filename).toBe("Qwen3-4B-Instruct-2507-Q4_K_M.gguf");
+  expect(qwen2507?.sha256).toBe(
+    "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+  );
+  expect(qwen2507?.targetRepo).toBe(
+    `${MIRROR_TARGET_ORG}/Qwen3-4B-Instruct-2507-GGUF`,
+  );
 });
 
 test("stay ids are refused", async () => {
@@ -199,7 +209,7 @@ test("dry run calls no network or child process", async () => {
   };
   try {
     expect(await runMirror([], run.io)).toBe(0);
-    expect(run.stdout).toHaveLength(45);
+    expect(run.stdout).toHaveLength(46);
     expect(run.stdout[0]).toMatch(
       new RegExp(
         `^[^ ]+@[0-9a-f]{40} \\S+ (missing|[0-9a-f]{64}) ${MIRROR_TARGET_ORG}/\\S+$`,
