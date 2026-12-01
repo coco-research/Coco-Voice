@@ -6,6 +6,13 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.21.0](https://github.com/coco-research/Coco-Voice/compare/v0.20.14...v0.21.0) (2026-12-01)
+
+
+### Added
+
+* **models:** add Qwen3-4B-Instruct-2507 as default local model ([#407](https://github.com/coco-research/Coco-Voice/issues/407)) ([b86564c](https://github.com/coco-research/Coco-Voice/commit/b86564c85d6bc20a4b0525739d6cf145f3107a17))
+
 ## [0.20.14](https://github.com/coco-research/Coco-Voice/compare/v0.20.13...v0.20.14) (2026-12-01)
 
 
