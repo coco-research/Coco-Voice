@@ -138,8 +138,16 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.getByTestId("frame-14-notes")).toBeVisible();
 
     const grid = page.locator('[data-testid="meeting-detail-view"] > div.grid');
+    const notesInnerGrid = page.locator(
+      '[data-testid="meeting-detail-view"] .\\@container\\/notes > div.grid',
+    );
     const cols = () =>
       grid.evaluate(
+        (el) =>
+          getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length,
+      );
+    const notesCols = () =>
+      notesInnerGrid.evaluate(
         (el) =>
           getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length,
       );
@@ -147,19 +155,36 @@ for (const theme of ["light", "dark"] as const) {
       page.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth,
       );
+    const settle = () =>
+      page.evaluate(
+        () =>
+          new Promise<void>((r) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => r())),
+          ),
+      );
 
-    expect(
-      await page.locator("main").evaluate((el) => el.clientWidth),
-    ).toBeGreaterThanOrEqual(1280);
-    expect(await cols()).toBe(2);
-    const notesBox = await page.getByTestId("frame-14-notes").boundingBox();
-    const logBox = await page.getByRole("log").boundingBox();
-    expect(notesBox!.x).toBeLessThan(logBox!.x);
-    if (SHOTS_DIR) {
-      mkdirSync(SHOTS_DIR, { recursive: true });
-      await page.screenshot({
-        path: join(SHOTS_DIR, `meeting-1512x900-${theme}.png`),
-      });
+    for (const [width, height] of [
+      [1512, 900],
+      [1440, 900],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await settle();
+      expect(
+        await page.locator("main").evaluate((el) => el.clientWidth),
+      ).toBeGreaterThanOrEqual(1080);
+      expect(await cols()).toBe(2);
+      expect(await notesCols()).toBe(1);
+      expect(await fitsViewport()).toBe(true);
+      const notesBox = await page.getByTestId("frame-14-notes").boundingBox();
+      const logBox = await page.getByRole("log").boundingBox();
+      expect(notesBox!.x).toBeLessThan(logBox!.x);
+      if (SHOTS_DIR) {
+        mkdirSync(SHOTS_DIR, { recursive: true });
+        await page.screenshot({
+          path: join(SHOTS_DIR, `meeting-${width}x${height}-${theme}.png`),
+          fullPage: false,
+        });
+      }
     }
 
     for (const [width, height] of [
@@ -167,12 +192,7 @@ for (const theme of ["light", "dark"] as const) {
       [680, 570],
     ] as const) {
       await page.setViewportSize({ width, height });
-      await page.evaluate(
-        () =>
-          new Promise<void>((r) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => r())),
-          ),
-      );
+      await settle();
       expect(await cols()).toBe(1);
       expect(await fitsViewport()).toBe(true);
       if (SHOTS_DIR) {
