@@ -604,10 +604,9 @@ pub fn read_ask_meetings(
             break;
         }
     }
-    Ok((
-        audit_target,
-        json!({ "source": UNTRUSTED_SOURCE, "question": &audit_target, "citations": citations }),
-    ))
+    let payload =
+        json!({ "source": UNTRUSTED_SOURCE, "question": &audit_target, "citations": citations });
+    Ok((audit_target, payload))
 }
 
 /// Pure read-only last-14-day to-dos reader joining `todos.db` against ended, non-trashed meetings.
