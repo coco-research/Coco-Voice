@@ -72,7 +72,9 @@ pub fn resolve_data_dir_with(
     #[cfg(target_os = "macos")]
     {
         let _ = (env_appdata, env_xdg_data_home);
-        let non_empty = |v: Option<&str>| v.map(str::trim).filter(|s| !s.is_empty());
+        fn non_empty(v: Option<&str>) -> Option<&str> {
+            v.map(str::trim).filter(|s| !s.is_empty())
+        }
         let bundle_id = allow_env
             .then(|| non_empty(env_app_id))
             .flatten()
