@@ -646,6 +646,7 @@ jobs:
           before_dd=()
           after_dd=()
           bundles_val=""
+          has_verbose=0
           in_after_dd=0
 
           while [ "$#" -gt 0 ]; do
@@ -658,6 +659,11 @@ jobs:
               --)
                 in_after_dd=1
                 after_dd+=("$1")
+                shift
+                ;;
+              --verbose|-v)
+                has_verbose=1
+                before_dd+=("$1")
                 shift
                 ;;
               --bundles|-b)
@@ -678,6 +684,10 @@ jobs:
                 ;;
             esac
           done
+
+          if [ "$has_verbose" -eq 0 ]; then
+            before_dd=(--verbose ${before_dd[@]+"${before_dd[@]}"})
+          fi
 
           if [ -z "$bundles_val" ]; then
             exec "${tauri_cmd[@]}" build ${before_dd[@]+"${before_dd[@]}"} ${after_dd[@]+"${after_dd[@]}"}
@@ -747,7 +757,7 @@ jobs:
           # Linux ARM64 builds run via the wrapper prepared above so deb/rpm build
           # once and only the AppImage bundle retries once on failure.
           tauriScript: ${{ (!inputs.sign-binaries && contains(inputs.platform, 'macos')) && format('env -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD{0} -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID bun tauri', steps.macos-sign.outputs.enabled != 'true' && ' -u APPLE_SIGNING_IDENTITY' || '') || (contains(inputs.platform, 'ubuntu') && contains(inputs.platform, 'arm')) && format('bash {0}/tauri-arm-wrapper.sh', runner.temp) || '' }}
-          args: ${{ contains(inputs.platform, 'macos') && format('--features meetings --config src-tauri/tauri.meetings.conf.json {0}', inputs.build-args) || (contains(inputs.platform, 'ubuntu') && contains(inputs.platform, 'arm')) && format('--verbose {0}', inputs.build-args) || inputs.build-args }}
+          args: ${{ contains(inputs.platform, 'macos') && format('--features meetings --config src-tauri/tauri.meetings.conf.json {0}', inputs.build-args) || inputs.build-args }}
 
       - name: Verify macOS dylib bundling
         if: inputs.target == 'x86_64-apple-darwin'
