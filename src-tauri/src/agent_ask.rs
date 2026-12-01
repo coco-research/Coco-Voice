@@ -336,7 +336,11 @@ mod tests {
             body["sent_pill"]["AnswerSent"]["label"],
             json!("✓ Answer sent")
         );
-        assert_eq!(body["next_pill"], json!("Hidden"));
+        assert_eq!(body["next_pill"]["AnswerSent"]["waiting_count"], json!(0));
+        assert_eq!(
+            body["next_pill"]["AnswerSent"]["label"],
+            json!("✓ Answer sent")
+        );
 
         // Production path never reads voice_answers.json from disk and fails closed without a live bridge.
         fs::write(p.join("voice_answers.json"), r#"["yes"]"#).unwrap();
