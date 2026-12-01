@@ -203,7 +203,47 @@ test("README light/dark picture banner, 1280x640 social preview, and cross-OS IN
   };
   const majorMinor = pkg.version.split(".").slice(0, 2).join(".");
   expect(readme.includes(majorMinor)).toBe(true);
+  expect(readme.includes(pkg.version)).toBe(true);
   expect(readme.toLowerCase().includes("parrot")).toBe(false);
+
+  const rpConfig = JSON.parse(
+    readFileSync(join(root, "release-please-config.json"), "utf8"),
+  ) as {
+    packages: Record<
+      string,
+      { "extra-files"?: Array<string | { type?: string; path?: string }> }
+    >;
+  };
+  const extraFiles = rpConfig.packages["."]?.["extra-files"] ?? [];
+  expect(
+    extraFiles.some(
+      (entry) =>
+        entry === "README.md" ||
+        (typeof entry === "object" &&
+          entry.type === "generic" &&
+          entry.path === "README.md"),
+    ),
+  ).toBe(true);
+
+  let inReleaseBlock = false;
+  let markedVersionLines = 0;
+  for (const line of readme.split("\n")) {
+    if (line.includes("x-release-please-start-version")) {
+      inReleaseBlock = true;
+      continue;
+    }
+    if (line.includes("x-release-please-end")) {
+      inReleaseBlock = false;
+      continue;
+    }
+    if (line.includes(pkg.version)) {
+      const marked =
+        inReleaseBlock || line.includes("x-release-please-version");
+      expect(marked).toBe(true);
+      markedVersionLines += 1;
+    }
+  }
+  expect(markedVersionLines).toBeGreaterThanOrEqual(5);
 
   const install = readFileSync(join(root, "INSTALL.md"), "utf8");
   expect(install.includes("Get-FileHash")).toBe(true);
