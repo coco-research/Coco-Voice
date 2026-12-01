@@ -37,9 +37,64 @@ export function formatSegmentOffset(ms: number): string {
 }
 
 export function segmentKey(
-  seg: Pick<MeetingSegmentView, "id" | "start_ms" | "end_ms">,
+  seg: Pick<MeetingSegmentView, "id" | "channel" | "start_ms" | "end_ms">,
 ): string {
-  return seg.id != null ? String(seg.id) : `${seg.start_ms}:${seg.end_ms}`;
+  return seg.id != null
+    ? String(seg.id)
+    : `${seg.channel}:${seg.start_ms}:${seg.end_ms}`;
+}
+
+export function compareSegmentsByTimeline(
+  a: Pick<MeetingSegmentView, "start_ms" | "channel" | "end_ms">,
+  b: Pick<MeetingSegmentView, "start_ms" | "channel" | "end_ms">,
+): number {
+  if (a.start_ms !== b.start_ms) return a.start_ms - b.start_ms;
+  if (a.channel !== b.channel) return a.channel < b.channel ? -1 : 1;
+  return a.end_ms - b.end_ms;
+}
+
+export function mergeOrderedSegments(
+  current: MeetingSegmentView[],
+  incoming: MeetingSegmentView[],
+): MeetingSegmentView[] {
+  const next = [...current];
+  for (const segment of incoming) {
+    const existingIdx = next.findIndex(
+      (existing) =>
+        existing.meeting_id === segment.meeting_id &&
+        existing.channel === segment.channel &&
+        existing.start_ms === segment.start_ms &&
+        existing.end_ms === segment.end_ms,
+    );
+    if (existingIdx === -1) {
+      next.push(segment);
+    } else if (next[existingIdx].id == null && segment.id != null) {
+      next[existingIdx] = segment;
+    }
+  }
+  return next.sort(compareSegmentsByTimeline);
+}
+
+export function removeOrderedSegments(
+  current: MeetingSegmentView[],
+  meetingId: number,
+  removed: ReadonlyArray<{
+    channel: string;
+    start_ms: number;
+    end_ms: number;
+  }>,
+): MeetingSegmentView[] {
+  if (removed.length === 0) return current;
+  return current.filter(
+    (segment) =>
+      segment.meeting_id !== meetingId ||
+      !removed.some(
+        (target) =>
+          target.channel === segment.channel &&
+          target.start_ms === segment.start_ms &&
+          target.end_ms === segment.end_ms,
+      ),
+  );
 }
 
 export function resolveSelectedSpanBounds(

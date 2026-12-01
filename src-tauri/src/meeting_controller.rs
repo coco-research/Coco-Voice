@@ -25,6 +25,9 @@ pub const STATE_EVENT: &str = "meeting-state-changed";
 /// One stored chunk. Payload is [`MeetingSegmentView`].
 pub const SEGMENT_EVENT: &str = "meeting-segment";
 
+/// Retroactively removed bleed rows. Payload is [`MeetingSegmentsRemovedView`].
+pub const SEGMENTS_REMOVED_EVENT: &str = "meeting-segments-removed";
+
 /// The overlay state that renders the meeting pill. It reuses the dictation
 /// overlay window and its 256 x 46 size.
 pub const PILL_OVERLAY_STATE: &str = "meeting";
@@ -111,6 +114,21 @@ pub struct MeetingSegmentView {
     pub start_ms: i64,
     pub end_ms: i64,
     pub text: String,
+}
+
+/// Identifies a live transcript row removed retroactively after bleed suppression.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct MeetingSegmentRef {
+    pub channel: crate::managers::meetings::MeetingChannel,
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+/// Payload for `meeting-segments-removed` when retroactive bleed cleanup deletes earlier `Me` rows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct MeetingSegmentsRemovedView {
+    pub meeting_id: i64,
+    pub segments: Vec<MeetingSegmentRef>,
 }
 
 /// What the frontend and the pill see.

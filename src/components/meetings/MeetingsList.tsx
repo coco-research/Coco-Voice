@@ -14,6 +14,7 @@ import {
   typedSpeakerNamesFromMap,
 } from "./channelLabels";
 import {
+  compareSegmentsByTimeline,
   LiveTranscriptSection,
   resolveSelectedSpanBounds,
   segmentKey,
@@ -762,9 +763,7 @@ export function MeetingsList({
               ...prev,
               ...removedSegments.filter((s) => !present.has(segmentKey(s))),
             ];
-            restored.sort(
-              (a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms,
-            );
+            restored.sort(compareSegmentsByTimeline);
             return restored;
           });
           setDetailErrorKey("meetings.storage.deletePartFailed");
