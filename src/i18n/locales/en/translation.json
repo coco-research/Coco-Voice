@@ -881,11 +881,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Answer sent to {{agent}}",
+      "answerSentTo": "Answer sent",
       "manyMoreWaiting": "{{count}} more questions waiting",
       "meetingWaitingBadge": "? {{count}} waiting",
       "oneMoreWaiting": "1 more question waiting",
-      "promptLine": "{{agent}} asks: \"{{question}}\" · hold {{key}} to answer"
+      "promptLine": "{{agent}} says it is asking: \"{{question}}\" · hold {{key}} to answer"
     },
     "meetingPill": {
       "recordingTime": "Recording {{time}}",
@@ -1219,7 +1219,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. When this is on, AI agents you connect can read your meeting transcripts and notes. Your agent may send them to its own cloud service, under that service's terms. Coco Voice itself sends nothing.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1231,7 +1231,7 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "disabledSwitchesHint": "When Agent access is off, these switches show greyed out and can't be changed.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Copied",
@@ -1245,7 +1245,14 @@
       "saveError": "Couldn't save. Try again.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Today {{time}}",
-      "whenYesterday": "Yesterday {{time}}"
+      "whenYesterday": "Yesterday {{time}}",
+      "todosLabel": "To-dos",
+      "todosDescription": "From your last 14 days of meetings",
+      "readAskUser": "{{agent}} asked you a question · {{when}}",
+      "readAskMeetings": "{{agent}} searched your meetings for \"{{query}}\" · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} searched your meetings · {{when}}",
+      "readTodos": "{{agent}} read your to-dos · {{when}}",
+      "activeBeforeCaptureNotice": "Agent access is on: your AI agent can read this meeting as it's transcribed."
     },
     "upcoming": {
       "title": "Coming up",

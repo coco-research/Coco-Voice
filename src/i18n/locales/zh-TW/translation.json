@@ -872,11 +872,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "已將回答傳送給 {{agent}}",
+      "answerSentTo": "已傳送回答",
       "manyMoreWaiting": "還有 {{count}} 個問題等待回答",
       "meetingWaitingBadge": "? {{count}} 個等待中",
       "oneMoreWaiting": "還有 1 個問題等待回答",
-      "promptLine": "{{agent}} 提問：「{{question}}」 · 按住 {{key}} 回答"
+      "promptLine": "{{agent}} 表示正在提問：「{{question}}」 · 按住 {{key}} 回答"
     },
     "meetingPill": {
       "recordingTime": "錄製中 {{time}}",
@@ -1219,7 +1219,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "subtitle": "允許這台 Mac 上的 AI 代理程式（Claude Code、Cursor、Codex）在您工作時讀取您的會議。在您開啟前預設為關閉。開啟後，您連接的 AI 代理程式可讀取您的會議逐字稿與筆記。您的代理程式可能會依其服務條款將內容傳送至其雲端服務。Coco Voice 本身不會傳送任何資料。",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1231,7 +1231,7 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "disabledSwitchesHint": "關閉代理程式存取時，這些開關會呈現灰色且無法變更。",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "已複製",
@@ -1245,7 +1245,14 @@
       "saveError": "無法儲存，請再試一次。",
       "whenDate": "{{month}} {{day}} ({{weekday}}) {{time}}",
       "whenToday": "今天 {{time}}",
-      "whenYesterday": "昨天 {{time}}"
+      "whenYesterday": "昨天 {{time}}",
+      "todosLabel": "待辦事項",
+      "todosDescription": "來自您最近 14 天的會議",
+      "readAskUser": "{{agent}} 向您提出了一個問題 · {{when}}",
+      "readAskMeetings": "{{agent}} 在您的會議中搜尋了「{{query}}」 · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} 搜尋了您的會議 · {{when}}",
+      "readTodos": "{{agent}} 讀取了您的待辦事項 · {{when}}",
+      "activeBeforeCaptureNotice": "代理程式存取已開啟：在逐字稿產生期間，您的 AI 代理程式可以讀取這場會議。"
     },
     "upcoming": {
       "title": "Coming up",

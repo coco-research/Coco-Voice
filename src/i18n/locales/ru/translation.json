@@ -872,11 +872,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Ответ отправлен {{agent}}",
+      "answerSentTo": "Ответ отправлен",
       "manyMoreWaiting": "Ожидает ещё {{count}} вопросов",
       "meetingWaitingBadge": "? {{count}} ожидают",
       "oneMoreWaiting": "Ожидает ещё 1 вопрос",
-      "promptLine": "{{agent}} спрашивает: «{{question}}» · удерживайте {{key}} для ответа"
+      "promptLine": "{{agent}} сообщает, что спрашивает: «{{question}}» · удерживайте {{key}} для ответа"
     },
     "meetingPill": {
       "recordingTime": "Запись {{time}}",
@@ -1219,7 +1219,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "subtitle": "Разрешите ИИ-агенту на этом Mac (Claude Code, Cursor, Codex) читать ваши встречи во время работы. Отключено, пока вы не включите. Когда этот параметр включён, подключённые ИИ-агенты могут читать расшифровки и заметки ваших встреч. Ваш агент может отправлять их в свой облачный сервис на условиях этого сервиса. Сам Coco Voice ничего не отправляет.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1231,7 +1231,7 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "disabledSwitchesHint": "Когда Доступ агента отключён, эти переключатели отображаются неактивными и их нельзя изменить.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Скопировано",
@@ -1245,7 +1245,14 @@
       "saveError": "Не удалось сохранить. Попробуйте ещё раз.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Сегодня {{time}}",
-      "whenYesterday": "Вчера {{time}}"
+      "whenYesterday": "Вчера {{time}}",
+      "todosLabel": "Задачи",
+      "todosDescription": "Из ваших встреч за последние 14 дней",
+      "readAskUser": "{{agent}} задал вам вопрос · {{when}}",
+      "readAskMeetings": "{{agent}} искал по вашим встречам «{{query}}» · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} искал по вашим встречам · {{when}}",
+      "readTodos": "{{agent}} прочитал ваши задачи · {{when}}",
+      "activeBeforeCaptureNotice": "Доступ агента включён: ваш ИИ-агент может читать эту встречу по мере её расшифровки."
     },
     "upcoming": {
       "title": "Coming up",

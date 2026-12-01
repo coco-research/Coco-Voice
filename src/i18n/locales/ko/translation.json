@@ -872,11 +872,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "{{agent}}에게 답변을 보냈습니다",
+      "answerSentTo": "답변을 보냈습니다",
       "manyMoreWaiting": "질문 {{count}}개 더 대기 중",
       "meetingWaitingBadge": "? {{count}}개 대기 중",
       "oneMoreWaiting": "질문 1개 더 대기 중",
-      "promptLine": "{{agent}} 질문: \"{{question}}\" · {{key}} 길게 눌러 답변"
+      "promptLine": "{{agent}}의 요청 표시: \"{{question}}\" · {{key}} 길게 눌러 답변"
     },
     "meetingPill": {
       "recordingTime": "녹음 중 {{time}}",
@@ -1219,7 +1219,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "subtitle": "이 Mac의 AI 에이전트(Claude Code, Cursor, Codex)가 작업 중 회의를 읽을 수 있도록 허용합니다. 켜기 전까지 꺼져 있습니다. 이 기능을 켜면 연결한 AI 에이전트가 회의 전사본과 노트를 읽을 수 있습니다. 에이전트는 해당 서비스 약관에 따라 자체 클라우드 서비스로 전송할 수 있습니다. Coco Voice 자체는 아무것도 전송하지 않습니다.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1231,7 +1231,7 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "disabledSwitchesHint": "에이전트 접근이 꺼져 있으면 이 스위치들이 회색으로 비활성화되어 변경할 수 없습니다.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "복사됨",
@@ -1245,7 +1245,14 @@
       "saveError": "저장하지 못했습니다. 다시 시도해 주세요.",
       "whenDate": "{{month}} {{day}} ({{weekday}}) {{time}}",
       "whenToday": "오늘 {{time}}",
-      "whenYesterday": "어제 {{time}}"
+      "whenYesterday": "어제 {{time}}",
+      "todosLabel": "할 일",
+      "todosDescription": "최근 14일간의 회의에서 추출",
+      "readAskUser": "{{agent}}이(가) 질문을 보냄 · {{when}}",
+      "readAskMeetings": "{{agent}}이(가) 회의에서 \"{{query}}\"을(를) 검색함 · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}}이(가) 회의를 검색함 · {{when}}",
+      "readTodos": "{{agent}}이(가) 할 일을 읽음 · {{when}}",
+      "activeBeforeCaptureNotice": "에이전트 접근이 켜져 있습니다: 전사되는 동안 AI 에이전트가 이 회의를 읽을 수 있습니다."
     },
     "upcoming": {
       "title": "Coming up",
