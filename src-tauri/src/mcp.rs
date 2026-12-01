@@ -705,7 +705,7 @@ mod tests {
         assert!(names
             .iter()
             .all(|n| !n.contains("audio") && !n.contains("wav")));
-        let (prod, _) = include_str!("mcp.rs").split_once("#[cfg(test)]").unwrap();
+        let prod = production_source(include_str!("mcp.rs"), "mcp.rs");
         assert!(["TcpListener", "UdpSocket", "reqwest"]
             .iter()
             .all(|k| !prod.contains(k)));
@@ -1316,5 +1316,345 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dev, PathBuf::from("/tmp/dev-data"));
+    }
+
+    fn production_source<'a>(src: &'a str, label: &str) -> &'a str {
+        src.split_once("\nmod tests {")
+            .or_else(|| src.split_once("\npub(crate) mod tests {"))
+            .map(|(prod, _)| prod)
+            .unwrap_or_else(|| panic!("{label} missing `mod tests {{` delimiter"))
+    }
+
+    fn run_stream(dir: &Path, tool_set: McpToolSet, reqs: &[Value]) -> Vec<Value> {
+        let stream = reqs
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut out = Vec::new();
+        serve_stdio_with_tool_set(Cursor::new(stream), &mut out, dir, tool_set).unwrap();
+        parse_lines(out)
+    }
+
+    #[test]
+    fn no_network_types_in_mcp_and_bridge_modules() {
+        for (label, src) in [
+            ("mcp.rs", include_str!("mcp.rs")),
+            ("mcp_store.rs", include_str!("mcp_store.rs")),
+            ("agent_ask.rs", include_str!("agent_ask.rs")),
+            ("agent_ask_bridge.rs", include_str!("agent_ask_bridge.rs")),
+        ] {
+            let prod = production_source(src, label);
+            if label == "mcp.rs" {
+                assert!(
+                    prod.contains("fn call_tool"),
+                    "mcp.rs production slice must extend past helper #[cfg(test)] to cover call_tool"
+                );
+            }
+            for banned in ["TcpListener", "UdpSocket", "reqwest"] {
+                assert!(!prod.contains(banned), "{label} must not contain {banned}");
+            }
+        }
+    }
+
+    #[cfg(all(unix, feature = "meetings"))]
+    #[test]
+    fn audit_rows_all_six_tools_no_content_leak_ask_before_queue_and_symlink_refusal() {
+        const SENTINEL_TRANSCRIPT: &str = "SENTINEL_TRANSCRIPT_918273";
+        const SENTINEL_NOTE: &str = "SENTINEL_NOTE_465748";
+        const SENTINEL_TODO: &str = "SENTINEL_TODO_302918";
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        seed_stores(p);
+        let now = chrono::Utc::now().timestamp();
+        {
+            let mc = Connection::open(p.join("meetings/meetings.db")).unwrap();
+            mc.execute(
+                "UPDATE meetings SET started_at = ?1, ended_at = ?2 WHERE id = 1",
+                rusqlite::params![now - 3600, now - 1800],
+            )
+            .unwrap();
+            mc.execute(
+                "INSERT INTO meeting_segments VALUES (11, 1, 5000, 9000, 'me', ?1)",
+                rusqlite::params![format!(
+                    "I will complete {SENTINEL_TODO} and review {SENTINEL_TRANSCRIPT}"
+                )],
+            )
+            .unwrap();
+            mc.execute(
+                "INSERT INTO meeting_notes VALUES (2, 1, 'summary', ?1, 'Me', '[11]', 1)",
+                rusqlite::params![format!("Agreed on {SENTINEL_NOTE}")],
+            )
+            .unwrap();
+            mc.execute(
+                "INSERT INTO meeting_segments VALUES (22, 2, 4000, 7000, 'others', ?1)",
+                rusqlite::params![format!("Live mention of {SENTINEL_TRANSCRIPT}")],
+            )
+            .unwrap();
+        }
+        crate::meeting_ask_index::MeetingAskIndex::open(p)
+            .unwrap()
+            .sync()
+            .unwrap();
+        crate::meeting_todos::MeetingTodoStore::open(p)
+            .unwrap()
+            .sync()
+            .unwrap();
+        fs::write(p.join("settings_store.json"), r#"{"settings":{"agent_access_enabled":true,"agent_access_live":true,"agent_access_past":true,"agent_access_todos":true,"agents_can_ask_enabled":true}}"#).unwrap();
+
+        let state = std::sync::Arc::new(std::sync::Mutex::new(
+            crate::agent_ask_bridge::AgentAskBridgeState::new(true, "fn"),
+        ));
+        let p_check = p.to_path_buf();
+        let saw_audit_before_answer =
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let saw_cb = std::sync::Arc::clone(&saw_audit_before_answer);
+        let state_cb = std::sync::Arc::clone(&state);
+        let _server = crate::agent_ask_bridge::AgentAskServer::start(
+            p,
+            std::sync::Arc::clone(&state),
+            std::sync::Arc::new(move |_ev| {
+                let rows = recent_reads(&p_check);
+                if rows.first().is_some_and(|r| r.tool == "ask_user") {
+                    saw_cb.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                let _ = state_cb
+                    .lock()
+                    .unwrap()
+                    .answer_active("ship it".to_string());
+            }),
+        )
+        .unwrap();
+
+        let replies = run_stream(
+            p,
+            McpToolSet::Full,
+            &[
+                json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Local Editor"}}}),
+                json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"live_meeting_transcript","arguments":{}}}),
+                json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_meetings","arguments":{}}}),
+                json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_meeting","arguments":{"meeting_id":1}}}),
+                json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"ask_meetings","arguments":{"question":"homepage decision"}}}),
+                json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"list_todos","arguments":{}}}),
+                json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ask_user","arguments":{"question":"May I proceed?"}}}),
+            ],
+        );
+        for reply in &replies[1..] {
+            assert_eq!(reply["result"]["isError"], json!(false));
+        }
+        assert!(replies[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(SENTINEL_TRANSCRIPT));
+        assert!(replies[3]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(SENTINEL_NOTE));
+        assert!(replies[5]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(SENTINEL_TODO));
+        assert!(saw_audit_before_answer.load(std::sync::atomic::Ordering::SeqCst));
+
+        let rows = recent_reads(p);
+        assert_eq!(rows.len(), 6);
+        let expected = [
+            ("ask_user", Some("ask_user")),
+            ("list_todos", Some("todos")),
+            ("ask_meetings", Some("ask_meetings")),
+            ("get_meeting", Some("notes")),
+            ("list_meetings", Some("list")),
+            ("live_meeting_transcript", Some("live")),
+        ];
+        for (row, (tool, kind)) in rows.iter().zip(expected.iter()) {
+            assert_eq!((row.tool.as_str(), row.kind.as_deref()), (*tool, *kind));
+        }
+        assert_eq!(rows[2].target, "homepage decision");
+
+        let raw_audit = fs::read_to_string(p.join("agent_reads.jsonl")).unwrap();
+        for sentinel in [SENTINEL_TRANSCRIPT, SENTINEL_NOTE, SENTINEL_TODO] {
+            assert!(
+                !raw_audit.contains(sentinel),
+                "audit file leaked {sentinel}"
+            );
+            for r in &rows {
+                assert!(
+                    !r.client.contains(sentinel)
+                        && !r.tool.contains(sentinel)
+                        && !r.target.contains(sentinel)
+                        && !r.kind.as_deref().unwrap_or("").contains(sentinel)
+                );
+            }
+        }
+
+        let victim = p.join("victim_ask.txt");
+        fs::write(&victim, "keep").unwrap();
+        fs::remove_file(p.join("agent_reads.jsonl")).unwrap();
+        std::os::unix::fs::symlink(&victim, p.join("agent_reads.jsonl")).unwrap();
+        let sym_reply = run_stream(
+            p,
+            McpToolSet::Full,
+            &[
+                json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"ask_user","arguments":{"question":"Blocked?"}}}),
+            ],
+        );
+        assert_eq!(sym_reply[0]["result"]["isError"], json!(true));
+        assert_eq!(
+            sym_reply[0]["result"]["content"][0]["text"],
+            json!("refused: audit_log_failed")
+        );
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+    }
+
+    #[test]
+    fn oversized_bidi_tool_name_refusal_audit_is_sanitized_and_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        record_read(p, "Local Editor", "get_meeting", "Product sync").unwrap();
+        let huge_tool = format!("evil\u{202E}{}", "A".repeat(60_000));
+        let mut reqs = vec![
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Local Editor"}}}),
+        ];
+        for i in 0..5 {
+            reqs.push(json!({"jsonrpc":"2.0","id":i+2,"method":"tools/call","params":{"name":huge_tool,"arguments":{}}}));
+        }
+        let replies = run_stream(p, McpToolSet::AskUserOnly, &reqs);
+        for reply in &replies[1..] {
+            assert_eq!(reply["result"]["isError"], json!(true));
+            assert_eq!(
+                reply["result"]["content"][0]["text"],
+                json!("refused: unknown_tool")
+            );
+        }
+        let audit_len = fs::metadata(p.join("agent_reads.jsonl")).unwrap().len();
+        assert!(
+            audit_len < 4096,
+            "agent_reads.jsonl must stay < 4 KiB, got {audit_len} bytes"
+        );
+        let rows = recent_reads(p);
+        assert_eq!(rows.len(), 6);
+        for row in &rows[..5] {
+            assert_eq!(row.tool, "unknown_tool");
+            assert!(!row.tool.contains('\u{202E}') && !row.target.contains('\u{202E}'));
+        }
+        assert_eq!(rows[5].target, "Product sync");
+    }
+
+    #[test]
+    fn trash_probe_sqlite_error_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        seed_stores(p);
+        fs::write(p.join("settings_store.json"), r#"{"settings":{"agent_access_enabled":true,"agent_access_live":true,"agent_access_past":true}}"#).unwrap();
+
+        let lock_conn = Connection::open(p.join("meetings/meetings.db")).unwrap();
+        lock_conn
+            .execute_batch("BEGIN EXCLUSIVE; UPDATE meetings SET title = 'Locked' WHERE id = 1;")
+            .unwrap();
+        let busy_replies = run_stream(
+            p,
+            McpToolSet::Full,
+            &[
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"live_meeting_transcript","arguments":{}}}),
+                json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_meetings","arguments":{}}}),
+            ],
+        );
+        drop(lock_conn);
+        for r in &busy_replies {
+            assert_eq!(r["result"]["isError"], json!(true));
+            assert_eq!(
+                r["result"]["content"][0]["text"],
+                json!("refused: store_unreadable")
+            );
+        }
+
+        fs::write(
+            p.join("meetings/meetings.db"),
+            b"not a valid sqlite database file",
+        )
+        .unwrap();
+        let corrupt_replies = run_stream(
+            p,
+            McpToolSet::Full,
+            &[
+                json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"live_meeting_transcript","arguments":{}}}),
+                json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_meetings","arguments":{}}}),
+            ],
+        );
+        for r in &corrupt_replies {
+            assert_eq!(r["result"]["isError"], json!(true));
+            let txt = r["result"]["content"][0]["text"].as_str().unwrap();
+            assert_eq!(txt, "refused: store_unreadable");
+            assert!(!txt.contains("Product sync"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ask_user_merged_server_socket_round_trip_and_line_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agents_can_ask_enabled":true}}"#,
+        )
+        .unwrap();
+
+        let no_app = run_stream(
+            p,
+            McpToolSet::Full,
+            &[
+                json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Local Editor"}}}),
+                json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask_user","arguments":{"question":"Which branch?"}}}),
+            ],
+        );
+        assert_eq!(no_app[1]["result"]["isError"], json!(true));
+        assert_eq!(
+            no_app[1]["result"]["content"][0]["text"],
+            json!(crate::agent_ask_bridge::ERR_NOT_RUNNING)
+        );
+
+        let state = std::sync::Arc::new(std::sync::Mutex::new(
+            crate::agent_ask_bridge::AgentAskBridgeState::new(true, "fn"),
+        ));
+        let seen_agent = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let seen_cb = std::sync::Arc::clone(&seen_agent);
+        let state_cb = std::sync::Arc::clone(&state);
+        let _server = crate::agent_ask_bridge::AgentAskServer::start(
+            p,
+            std::sync::Arc::clone(&state),
+            std::sync::Arc::new(move |ev| {
+                *seen_cb.lock().unwrap() = ev.agent_name.clone();
+                let _ = state_cb
+                    .lock()
+                    .unwrap()
+                    .answer_active("feature/test-branch".to_string());
+            }),
+        )
+        .unwrap();
+
+        let ok = run_stream(
+            p,
+            McpToolSet::Full,
+            &[
+                json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Local Editor"}}}),
+                json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask_user","arguments":{"question":"Which branch?","agent_name":"Spoofed Agent"}}}),
+            ],
+        );
+        assert_eq!(ok[1]["result"]["isError"], json!(false));
+        let body: Value =
+            serde_json::from_str(ok[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(body["answer"], json!("feature/test-branch"));
+        assert_eq!(*seen_agent.lock().unwrap(), "Local Editor");
+
+        let big = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\",\"pad\":\"{}\"}}\n",
+            "x".repeat(70_000)
+        );
+        let mut out = Vec::new();
+        serve_stdio_with_tool_set(Cursor::new(big), &mut out, p, McpToolSet::AskUserOnly).unwrap();
+        let rows = parse_lines(out);
+        assert_eq!(rows[0]["error"]["code"], json!(-32600));
     }
 }
