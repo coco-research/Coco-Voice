@@ -6,6 +6,13 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.20.11](https://github.com/coco-research/Coco-Voice/compare/v0.20.10...v0.20.11) (2026-12-01)
+
+
+### Fixed
+
+* enable multi-piece map-merge meeting notes past the 4,096 context limit ([#397](https://github.com/coco-research/Coco-Voice/issues/397)) ([149b200](https://github.com/coco-research/Coco-Voice/commit/149b200837a45ec7582d81ce927032fdf469cd61))
+
 ## [0.20.10](https://github.com/coco-research/Coco-Voice/compare/v0.20.9...v0.20.10) (2026-11-30)
 
 
