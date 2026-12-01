@@ -617,6 +617,192 @@ jobs:
               fi
             done
 
+      # On Ubuntu 24.04 ARM64 runners, Tauri invokes linuxdeploy-aarch64.AppImage
+      # before FUSE is installed and against Ubuntu 24.04 binaries whose newer
+      # ELF sections can trip linuxdeploy's bundled strip, while upstream
+      # continuous/master tool downloads can fail transiently.
+      # Pre-seed pinned, SHA-256-verified Tauri AppImage tools, scope
+      # APPIMAGE_EXTRACT_AND_RUN=1, NO_STRIP=true, verbose logging, and a
+      # single AppImage-only retry strictly to ARM64 Linux (never setting empty
+      # env vars on other runners, and leaving deb/rpm untouched).
+      - name: Configure Linux ARM64 AppImage bundling
+        if: contains(inputs.platform, 'ubuntu') && contains(inputs.platform, 'arm')
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
+          echo "NO_STRIP=true" >> "$GITHUB_ENV"
+
+          cat <<'EOF' > "$RUNNER_TEMP/seed-tauri-arm64-tools.sh"
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/tauri"
+          mkdir -p "$cache_dir"
+
+          seed_tool() {
+            local filename="$1"
+            local url="$2"
+            local expected_sha="$3"
+            local dest="${cache_dir}/${filename}"
+            local tmp="${dest}.tmp.$$"
+
+            curl --fail --retry 5 --retry-all-errors -sSL "$url" -o "$tmp"
+            printf '%s  %s\n' "$expected_sha" "$tmp" | sha256sum -c - >/dev/null
+            chmod 0755 "$tmp"
+            mv -f "$tmp" "$dest"
+            echo "Pre-seeded ${dest} (sha256:${expected_sha:0:12})"
+          }
+
+          # Exact filenames checked by @tauri-apps/cli 2.10.x (tauri-bundler prepare_tools).
+          seed_tool "AppRun-aarch64" \
+            "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-aarch64" \
+            "072f17c0895a85c490282fe5395c5007e5fc75da727e553b3b8fb680feb11578"
+          seed_tool "linuxdeploy-aarch64.AppImage" \
+            "https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy-07333c6/linuxdeploy-aarch64.AppImage" \
+            "556ab80baa98e600aa80f0dcedfb70bca0e1ce7e9f147fb345be3fcc3e91b2b1"
+          seed_tool "linuxdeploy-plugin-gtk.sh" \
+            "https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gtk/dda522bce37387f1b853d9095713bfaa924c8423/linuxdeploy-plugin-gtk.sh" \
+            "7804c9eef13e59bf2783aad9882ef9db8f3f3f9e8d631874b1d348d550a3693f"
+          seed_tool "linuxdeploy-plugin-gstreamer.sh" \
+            "https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gstreamer/2a2e67491c32995a3f279ad0ecbe77abd512b42a/linuxdeploy-plugin-gstreamer.sh" \
+            "c107b49d84edbffc6ab226ed1007e0626a4f7aa2c3a36b7782bef62351d49e94"
+          seed_tool "linuxdeploy-plugin-appimage.AppImage" \
+            "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-appimage-aarch64.AppImage" \
+            "83c292149274965a865dcd44c135cfca8ba28c6b7de3eb628d4b8b5f248af17c"
+          EOF
+          chmod +x "$RUNNER_TEMP/seed-tauri-arm64-tools.sh"
+          bash "$RUNNER_TEMP/seed-tauri-arm64-tools.sh"
+
+          cat <<'EOF' > "$RUNNER_TEMP/tauri-arm-wrapper.sh"
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          read -r -a tauri_cmd <<< "${TAURI_ARM_WRAPPER_CMD:-bun tauri}"
+          seed_script="${TAURI_ARM_SEED_SCRIPT:-$(dirname "$0")/seed-tauri-arm64-tools.sh}"
+
+          if [ "${1:-}" != "build" ]; then
+            exec "${tauri_cmd[@]}" "$@"
+          fi
+          shift
+
+          before_dd=()
+          after_dd=()
+          bundles_val=""
+          has_verbose=0
+          has_no_bundle=0
+          in_after_dd=0
+
+          while [ "$#" -gt 0 ]; do
+            if [ "$in_after_dd" -eq 1 ]; then
+              after_dd+=("$1")
+              shift
+              continue
+            fi
+            case "$1" in
+              --)
+                in_after_dd=1
+                after_dd+=("$1")
+                shift
+                ;;
+              --verbose|-v)
+                has_verbose=1
+                before_dd+=("$1")
+                shift
+                ;;
+              --no-bundle)
+                has_no_bundle=1
+                before_dd+=("$1")
+                shift
+                ;;
+              --bundles|-b)
+                if [ "$#" -lt 2 ]; then
+                  echo "ERROR: $1 requires a value" >&2
+                  exit 2
+                fi
+                bundles_val="$2"
+                shift 2
+                ;;
+              --bundles=*|-b=*)
+                bundles_val="${1#*=}"
+                shift
+                ;;
+              *)
+                before_dd+=("$1")
+                shift
+                ;;
+            esac
+          done
+
+          if [ "$has_verbose" -eq 0 ]; then
+            before_dd=(--verbose ${before_dd[@]+"${before_dd[@]}"})
+          fi
+
+          if [ "$has_no_bundle" -eq 1 ]; then
+            exec "${tauri_cmd[@]}" build ${before_dd[@]+"${before_dd[@]}"} ${after_dd[@]+"${after_dd[@]}"}
+          fi
+
+          if [ -z "$bundles_val" ]; then
+            bundles_val="appimage,deb,rpm"
+          fi
+
+          has_appimage=0
+          other_bundles=""
+          IFS=',' read -r -a bundle_list <<< "$bundles_val"
+          for b in "${bundle_list[@]}"; do
+            if [ "$b" = "appimage" ]; then
+              has_appimage=1
+            elif [ -n "$b" ]; then
+              other_bundles="${other_bundles:+${other_bundles},}${b}"
+            fi
+          done
+
+          if [ "$has_appimage" -eq 0 ]; then
+            exec "${tauri_cmd[@]}" build ${before_dd[@]+"${before_dd[@]}"} --bundles "$bundles_val" ${after_dd[@]+"${after_dd[@]}"}
+          fi
+
+          if [ -n "$other_bundles" ]; then
+            "${tauri_cmd[@]}" build ${before_dd[@]+"${before_dd[@]}"} --bundles "$other_bundles" ${after_dd[@]+"${after_dd[@]}"}
+          fi
+
+          if ! "${tauri_cmd[@]}" build ${before_dd[@]+"${before_dd[@]}"} --bundles appimage ${after_dd[@]+"${after_dd[@]}"}; then
+            echo "::warning::ARM64 AppImage bundling failed on attempt 1; re-seeding pinned Tauri AppImage tools and retrying once."
+            cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/tauri"
+            rm -rf "${cache_dir}"/linuxdeploy* "${cache_dir}"/AppRun* "${cache_dir}"/appimagetool*
+            if [ -x "$seed_script" ]; then
+              bash "$seed_script"
+            fi
+            sleep "${TAURI_ARM_RETRY_SLEEP_SECS:-5}"
+            "${tauri_cmd[@]}" build ${before_dd[@]+"${before_dd[@]}"} --bundles appimage ${after_dd[@]+"${after_dd[@]}"}
+          fi
+          EOF
+          chmod +x "$RUNNER_TEMP/tauri-arm-wrapper.sh"
+
+      # Unsigned macOS builds drop APPLE_* vars so Tauri does not attempt to
+      # import an empty certificate (sign-macos keeps APPLE_SIGNING_IDENTITY).
+      # Linux ARM64 builds run via the wrapper prepared above so deb/rpm build
+      # once and only the AppImage bundle retries once on failure.
+      - name: Resolve Tauri CLI script
+        id: tauri-script
+        shell: bash
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          SIGN_BINARIES: ${{ inputs.sign-binaries }}
+          MACOS_SIGN_ENABLED: ${{ steps.macos-sign.outputs.enabled }}
+        run: |
+          set -euo pipefail
+          script=""
+          if [[ "$SIGN_BINARIES" != "true" && "$PLATFORM" == *macos* ]]; then
+            extra=""
+            if [[ "$MACOS_SIGN_ENABLED" != "true" ]]; then
+              extra=" -u APPLE_SIGNING_IDENTITY"
+            fi
+            script="env -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD${extra} -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID bun tauri"
+          elif [[ "$PLATFORM" == *ubuntu* && "$PLATFORM" == *arm* ]]; then
+            script="bash ${RUNNER_TEMP}/tauri-arm-wrapper.sh"
+          fi
+          echo "script=${script}" >> "$GITHUB_OUTPUT"
+
       - name: Build with Tauri
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
@@ -645,11 +831,7 @@ jobs:
           releaseName: ${{ inputs.release-id && format('v{0}', steps.get-version.outputs.version) || '' }}
           releaseId: ${{ inputs.release-id }}
           retryAttempts: ${{ inputs.release-id != '' && 2 || 0 }}
-          # Unsigned macOS builds: Tauri tries to import a certificate whenever
-          # APPLE_CERTIFICATE is set, even to an empty string, so drop those vars.
-          # sign-macos keeps APPLE_SIGNING_IDENTITY; the APPLE_ID vars stay
-          # dropped so nothing is notarized.
-          tauriScript: ${{ (!inputs.sign-binaries && contains(inputs.platform, 'macos')) && format('env -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD{0} -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID bun tauri', steps.macos-sign.outputs.enabled != 'true' && ' -u APPLE_SIGNING_IDENTITY' || '') || '' }}
+          tauriScript: ${{ steps.tauri-script.outputs.script }}
           args: ${{ contains(inputs.platform, 'macos') && format('--features meetings --config src-tauri/tauri.meetings.conf.json {0}', inputs.build-args) || inputs.build-args }}
 
       - name: Verify macOS dylib bundling
@@ -733,14 +915,20 @@ jobs:
               exit 1
             fi
 
-            # Detect architecture and get appropriate appimagetool
+            # Detect architecture and download pinned AppImage/appimagetool release with SHA-256 check
+            APPIMAGETOOL_VERSION="1.9.1"
             if [[ "$(uname -m)" == "aarch64" ]]; then
               APPIMAGETOOL_ARCH="aarch64"
+              APPIMAGETOOL_SHA256="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"
             else
               APPIMAGETOOL_ARCH="x86_64"
+              APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
             fi
 
-            wget -q "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-${APPIMAGETOOL_ARCH}.AppImage"
+            curl --fail --retry 5 --retry-all-errors -sSL \
+              "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-${APPIMAGETOOL_ARCH}.AppImage" \
+              -o "appimagetool-${APPIMAGETOOL_ARCH}.AppImage"
+            printf '%s  %s\n' "${APPIMAGETOOL_SHA256}" "appimagetool-${APPIMAGETOOL_ARCH}.AppImage" | sha256sum -c -
             chmod +x "appimagetool-${APPIMAGETOOL_ARCH}.AppImage"
 
             # Repackage AppImage with no-appstream to avoid warnings
