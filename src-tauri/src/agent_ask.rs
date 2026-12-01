@@ -331,18 +331,12 @@ mod tests {
             body["asking_pill"]["Asking"]["label"],
             json!("? Local Editor says it is asking: \"Which branch?\" · hold fn to answer")
         );
-        assert_eq!(
-            body["asking_pill"]["Asking"]["waiting_badge"],
-            json!("? 1 more question waiting")
-        );
+        assert_eq!(body["asking_pill"]["Asking"]["waiting_badge"], Value::Null);
         assert_eq!(
             body["sent_pill"]["AnswerSent"]["label"],
             json!("✓ Answer sent")
         );
-        assert_eq!(
-            body["next_pill"]["Asking"]["label"],
-            json!("? Local Editor says it is asking: \"Run tests now?\" · hold fn to answer")
-        );
+        assert_eq!(body["next_pill"], json!("Hidden"));
 
         // Production path never reads voice_answers.json from disk and fails closed without a live bridge.
         fs::write(p.join("voice_answers.json"), r#"["yes"]"#).unwrap();
