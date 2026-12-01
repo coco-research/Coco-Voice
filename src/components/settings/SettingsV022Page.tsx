@@ -23,6 +23,7 @@ import { AgentsCanAskCard } from "./AgentsCanAskCard";
 import { ReadFocusedTextCard } from "./ReadFocusedTextCard";
 import { AdvancedSettings } from "./advanced/AdvancedSettings";
 import { TrayMenuSurface } from "../whats-new/UpdateAndTraySurfaces";
+import { PageContainer } from "../ui";
 
 export type SettingsSubPage =
   null | "retention" | "files" | "language" | "calendars" | "hands_free";
@@ -312,7 +313,7 @@ export const SettingsV022Page: React.FC<{
 
   if (activeSub === "hands_free") {
     return (
-      <div className="max-w-3xl w-full mx-auto space-y-4">
+      <PageContainer className="space-y-4">
         <section
           data-testid="settings-hands-free-section"
           className="space-y-4"
@@ -477,13 +478,13 @@ export const SettingsV022Page: React.FC<{
             )}
           </div>
         </section>
-      </div>
+      </PageContainer>
     );
   }
 
   if (activeSub === "retention") {
     return (
-      <div className="max-w-3xl w-full mx-auto space-y-4">
+      <PageContainer className="space-y-4">
         <MeetingsRetention
           onBack={() => setActiveSub(null)}
           onRetentionChange={(next) => {
@@ -491,37 +492,37 @@ export const SettingsV022Page: React.FC<{
             setTranscriptDeleteDays(next.transcript_delete_after_days);
           }}
         />
-      </div>
+      </PageContainer>
     );
   }
 
   if (activeSub === "files") {
     return (
-      <div className="max-w-3xl w-full mx-auto space-y-4">
+      <PageContainer className="space-y-4">
         <MeetingsFilesAndLanguage
           mode="files"
           onBack={() => setActiveSub(null)}
           onPickFolder={onPickMarkdownFolder}
         />
-      </div>
+      </PageContainer>
     );
   }
 
   if (activeSub === "language") {
     return (
-      <div className="max-w-3xl w-full mx-auto space-y-4">
+      <PageContainer className="space-y-4">
         <MeetingsFilesAndLanguage
           mode="language"
           onBack={() => setActiveSub(null)}
           meetingRecording={meetingRecording}
         />
-      </div>
+      </PageContainer>
     );
   }
 
   if (activeSub === "calendars") {
     return (
-      <div className="max-w-3xl w-full mx-auto space-y-4">
+      <PageContainer className="space-y-4">
         <div className="space-y-1">
           <button
             type="button"
@@ -543,15 +544,12 @@ export const SettingsV022Page: React.FC<{
           </div>
         </div>
         <CalendarPicker />
-      </div>
+      </PageContainer>
     );
   }
 
   return (
-    <div
-      data-testid="settings-v022-page"
-      className="max-w-5xl w-full mx-auto space-y-6"
-    >
+    <PageContainer data-testid="settings-v022-page" className="space-y-6">
       <header className="space-y-1">
         <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-logo-primary">
           {t("sidebar.settings")}
@@ -1097,6 +1095,6 @@ export const SettingsV022Page: React.FC<{
         </div>
         <AdvancedSettings />
       </section>
-    </div>
+    </PageContainer>
   );
 };

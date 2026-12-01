@@ -8,6 +8,7 @@ import {
   type Result,
 } from "../../bindings.meetings";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
+import { PageContainer } from "../ui";
 
 const EYEBROW =
   "text-[11px] font-bold uppercase tracking-[0.06em] text-logo-primary";
@@ -341,10 +342,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
   };
 
   return (
-    <div
-      data-testid="page-5-agent-access"
-      className="max-w-3xl w-full mx-auto space-y-4"
-    >
+    <PageContainer data-testid="page-5-agent-access" className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className={EYEBROW}>{t("meetings.sidebar")}</p>
@@ -373,7 +371,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
         </div>
       </div>
 
-      <p className="text-[13px] leading-[19px] text-mid-gray">
+      <p className="max-w-[70ch] text-[13px] leading-[19px] text-mid-gray">
         {t("meetings.agent.subtitle")}
       </p>
 
@@ -442,7 +440,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
               {t("meetings.agent.audioNever")}
             </span>
           </div>
-          <p className="px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
+          <p className="max-w-[70ch] px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
             {t(
               "meetings.agent.disabledSwitchesHint",
               "When Agent access is off, these two switches show greyed out and can't be changed.",
@@ -455,7 +453,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
             <h3 className="text-[14px] font-semibold text-text">
               {t("meetings.agent.connectHeading")}
             </h3>
-            <p className="text-[12.5px] text-mid-gray">
+            <p className="max-w-[70ch] text-[12.5px] text-mid-gray">
               {t(
                 "meetings.agent.connectSubtitle",
                 "Add this to your agent's MCP settings:",
@@ -481,7 +479,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
             {copyFallbackHint ? (
               <p
                 data-testid="agent-copy-fallback-hint"
-                className="text-[11.5px] leading-[16px] text-mid-gray"
+                className="max-w-[70ch] text-[11.5px] leading-[16px] text-mid-gray"
               >
                 {t(
                   "meetings.agent.copyFallbackHint",
@@ -523,7 +521,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
           </ul>
         )}
       </section>
-    </div>
+    </PageContainer>
   );
 };
 
