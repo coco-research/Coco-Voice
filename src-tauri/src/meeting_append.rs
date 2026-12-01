@@ -404,4 +404,58 @@ mod tests {
         assert_eq!(all_segs.len(), initial_segs.len() + 1);
         assert_eq!(all_segs.last().unwrap().text, "follow-up take");
     }
+
+    #[test]
+    fn store_chunks_dedupes_overlap_pair_and_skips_fully_duplicated_chunk() {
+        use crate::managers::meeting_chunker::OVERLAP_MS;
+        use std::cell::RefCell;
+        use std::collections::VecDeque;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let id = store.start_meeting("Append Overlap", "parakeet").unwrap();
+
+        let chunks = vec![
+            FinishedChunk {
+                channel: CHANNEL_ME,
+                start_ms: 0,
+                end_ms: 30_000,
+                samples: vec![0.1; FRAME_SAMPLES],
+                overlap_ms: 0,
+            },
+            FinishedChunk {
+                channel: CHANNEL_ME,
+                start_ms: 28_500,
+                end_ms: 36_000,
+                samples: vec![0.1; FRAME_SAMPLES],
+                overlap_ms: OVERLAP_MS,
+            },
+            FinishedChunk {
+                channel: CHANNEL_ME,
+                start_ms: 34_500,
+                end_ms: 36_000,
+                samples: vec![0.1; FRAME_SAMPLES],
+                overlap_ms: OVERLAP_MS,
+            },
+        ];
+        let replies = RefCell::new(VecDeque::from([
+            "fifty five fifty six".to_string(),
+            "fifty five fifty six fifty seven fifty eight".to_string(),
+            "fifty seven fifty eight".to_string(),
+        ]));
+        let added = store_chunks(&store, id, chunks, &|_| {
+            Ok(replies.borrow_mut().pop_front().unwrap_or_default())
+        })
+        .unwrap();
+
+        assert_eq!(added, 2);
+        let segs = store.segments(id).unwrap();
+        assert_eq!(
+            segs.len(),
+            2,
+            "fully duplicated overlap chunk must insert no row: {segs:?}"
+        );
+        assert_eq!(segs[0].text, "fifty five fifty six");
+        assert_eq!(segs[1].text, "fifty seven fifty eight");
+    }
 }

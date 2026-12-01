@@ -152,12 +152,9 @@ impl Feed {
         }
     }
 
-    pub(crate) fn skip_paused(&self, sample_count: usize) {
+    pub(crate) fn reset_chunkers_after_pause(&self) {
         for chunker in [&self.me, &self.others] {
-            chunker
-                .lock()
-                .unwrap_or_else(poison)
-                .skip_paused(sample_count);
+            chunker.lock().unwrap_or_else(poison).skip_paused(0);
         }
     }
 }

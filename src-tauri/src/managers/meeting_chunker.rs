@@ -270,6 +270,7 @@ impl ChannelChunker {
             self.seen += tail.len() as u64;
             self.chunk.extend(tail);
         } else {
+            self.seen += self.pending.len() as u64;
             self.pending.clear();
         }
         if !self.in_speech || self.chunk.is_empty() {
@@ -1502,6 +1503,12 @@ mod tests {
     fn silence_reset_calls_vad_reset_after_one_and_a_half_seconds() {
         use std::sync::atomic::AtomicUsize;
 
+        assert_eq!(
+            SILENCE_RESET_FRAMES * FRAME_SAMPLES,
+            24_000,
+            "silence reset window must stay pinned to 1.5 s (24_000 samples at 16 kHz)"
+        );
+
         struct CountingVad {
             resets: Arc<AtomicUsize>,
         }
@@ -1667,6 +1674,36 @@ mod tests {
         assert_eq!(
             tail, head,
             "trailing 1.5 s of chunk 0 must match leading 1.5 s of chunk 1"
+        );
+    }
+
+    #[test]
+    fn hard_30s_cap_discards_overlap_when_speaker_stops_for_three_seconds() {
+        // 30 s speech, 3 s silence, 1 s later speech, 1 s trailing silence.
+        // The 1.5 s pending overlap must expire quickly during the 3 s silence so the
+        // later turn opens cleanly near 33 s with overlap_ms == 0.
+        let mut audio = vec![0.5_f32; MAX_CHUNK_SAMPLES];
+        audio.extend(vec![0.0_f32; 3 * SAMPLE_RATE as usize]);
+        audio.extend(vec![0.5_f32; SAMPLE_RATE as usize]);
+        audio.extend(vec![0.0_f32; SAMPLE_RATE as usize]);
+        let mut chunker = ChannelChunker::new(CHANNEL_ME, Box::new(EnergySpeech));
+        let chunks = collect(&mut chunker, &audio);
+        assert_eq!(
+            chunks.len(),
+            2,
+            "expected cap chunk plus one clean post-silence chunk"
+        );
+        assert_eq!(chunks[0].start_ms, 0);
+        assert_eq!(chunks[0].end_ms, 30_000);
+        assert_eq!(chunks[0].overlap_ms, 0);
+        assert_eq!(
+            chunks[1].overlap_ms, 0,
+            "pending overlap must expire during 3 s silence instead of attaching to later speech"
+        );
+        assert!(
+            chunks[1].start_ms >= 32_000,
+            "second chunk must start at the later speech (with pre-roll), got start_ms={}",
+            chunks[1].start_ms
         );
     }
 }

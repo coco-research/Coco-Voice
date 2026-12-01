@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
-use std::time::Instant;
 
 use tauri::{AppHandle, Manager};
 
@@ -68,7 +67,7 @@ struct Active {
     mic_only: bool,
     fake: bool,
     store: MeetingsStore,
-    paused_at: Option<Instant>,
+    paused: bool,
 }
 
 impl Drop for Active {
@@ -418,9 +417,9 @@ impl MeetingSession {
         let handles = {
             let mut slot = self.active.lock().unwrap_or_else(poison);
             slot.as_mut()
-                .filter(|active| active.id == id && active.paused_at.is_none())
+                .filter(|active| active.id == id && !active.paused)
                 .map(|active| {
-                    active.paused_at = Some(Instant::now());
+                    active.paused = true;
                     (Arc::clone(&active.feed), active.mic.clone())
                 })
         };
@@ -439,18 +438,14 @@ impl MeetingSession {
             slot.as_mut()
                 .filter(|active| active.id == id)
                 .map(|active| {
-                    let paused_samples = active
-                        .paused_at
-                        .take()
-                        .map(|started| {
-                            (started.elapsed().as_secs_f64() * 16_000.0).round() as usize
-                        })
-                        .unwrap_or(0);
-                    (Arc::clone(&active.feed), active.mic.clone(), paused_samples)
+                    active.paused = false;
+                    (Arc::clone(&active.feed), active.mic.clone())
                 })
         };
-        if let Some((feed, mic, paused_samples)) = handles {
-            feed.skip_paused(paused_samples);
+        if let Some((feed, mic)) = handles {
+            // Reset VAD/chunker state without advancing sample counters: mic.wav and
+            // system.wav drop paused frames, so segment ms must stay aligned with WAV offsets.
+            feed.reset_chunkers_after_pause();
             if let Some(mic) = mic {
                 mic.set_user_paused(false);
             }
@@ -827,7 +822,7 @@ impl MeetingSession {
             mic_only,
             fake: !live,
             store,
-            paused_at: None,
+            paused: false,
         });
         Ok(started)
     }
@@ -2040,7 +2035,7 @@ mod tests {
     }
 
     #[test]
-    fn pause_flushes_open_chunk_and_resume_advances_timeline_without_merging() {
+    fn pause_flushes_open_chunk_and_resume_keeps_wav_alignment_for_delete() {
         let _lock = test_lock();
         let dir = tempfile::tempdir().unwrap();
         let app = tauri::test::mock_builder()
@@ -2072,7 +2067,8 @@ mod tests {
         session.pause_id(id);
         std::thread::sleep(std::time::Duration::from_millis(120));
 
-        // While paused, samples are dropped; resume advances timeline past the pause gap.
+        // While paused, samples are dropped (not written to mic.wav); resume resets chunkers
+        // without advancing past the WAV length.
         session.push_me(&speech);
         session.resume_id(id);
         session.push_me(&speech);
@@ -2087,13 +2083,62 @@ mod tests {
         );
         assert_eq!(segs[0].text, "utterance 1");
         assert_eq!(segs[1].text, "utterance 2");
+
+        let mic_wav = dir
+            .path()
+            .join("meetings")
+            .join(id.to_string())
+            .join("mic.wav");
+        let before_delete = read_wav_samples(&mic_wav).unwrap();
+        let mic_wav_ms = (before_delete.len() as i64 * 1000) / 16_000;
+        assert_eq!(
+            mic_wav_ms, 1_000,
+            "mic.wav must contain only the two 500 ms active spans (paused samples dropped)"
+        );
+        for seg in &segs {
+            assert!(
+                seg.end_ms <= mic_wav_ms,
+                "segment {}..{} ms must not exceed mic.wav length ({} ms)",
+                seg.start_ms,
+                seg.end_ms,
+                mic_wav_ms
+            );
+        }
         assert!(
-            segs[1].start_ms >= segs[0].end_ms + 80,
-            "resume must advance chunk timeline past the pause gap: seg0={}..{}, seg1={}..{}",
+            segs[1].start_ms >= segs[0].end_ms,
+            "post-resume segment must not overlap pre-pause segment: seg0={}..{}, seg1={}..{}",
             segs[0].start_ms,
             segs[0].end_ms,
             segs[1].start_ms,
             segs[1].end_ms
+        );
+
+        // Deleting the post-pause segment must wipe its real samples in mic.wav while keeping
+        // the pre-pause utterance untouched.
+        let outcome = crate::meeting_history_ops::delete_transcript_segments_by_ids(
+            &store,
+            id,
+            &[segs[1].id],
+        )
+        .unwrap();
+        assert_eq!(outcome.removed_segments, 1);
+        assert!(outcome.wiped_audio_files >= 1);
+
+        let after_delete = read_wav_samples(&mic_wav).unwrap();
+        assert_eq!(after_delete.len(), before_delete.len());
+        let pre_pause_peak = after_delete[..8_000]
+            .iter()
+            .fold(0.0_f32, |acc, s| acc.max(s.abs()));
+        let post_pause_peak = after_delete[8_000..16_000]
+            .iter()
+            .fold(0.0_f32, |acc, s| acc.max(s.abs()));
+        assert!(
+            pre_pause_peak > 0.4,
+            "pre-pause audio should stay intact after deleting post-pause segment, got peak={pre_pause_peak}"
+        );
+        assert!(
+            post_pause_peak == 0.0,
+            "post-pause audio span in mic.wav must be wiped to zero, got peak={post_pause_peak}"
         );
     }
 }
