@@ -3,6 +3,7 @@ import type { MeetingSegmentView } from "../src/bindings.meetings";
 import {
   compareSegmentsByTimeline,
   mergeOrderedSegments,
+  removeOrderedSegments,
   segmentKey,
 } from "../src/components/meetings/LiveTranscriptSection";
 
@@ -69,5 +70,22 @@ describe("meeting live transcript ordering and segmentKey", () => {
     ];
     list.sort(compareSegmentsByTimeline);
     expect(list.map((s) => s.text)).toEqual(["a1", "a2", "b"]);
+  });
+
+  test("removeOrderedSegments drops retro-deleted bleed rows without touching other rows or meetings", () => {
+    const retroMe = seg("me", 26_500, 30_000, "Echoed line", 42);
+    const matchingOthers = seg("others", 26_200, 32_000, "Remote line", 43);
+    const realMe = seg("me", 40_000, 44_000, "Real user line", 44);
+    const otherMeetingMe: MeetingSegmentView = {
+      ...retroMe,
+      meeting_id: 2,
+    };
+
+    const next = removeOrderedSegments(
+      [retroMe, matchingOthers, realMe, otherMeetingMe],
+      1,
+      [{ channel: "me", start_ms: 26_500, end_ms: 30_000 }],
+    );
+    expect(next).toEqual([matchingOthers, realMe, otherMeetingMe]);
   });
 });

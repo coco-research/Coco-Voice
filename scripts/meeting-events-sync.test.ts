@@ -63,11 +63,12 @@ describe("Plan B1 static contracts (AC-B11, AC-B3, AC-B16)", () => {
       /export const [A-Z0-9_]+_EVENT\s*=\s*"([^"]+)"/g,
     );
 
-    expect(tsEvents.size).toBe(10);
+    expect(tsEvents.size).toBe(11);
     expect([...tsEvents].sort()).toEqual([...rustEvents].sort());
 
     // RecordMeetingPage must use canonical event constants for live segments and notes lifecycle.
     expect(recordPageTs).toContain("MEETING_SEGMENT_EVENT");
+    expect(recordPageTs).toContain("MEETING_SEGMENTS_REMOVED_EVENT");
     expect(recordPageTs).toContain("MEETING_NOTES_PROGRESS_EVENT");
     expect(recordPageTs).toContain("MEETING_NOTES_SO_FAR_EVENT");
     expect(recordPageTs).toContain("MEETING_NOTES_READY_EVENT");

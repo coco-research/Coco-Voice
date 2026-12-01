@@ -75,6 +75,28 @@ export function mergeOrderedSegments(
   return next.sort(compareSegmentsByTimeline);
 }
 
+export function removeOrderedSegments(
+  current: MeetingSegmentView[],
+  meetingId: number,
+  removed: ReadonlyArray<{
+    channel: string;
+    start_ms: number;
+    end_ms: number;
+  }>,
+): MeetingSegmentView[] {
+  if (removed.length === 0) return current;
+  return current.filter(
+    (segment) =>
+      segment.meeting_id !== meetingId ||
+      !removed.some(
+        (target) =>
+          target.channel === segment.channel &&
+          target.start_ms === segment.start_ms &&
+          target.end_ms === segment.end_ms,
+      ),
+  );
+}
+
 export function resolveSelectedSpanBounds(
   allSegments: MeetingSegmentView[],
   selectedKeys: string[],

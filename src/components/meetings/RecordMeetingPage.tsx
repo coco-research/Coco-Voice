@@ -16,6 +16,7 @@ import { formatMeetingParticipantsLine } from "./channelLabels";
 import {
   LiveTranscriptSection,
   mergeOrderedSegments,
+  removeOrderedSegments,
 } from "./LiveTranscriptSection";
 import { UpcomingMeetings, upcomingEventKey } from "./UpcomingMeetings";
 import type { UpcomingMeeting } from "./upcoming";
@@ -38,6 +39,7 @@ import {
   MEETING_NOTES_PROGRESS_EVENT,
   MEETING_NOTES_READY_EVENT,
   MEETING_NOTES_SO_FAR_EVENT,
+  MEETING_SEGMENTS_REMOVED_EVENT,
   MEETING_SEGMENT_EVENT,
   MEETING_SPEAKERS_READY_EVENT,
   MEETING_STATE_EVENT,
@@ -47,6 +49,7 @@ import {
   onMeetingStartRefusalHandOff,
   peekPendingMeetingStartRefusal,
   type ExtrasReadyEvent,
+  type MeetingSegmentsRemovedEvent,
   type NotesFailedEvent,
   type NotesProgressEvent,
   type NotesReadyEvent,
@@ -825,6 +828,27 @@ export const RecordMeetingPage: React.FC = () => {
         setSegments((prev) => mergeOrderedSegments(prev, [ev.payload]));
       }
     })
+      .then((u) => unlisteners.push(u))
+      .catch(() => {});
+
+    void listen<MeetingSegmentsRemovedEvent>(
+      MEETING_SEGMENTS_REMOVED_EVENT,
+      (ev) => {
+        if (cancelled || !ev.payload) return;
+        if (
+          activeMeetingIdRef.current === null ||
+          ev.payload.meeting_id === activeMeetingIdRef.current
+        ) {
+          setSegments((prev) =>
+            removeOrderedSegments(
+              prev,
+              ev.payload.meeting_id,
+              ev.payload.segments,
+            ),
+          );
+        }
+      },
+    )
       .then((u) => unlisteners.push(u))
       .catch(() => {});
 

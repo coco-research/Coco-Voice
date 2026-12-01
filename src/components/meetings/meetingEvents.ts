@@ -45,6 +45,8 @@ export function onMeetingStartRefusalHandOff(
  * Kept in one module and verified against Rust by `scripts/meeting-events-sync.test.ts`.
  */
 export const MEETING_SEGMENT_EVENT = "meeting-segment" as const;
+export const MEETING_SEGMENTS_REMOVED_EVENT =
+  "meeting-segments-removed" as const;
 export const MEETING_STATE_EVENT = "meeting-state-changed" as const;
 export const MEETINGS_OFFER_EVENT = "meetings-offer" as const;
 export const MEETINGS_OPEN_CONSENT_EVENT = "meetings-open-consent" as const;
@@ -57,6 +59,7 @@ export const MEETING_EXTRAS_READY_EVENT = "meeting-extras-ready" as const;
 
 export const ALL_MEETING_EVENTS = [
   MEETING_SEGMENT_EVENT,
+  MEETING_SEGMENTS_REMOVED_EVENT,
   MEETING_STATE_EVENT,
   MEETINGS_OFFER_EVENT,
   MEETINGS_OPEN_CONSENT_EVENT,
@@ -67,6 +70,17 @@ export const ALL_MEETING_EVENTS = [
   MEETING_SPEAKERS_READY_EVENT,
   MEETING_EXTRAS_READY_EVENT,
 ] as const;
+
+export interface MeetingSegmentRef {
+  channel: "me" | "others";
+  start_ms: number;
+  end_ms: number;
+}
+
+export interface MeetingSegmentsRemovedEvent {
+  meeting_id: number;
+  segments: MeetingSegmentRef[];
+}
 
 export interface NotesProgressEvent {
   meeting_id: number;

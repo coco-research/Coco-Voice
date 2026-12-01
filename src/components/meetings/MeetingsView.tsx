@@ -18,7 +18,14 @@ import {
   formatMeetingParticipantsLine,
   segmentChannelLabel,
 } from "./channelLabels";
-import { mergeOrderedSegments } from "./LiveTranscriptSection";
+import {
+  mergeOrderedSegments,
+  removeOrderedSegments,
+} from "./LiveTranscriptSection";
+import {
+  MEETING_SEGMENTS_REMOVED_EVENT,
+  type MeetingSegmentsRemovedEvent,
+} from "./meetingEvents";
 
 // Same slack the overlay uses: within ~a line of the bottom counts as pinned.
 const PIN_SLACK_PX = 16;
@@ -101,6 +108,7 @@ export function MeetingsView() {
     // anything that arrives in between waits here and is merged afterwards.
     let ready = false;
     const queued: MeetingSegmentView[] = [];
+    const queuedRemovals: MeetingSegmentsRemovedEvent[] = [];
 
     const read = async () => {
       const registrations = await Promise.all([
@@ -113,6 +121,24 @@ export function MeetingsView() {
           if (event.payload.meeting_id !== meetingIdRef.current) return;
           setSegments((current) => mergeSegments(current, [event.payload]));
         }),
+        listen<MeetingSegmentsRemovedEvent>(
+          MEETING_SEGMENTS_REMOVED_EVENT,
+          (event) => {
+            if (disposed || !event.payload) return;
+            if (!ready) {
+              queuedRemovals.push(event.payload);
+              return;
+            }
+            if (event.payload.meeting_id !== meetingIdRef.current) return;
+            setSegments((current) =>
+              removeOrderedSegments(
+                current,
+                event.payload.meeting_id,
+                event.payload.segments,
+              ),
+            );
+          },
+        ),
         listen<MeetingStatus>("meeting-state-changed", (event) => {
           if (!disposed) applyStatus(event.payload);
         }),
@@ -142,12 +168,28 @@ export function MeetingsView() {
       } finally {
         ready = true;
         setLoading(false);
-        if (!disposed && queued.length > 0) {
+        if (!disposed && (queued.length > 0 || queuedRemovals.length > 0)) {
           const meetingId = meetingIdRef.current;
           const buffered = queued.filter(
             (segment) => segment.meeting_id === meetingId,
           );
-          setSegments((previous) => mergeSegments(previous, buffered));
+          const bufferedRemovals = queuedRemovals.filter(
+            (removal) => removal.meeting_id === meetingId,
+          );
+          setSegments((previous) => {
+            let next =
+              buffered.length > 0
+                ? mergeSegments(previous, buffered)
+                : previous;
+            for (const removal of bufferedRemovals) {
+              next = removeOrderedSegments(
+                next,
+                removal.meeting_id,
+                removal.segments,
+              );
+            }
+            return next;
+          });
         }
       }
     };

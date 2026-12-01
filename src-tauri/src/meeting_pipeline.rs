@@ -25,7 +25,9 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::managers::audio::AudioRecordingManager;
 use crate::managers::meetings::{MeetingSegment, MeetingsStore, StoredNote};
 use crate::managers::model::ModelManager;
-use crate::meeting_controller::{OPEN_CONSENT_EVENT, SEGMENT_EVENT, STATE_EVENT};
+use crate::meeting_controller::{
+    OPEN_CONSENT_EVENT, SEGMENTS_REMOVED_EVENT, SEGMENT_EVENT, STATE_EVENT,
+};
 use crate::meeting_feed::pending_chunk_count;
 use crate::meeting_notes::{build_notes_prompt, parse_notes_reply, NoteKind, PromptSegment};
 use crate::meeting_notes_merge::merge_pieces;
@@ -42,6 +44,7 @@ use crate::settings::{self, LOCAL_LLM_DEFAULT_MODEL_ID, LOCAL_LLM_PROVIDER_ID};
 
 /// Canonical event names shared with the frontend (`src/components/meetings/meetingEvents.ts`).
 pub const MEETING_SEGMENT_EVENT: &str = SEGMENT_EVENT;
+pub const MEETING_SEGMENTS_REMOVED_EVENT: &str = SEGMENTS_REMOVED_EVENT;
 pub const MEETING_STATE_EVENT: &str = STATE_EVENT;
 pub const MEETINGS_OFFER_EVENT: &str = "meetings-offer";
 pub const MEETINGS_OPEN_CONSENT_EVENT: &str = OPEN_CONSENT_EVENT;

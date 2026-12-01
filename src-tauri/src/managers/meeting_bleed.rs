@@ -10,7 +10,7 @@
 //!    and `Me`-first ASR completion order, plus sentence-boundary edge trimming when a double-talk
 //!    chunk carries an echoed leading or trailing sentence from `Others`.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 
 /// Audio sample rate shared by both meeting capture tracks.
 pub const SAMPLE_RATE: usize = 16_000;
@@ -47,11 +47,14 @@ pub const LOCK_LAG_TOLERANCE_DEC: usize = 32;
 /// Number of agreeing high-coherence frames required before latching acoustic speaker coupling.
 pub const LOCK_CONFIRM_HITS: u32 = 3;
 /// Wideband energy headroom multiplier above estimated speaker-to-mic energy gain while locked.
-pub const COUPLED_GAIN_HEADROOM: f32 = 2.5;
+pub const COUPLED_GAIN_HEADROOM: f32 = 2.0;
 /// Minimum wideband energy-ratio ceiling while coupled (protects soft fricatives at low bleed gain).
 pub const COUPLED_MIN_RATIO: f32 = 0.12;
 /// EMA smoothing factor for tracking wideband speaker-to-mic energy coupling gain.
 pub const COUPLED_GAIN_ALPHA: f32 = 0.20;
+/// High-purity coherence floor required to update `coupled_gain` or override `coupled_limit`
+/// once speaker coupling is latched (prevents soft double-talk from poisoning `coupled_gain`).
+pub const COUPLED_PURE_BLEED_RHO: f32 = 0.72;
 /// Far-end wideband RMS required before counting silent-mic frames toward headphone unlatch (-34 dBFS).
 pub const UNLATCH_FAR_RMS: f32 = 0.02;
 /// Mic energy fraction of expected coupled bleed below which a frame counts as headphone silence.
@@ -69,6 +72,8 @@ pub const DROP_OVERLAP_RATIO: f32 = 0.60;
 pub const EDGE_CLAUSE_OVERLAP_RATIO: f32 = 0.75;
 /// Minimum word count for whole-line fuzzy drop or edge-clause trimming.
 pub const MIN_FUZZY_WORDS: usize = 4;
+/// Minimum exact contiguous word run required alongside in-order LCS overlap for bleed matching.
+pub const MIN_CONTIGUOUS_RUN: usize = 2;
 /// Bounded ring capacity for recent segments kept in memory by [`TranscriptBleedFilter`].
 pub const MAX_HISTORY_SEGMENTS: usize = 64;
 
@@ -235,11 +240,15 @@ impl AudioBleedGate {
         best
     }
 
-    fn record_coupling_hit(&mut self, lag: usize, wb_gain_obs: f32) {
+    fn record_coupling_hit(&mut self, lag: usize, wb_gain_obs: f32, best_rho: f32) {
         if let Some(cur) = self.coupled_lag {
             if cur.abs_diff(lag) <= LOCK_LAG_TOLERANCE_DEC {
-                self.coupled_gain = (1.0 - COUPLED_GAIN_ALPHA) * self.coupled_gain
-                    + COUPLED_GAIN_ALPHA * wb_gain_obs;
+                // Only update coupling gain on high-purity bleed frames so occasional
+                // double-talk frames with moderate correlation cannot ratchet `coupled_gain` up.
+                if best_rho >= COUPLED_PURE_BLEED_RHO {
+                    self.coupled_gain = (1.0 - COUPLED_GAIN_ALPHA) * self.coupled_gain
+                        + COUPLED_GAIN_ALPHA * wb_gain_obs;
+                }
                 self.unlatch_silent_frames = 0;
                 return;
             }
@@ -295,10 +304,17 @@ impl AudioBleedGate {
 
         if self.me_recent_dec.len() >= DEC_FRAME_LEN && self.far_ref.len() >= DEC_FRAME_LEN {
             let mut me_win = [0.0_f32; DEC_FRAME_LEN];
-            for (dst, src) in me_win.iter_mut().zip(self.me_recent_dec.iter()) {
-                *dst = *src;
+            let mut me_sum = 0.0_f32;
+            for (dst, &src) in me_win.iter_mut().zip(self.me_recent_dec.iter()) {
+                *dst = src;
+                me_sum += src;
             }
-            let e_me: f32 = me_win.iter().map(|&x| x * x).sum();
+            let me_mean = me_sum / DEC_FRAME_LEN as f32;
+            let mut e_me = 0.0_f32;
+            for x in &mut me_win {
+                *x -= me_mean;
+                e_me += *x * *x;
+            }
             let rms_me = (e_me / DEC_FRAME_LEN as f32).sqrt();
 
             if rms_me >= MIC_ACTIVE_RMS {
@@ -309,15 +325,25 @@ impl AudioBleedGate {
                 let (s1, s2) = self.far_ref.as_slices();
                 let eval_lag = |lag: usize| -> Option<(f32, f32)> {
                     let start = far_len - DEC_FRAME_LEN - lag;
-                    let mut dot = 0.0_f32;
-                    let mut e_far = 0.0_f32;
-                    for (i, &m) in me_win.iter().enumerate() {
+                    let mut far_sum = 0.0_f32;
+                    for i in 0..DEC_FRAME_LEN {
                         let idx = start + i;
-                        let f = if idx < s1.len() {
+                        far_sum += if idx < s1.len() {
                             s1[idx]
                         } else {
                             s2[idx - s1.len()]
                         };
+                    }
+                    let far_mean = far_sum / DEC_FRAME_LEN as f32;
+                    let mut dot = 0.0_f32;
+                    let mut e_far = 0.0_f32;
+                    for (i, &m) in me_win.iter().enumerate() {
+                        let idx = start + i;
+                        let f = (if idx < s1.len() {
+                            s1[idx]
+                        } else {
+                            s2[idx - s1.len()]
+                        }) - far_mean;
                         dot += m * f;
                         e_far += f * f;
                     }
@@ -366,6 +392,21 @@ impl AudioBleedGate {
                         return false;
                     }
 
+                    // Once speaker coupling is latched, near-end energy clearly above the learned
+                    // coupled speaker envelope without high-purity echo coherence is soft double-talk.
+                    if let Some(d_star) = self.coupled_lag {
+                        let wb_e_far_win = self.far_wb_window_energy(d_star);
+                        if wb_e_far_win >= far_wb_floor {
+                            let wb_ratio = wb_e_me / wb_e_far_win;
+                            let coupled_limit = (self.coupled_gain * COUPLED_GAIN_HEADROOM)
+                                .clamp(COUPLED_MIN_RATIO, ENERGY_RATIO_MAX);
+                            if wb_ratio > coupled_limit && best_rho < COUPLED_PURE_BLEED_RHO {
+                                self.hold_left = 0;
+                                return false;
+                            }
+                        }
+                    }
+
                     if best_rho >= COHERENCE_ENTER {
                         let direct_far_wb = self.far_wb_direct_energy(best_lag);
                         let wb_gain_obs = if direct_far_wb >= far_wb_floor {
@@ -373,7 +414,7 @@ impl AudioBleedGate {
                         } else {
                             ratio.min(ENERGY_RATIO_MAX)
                         };
-                        self.record_coupling_hit(best_lag, wb_gain_obs);
+                        self.record_coupling_hit(best_lag, wb_gain_obs, best_rho);
                         self.hold_left = HOLD_FRAMES;
                         return true;
                     }
@@ -443,6 +484,15 @@ struct MeSegment {
     text: String,
 }
 
+/// Earlier-stored `Me` segment identified retroactively as acoustic bleed once the overlapping
+/// `Others` segment finishes ASR.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetroBleedSegment {
+    pub seg_id: i64,
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
 /// Decision returned by [`TranscriptBleedFilter::filter_me`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BleedDecision {
@@ -509,14 +559,14 @@ impl TranscriptBleedFilter {
         });
     }
 
-    /// Record a new `Others` segment and return IDs of any earlier-stored `Me` segments that
+    /// Record a new `Others` segment and return metadata for any earlier-stored `Me` segments that
     /// retroactively qualify as pure bleed against `recent_others`.
     pub fn record_others_and_find_retro_bleed(
         &mut self,
         start_ms: i64,
         end_ms: i64,
         text: &str,
-    ) -> Vec<i64> {
+    ) -> Vec<RetroBleedSegment> {
         let tokens = norm_tokens(text);
         if tokens.is_empty() {
             return Vec::new();
@@ -535,7 +585,11 @@ impl TranscriptBleedFilter {
         while let Some(seg) = self.recent_me.pop_front() {
             let me_tokens = norm_tokens(&seg.text);
             if !me_tokens.is_empty() && self.matches_others(seg.start_ms, seg.end_ms, &me_tokens) {
-                to_remove.push(seg.seg_id);
+                to_remove.push(RetroBleedSegment {
+                    seg_id: seg.seg_id,
+                    start_ms: seg.start_ms,
+                    end_ms: seg.end_ms,
+                });
             } else {
                 kept.push_back(seg);
             }
@@ -550,10 +604,13 @@ impl TranscriptBleedFilter {
         end_ms: i64,
         margin_ms: i64,
     ) -> Vec<&OthersSegment> {
-        self.recent_others
+        let mut list: Vec<&OthersSegment> = self
+            .recent_others
             .iter()
             .filter(|o| o.end_ms >= start_ms - margin_ms && o.start_ms <= end_ms + margin_ms)
-            .collect()
+            .collect();
+        list.sort_by_key(|o| (o.start_ms, o.end_ms));
+        list
     }
 
     fn matches_others(&self, start_ms: i64, end_ms: i64, me_tokens: &[String]) -> bool {
@@ -571,15 +628,11 @@ impl TranscriptBleedFilter {
         if overlapping.is_empty() {
             return false;
         }
-        let oth_vocab: HashSet<&str> = overlapping
+        let oth_seq: Vec<&str> = overlapping
             .iter()
             .flat_map(|o| o.tokens.iter().map(String::as_str))
             .collect();
-        let hits = me_tokens
-            .iter()
-            .filter(|w| oth_vocab.contains(w.as_str()))
-            .count();
-        (hits as f32 / me_tokens.len() as f32) >= DROP_OVERLAP_RATIO
+        ordered_overlap_matches(me_tokens, &oth_seq, DROP_OVERLAP_RATIO)
     }
 
     fn trim_edge_bleed_sentences(&self, start_ms: i64, end_ms: i64, text: &str) -> String {
@@ -591,7 +644,7 @@ impl TranscriptBleedFilter {
         if overlapping.is_empty() {
             return text.to_string();
         }
-        let oth_vocab: HashSet<&str> = overlapping
+        let oth_seq: Vec<&str> = overlapping
             .iter()
             .flat_map(|o| o.tokens.iter().map(String::as_str))
             .collect();
@@ -601,11 +654,7 @@ impl TranscriptBleedFilter {
             if toks.len() < MIN_FUZZY_WORDS {
                 return false;
             }
-            let hits = toks
-                .iter()
-                .filter(|w| oth_vocab.contains(w.as_str()))
-                .count();
-            (hits as f32 / toks.len() as f32) >= EDGE_CLAUSE_OVERLAP_RATIO
+            ordered_overlap_matches(&toks, &oth_seq, EDGE_CLAUSE_OVERLAP_RATIO)
         };
 
         let mut lo = 0usize;
@@ -621,6 +670,59 @@ impl TranscriptBleedFilter {
         }
         sentences[lo..hi].join(" ")
     }
+}
+
+/// True when `me_tokens` matches `oth_seq` in chronological word order (via LCS ratio) AND
+/// shares at least one contiguous `MIN_CONTIGUOUS_RUN`-word phrase, preventing bag-of-words
+/// false positives when `Me` reuses topic words in a different sentence order.
+fn ordered_overlap_matches(me_tokens: &[String], oth_seq: &[&str], min_ratio: f32) -> bool {
+    if me_tokens.is_empty() || oth_seq.is_empty() {
+        return false;
+    }
+    let lcs = lcs_len(me_tokens, oth_seq);
+    if (lcs as f32 / me_tokens.len() as f32) < min_ratio {
+        return false;
+    }
+    longest_contiguous_match(me_tokens, oth_seq) >= MIN_CONTIGUOUS_RUN
+}
+
+fn lcs_len(a: &[String], b: &[&str]) -> usize {
+    let mut prev = vec![0usize; b.len() + 1];
+    let mut curr = vec![0usize; b.len() + 1];
+    for aw in a {
+        curr[0] = 0;
+        for (j, &bw) in b.iter().enumerate() {
+            curr[j + 1] = if aw.as_str() == bw {
+                prev[j] + 1
+            } else {
+                prev[j + 1].max(curr[j])
+            };
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b.len()]
+}
+
+fn longest_contiguous_match(a: &[String], b: &[&str]) -> usize {
+    let mut prev = vec![0usize; b.len() + 1];
+    let mut curr = vec![0usize; b.len() + 1];
+    let mut best = 0usize;
+    for aw in a {
+        curr[0] = 0;
+        for (j, &bw) in b.iter().enumerate() {
+            if aw.as_str() == bw {
+                let run = prev[j] + 1;
+                curr[j + 1] = run;
+                if run > best {
+                    best = run;
+                }
+            } else {
+                curr[j + 1] = 0;
+            }
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    best
 }
 
 fn norm_tokens(text: &str) -> Vec<String> {
@@ -694,7 +796,7 @@ mod tests {
             state = state
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);
-            let white = ((state >> 33) as f32 / (u32::MAX as f32 / 2.0)) - 1.0;
+            let white = ((state >> 32) as f32 / (u32::MAX as f32 / 2.0)) - 1.0;
             // Simple 1-pole low-pass around speech band so decimation preserves signal energy.
             prev = 0.72 * prev + 0.28 * white;
             let env = 0.55 + 0.45 * ((i as f32 * 0.004).sin().abs());
@@ -730,9 +832,10 @@ mod tests {
         assert!((ENERGY_RATIO_MAX - 0.65).abs() < 1e-7);
         assert_eq!(LOCK_LAG_TOLERANCE_DEC, 32);
         assert_eq!(LOCK_CONFIRM_HITS, 3);
-        assert!((COUPLED_GAIN_HEADROOM - 2.5).abs() < 1e-7);
+        assert!((COUPLED_GAIN_HEADROOM - 2.0).abs() < 1e-7);
         assert!((COUPLED_MIN_RATIO - 0.12).abs() < 1e-7);
         assert!((COUPLED_GAIN_ALPHA - 0.20).abs() < 1e-7);
+        assert!((COUPLED_PURE_BLEED_RHO - 0.72).abs() < 1e-7);
         assert!((UNLATCH_FAR_RMS - 0.02).abs() < 1e-7);
         assert!((UNLATCH_RATIO_FRAC - 0.04).abs() < 1e-7);
         assert_eq!(UNLATCH_SILENT_FRAMES, 10);
@@ -741,6 +844,7 @@ mod tests {
         assert!((DROP_OVERLAP_RATIO - 0.60).abs() < 1e-7);
         assert!((EDGE_CLAUSE_OVERLAP_RATIO - 0.75).abs() < 1e-7);
         assert_eq!(MIN_FUZZY_WORDS, 4);
+        assert_eq!(MIN_CONTIGUOUS_RUN, 2);
         assert_eq!(MAX_HISTORY_SEGMENTS, 64);
     }
 
@@ -1024,6 +1128,110 @@ mod tests {
             32_000,
             "Our first priority is fixing the local model download button in the Models tab.",
         );
-        assert_eq!(retro, vec![42]);
+        assert_eq!(
+            retro,
+            vec![RetroBleedSegment {
+                seg_id: 42,
+                start_ms: 26_500,
+                end_ms: 30_000,
+            }]
+        );
+    }
+
+    #[test]
+    fn transcript_filter_keeps_reordered_and_scattered_word_bag_matches() {
+        let mut filter = TranscriptBleedFilter::new();
+        let _ = filter.record_others_and_find_retro_bleed(
+            10_000,
+            15_000,
+            "First check the logs then restart the server.",
+        );
+        // Same bag of words in opposite order -> genuine Me reply, MUST BE KEPT.
+        let reordered = "Restart the server first, then check the logs.";
+        assert_eq!(
+            filter.filter_me(10_500, 14_800, reordered),
+            BleedDecision::Keep(reordered.to_string())
+        );
+
+        let _ = filter.record_others_and_find_retro_bleed(
+            20_000,
+            26_000,
+            "Should we cut the beta release before the design review on Thursday?",
+        );
+        let swapped_clauses =
+            "On Thursday the design review happens before we cut the beta release.";
+        assert_eq!(
+            filter.filter_me(20_400, 25_600, swapped_clauses),
+            BleedDecision::Keep(swapped_clauses.to_string())
+        );
+
+        // Scattered words appearing in order without any contiguous 2-word match -> KEPT.
+        let _ = filter.record_others_and_find_retro_bleed(
+            30_000,
+            36_000,
+            "We really need to review the whole plan and make sure everything stays on track today.",
+        );
+        let scattered = "We need the plan stays today.";
+        assert_eq!(
+            filter.filter_me(30_200, 34_000, scattered),
+            BleedDecision::Keep(scattered.to_string())
+        );
+    }
+
+    #[test]
+    fn coupled_lock_fallback_passes_soft_double_talk_above_coupled_limit() {
+        let delay = 560; // 35 ms at 16 kHz
+        let gain = 0.2512_f32; // -12 dB bleed (energy gain ~0.063 -> coupled_limit ~0.158)
+        let mut gate = AudioBleedGate::new();
+
+        // Phase 1: latch coupling on pure -12 dB bleed.
+        let far_lock = synthetic_voice(SAMPLE_RATE / 2, 0xA5A5, 0.24);
+        let mut mic_lock = vec![0.0_f32; far_lock.len()];
+        for i in delay..far_lock.len() {
+            mic_lock[i] = far_lock[i - delay] * gain;
+        }
+        for (f, m) in far_lock
+            .chunks(FRAME_SAMPLES)
+            .zip(mic_lock.chunks(FRAME_SAMPLES))
+        {
+            gate.push_far(f);
+            let _ = gate.filter_me(m);
+        }
+        assert!(
+            gate.is_coupled(),
+            "pure delayed bleed must latch speaker coupling first"
+        );
+
+        // Phase 2: soft near-end double-talk whose energy ratio (~0.30) sits strictly BELOW
+        // ENERGY_RATIO_MAX (0.65) so the coherence branch does not early-return, yet strictly
+        // ABOVE coupled_limit (~0.158). Must pass through the coupled-lock fallback unmuted.
+        let dt_len = FRAME_SAMPLES * 20;
+        let far_dt = synthetic_voice(dt_len, 0x3333, 0.24);
+        let soft_near = synthetic_voice(dt_len, 0x7771, 0.13);
+        let mut mic_dt = soft_near.clone();
+        for i in delay..dt_len {
+            mic_dt[i] = (mic_dt[i] + far_dt[i - delay] * gain).clamp(-0.98, 0.98);
+        }
+        let gated_before = gate.gated_frames();
+        let mut dt_out = Vec::with_capacity(dt_len);
+        for (f, m) in far_dt
+            .chunks(FRAME_SAMPLES)
+            .zip(mic_dt.chunks(FRAME_SAMPLES))
+        {
+            gate.push_far(f);
+            dt_out.extend(gate.filter_me(m));
+        }
+        let gated_during_dt = gate.gated_frames() - gated_before;
+        assert!(
+            rms(&dt_out[delay..]) > rms(&mic_dt[delay..]) * 0.80,
+            "soft double-talk above coupled_limit must pass unmuted: in={}, out={}, gated={}/20",
+            rms(&mic_dt[delay..]),
+            rms(&dt_out[delay..]),
+            gated_during_dt
+        );
+        assert!(
+            gated_during_dt <= 3,
+            "soft double-talk above coupled_limit must not be muted by coupled fallback (gated={gated_during_dt}/20)"
+        );
     }
 }

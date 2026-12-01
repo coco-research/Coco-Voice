@@ -13,7 +13,10 @@ use crate::managers::meeting_bleed::{AudioBleedGate, BleedDecision, TranscriptBl
 use crate::managers::meeting_chunker::{ChannelChunker, FinishedChunk};
 use crate::managers::meetings::{MeetingChannel, MeetingsStore};
 use crate::managers::transcription::TranscriptionManager;
-use crate::meeting_controller::{MeetingSegmentView, MeetingWarning, SEGMENT_EVENT};
+use crate::meeting_controller::{
+    MeetingSegmentRef, MeetingSegmentView, MeetingSegmentsRemovedView, MeetingWarning,
+    SEGMENTS_REMOVED_EVENT, SEGMENT_EVENT,
+};
 
 static PENDING_CHUNKS: AtomicUsize = AtomicUsize::new(0);
 
@@ -40,6 +43,9 @@ impl Drop for PendingGuard {
 }
 
 pub(crate) type TranscribeFn = Arc<dyn Fn(Vec<f32>) -> Result<String, String> + Send + Sync>;
+
+#[cfg(test)]
+type RemovedObserverFn = Arc<dyn Fn(MeetingSegmentsRemovedView) + Send + Sync>;
 
 fn poison<T>(err: std::sync::PoisonError<T>) -> T {
     err.into_inner()
@@ -295,6 +301,31 @@ pub(crate) fn spawn_worker(
     test_transcribe: Option<TranscribeFn>,
     app: Option<AppHandle>,
 ) -> JoinHandle<()> {
+    spawn_worker_inner(store, id, rx, test_transcribe, app, None)
+}
+
+#[cfg(test)]
+fn spawn_worker_with_removed_observer(
+    store: MeetingsStore,
+    id: i64,
+    rx: Receiver<Job>,
+    test_transcribe: Option<TranscribeFn>,
+    on_removed: RemovedObserverFn,
+) -> JoinHandle<()> {
+    spawn_worker_inner(store, id, rx, test_transcribe, None, Some(on_removed))
+}
+
+#[cfg(not(test))]
+type RemovedObserverFn = ();
+
+fn spawn_worker_inner(
+    store: MeetingsStore,
+    id: i64,
+    rx: Receiver<Job>,
+    test_transcribe: Option<TranscribeFn>,
+    app: Option<AppHandle>,
+    on_removed: Option<RemovedObserverFn>,
+) -> JoinHandle<()> {
     thread::spawn(move || {
         let mut last_text: HashMap<&'static str, String> = HashMap::new();
         let mut bleed_filter = TranscriptBleedFilter::new();
@@ -305,6 +336,7 @@ pub(crate) fn spawn_worker(
                 job,
                 test_transcribe.as_ref(),
                 app.as_ref(),
+                on_removed.as_ref(),
                 &mut last_text,
                 &mut bleed_filter,
             );
@@ -312,12 +344,14 @@ pub(crate) fn spawn_worker(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_chunk(
     store: &MeetingsStore,
     id: i64,
     job: Job,
     test_transcribe: Option<&TranscribeFn>,
     app: Option<&AppHandle>,
+    on_removed: Option<&RemovedObserverFn>,
     last_text: &mut HashMap<&'static str, String>,
     bleed_filter: &mut TranscriptBleedFilter,
 ) {
@@ -378,8 +412,33 @@ fn record_chunk(
                         &text,
                     );
                     if !retro.is_empty() {
-                        if let Err(err) = store.delete_segment_rows(id, &retro) {
-                            log::warn!("meeting {id} retro bleed cleanup failed: {err}");
+                        let ids: Vec<i64> = retro.iter().map(|r| r.seg_id).collect();
+                        match store.delete_segment_rows(id, &ids) {
+                            Ok(_) => {
+                                let payload = MeetingSegmentsRemovedView {
+                                    meeting_id: id,
+                                    segments: retro
+                                        .iter()
+                                        .map(|r| MeetingSegmentRef {
+                                            channel: MeetingChannel::Me,
+                                            start_ms: r.start_ms,
+                                            end_ms: r.end_ms,
+                                        })
+                                        .collect(),
+                                };
+                                if let Some(app) = app {
+                                    let _ = app.emit(SEGMENTS_REMOVED_EVENT, payload.clone());
+                                }
+                                #[cfg(test)]
+                                if let Some(cb) = on_removed {
+                                    cb(payload);
+                                }
+                                #[cfg(not(test))]
+                                let _ = on_removed;
+                            }
+                            Err(err) => {
+                                log::warn!("meeting {id} retro bleed cleanup failed: {err}");
+                            }
                         }
                     }
                 }
@@ -540,7 +599,15 @@ mod tests {
         ])));
         let transcribe: TranscribeFn =
             Arc::new(move |_| Ok(replies.lock().unwrap().pop_front().unwrap_or_default()));
-        let worker = spawn_worker(store.clone(), id, rx, Some(transcribe), None);
+        let removed_events = Arc::new(Mutex::new(Vec::<MeetingSegmentsRemovedView>::new()));
+        let removed_cb = Arc::clone(&removed_events);
+        let worker = spawn_worker_with_removed_observer(
+            store.clone(),
+            id,
+            rx,
+            Some(transcribe),
+            Arc::new(move |ev| removed_cb.lock().unwrap().push(ev)),
+        );
 
         let jobs = [
             (MeetingChannel::Others, 2_000, 6_000),
@@ -577,6 +644,145 @@ mod tests {
         assert_eq!(
             segs[3].text,
             "Yeah, and then it duplicates your exact sentence under my name."
+        );
+        let emitted = removed_events.lock().unwrap();
+        assert_eq!(
+            *emitted,
+            vec![MeetingSegmentsRemovedView {
+                meeting_id: id,
+                segments: vec![MeetingSegmentRef {
+                    channel: MeetingChannel::Me,
+                    start_ms: 26_500,
+                    end_ms: 30_000,
+                }],
+            }],
+            "retro-deleted bleed row must emit meeting-segments-removed for live UI removal"
+        );
+    }
+
+    fn test_feed(dir: &std::path::Path) -> (Feed, mpsc::Receiver<Job>) {
+        use crate::managers::meeting_chunker::CHANNEL_OTHERS;
+        let (tx, rx) = mpsc::channel();
+        let feed = Feed {
+            system_wav: Mutex::new(AppendWav::create(&dir.join("system.wav")).unwrap()),
+            me_wav: Mutex::new(Some(AppendWav::create(&dir.join("mic.wav")).unwrap())),
+            me: Mutex::new(ChannelChunker::energy(CHANNEL_ME)),
+            others: Mutex::new(ChannelChunker::energy(CHANNEL_OTHERS)),
+            bleed_gate: Mutex::new(AudioBleedGate::new()),
+            tx: Mutex::new(Some(tx)),
+            write_failed: AtomicBool::new(false),
+            heard: AtomicBool::new(false),
+            pause_gate: RwLock::new(false),
+            warnings: Mutex::new(Vec::new()),
+            mic_name: Mutex::new(None),
+        };
+        (feed, rx)
+    }
+
+    fn feed_broadband_voice(len: usize, seed: u64, amp: f32) -> Vec<f32> {
+        let mut state = seed;
+        let mut prev = 0.0_f32;
+        let mut out = Vec::with_capacity(len);
+        for i in 0..len {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let white = ((state >> 32) as f32 / (u32::MAX as f32 / 2.0)) - 1.0;
+            prev = 0.72 * prev + 0.28 * white;
+            let env = 0.55 + 0.45 * ((i as f32 * 0.004).sin().abs());
+            out.push((prev * env * amp * 2.2).clamp(-0.98, 0.98));
+        }
+        out
+    }
+
+    #[test]
+    fn feed_push_others_feeds_bleed_gate_and_suppresses_me_bleed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (feed, rx) = test_feed(dir.path());
+
+        let far = feed_broadband_voice(16_000, 0xCAFE_01, 0.25);
+        let delay = 560; // 35 ms
+        let gain = 0.2512_f32; // -12 dB
+        let mut bleed = vec![0.0_f32; far.len()];
+        for i in delay..far.len() {
+            bleed[i] = far[i - delay] * gain;
+        }
+        for (f, m) in far.chunks(480).zip(bleed.chunks(480)) {
+            feed.push_others(f);
+            feed.push_me_chunker(m);
+        }
+        // Trailing silence closes any open speech chunk.
+        let silence = vec![0.0_f32; 16_000];
+        for s in silence.chunks(480) {
+            feed.push_others(s);
+            feed.push_me_chunker(s);
+        }
+        feed.finish_chunkers();
+        *feed.tx.lock().unwrap() = None;
+
+        let gate = feed.bleed_gate.lock().unwrap();
+        assert!(
+            gate.gated_frames() >= 20,
+            "Feed::push_others must feed AudioBleedGate so delayed Me bleed is gated (gated={}/{})",
+            gate.gated_frames(),
+            gate.total_frames()
+        );
+        assert!(
+            gate.is_coupled(),
+            "Feed-level bleed frames must latch speaker coupling"
+        );
+        drop(gate);
+
+        let jobs: Vec<Job> = rx.try_iter().collect();
+        assert!(
+            jobs.iter().any(|j| j.channel == MeetingChannel::Others),
+            "Others track must still emit its speech chunk"
+        );
+        assert!(
+            jobs.iter().all(|j| j.channel != MeetingChannel::Me),
+            "pure delayed bleed on Me must not produce a Me chunk at Feed level"
+        );
+    }
+
+    #[test]
+    fn feed_reset_chunkers_after_pause_resets_bleed_gate_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let (feed, _rx) = test_feed(dir.path());
+
+        let far = feed_broadband_voice(16_000, 0xCAFE_02, 0.25);
+        let delay = 560;
+        let gain = 0.2512_f32;
+        let mut bleed = vec![0.0_f32; far.len()];
+        for i in delay..far.len() {
+            bleed[i] = far[i - delay] * gain;
+        }
+        for (f, m) in far.chunks(480).zip(bleed.chunks(480)) {
+            feed.push_others(f);
+            feed.push_me_chunker(m);
+        }
+        assert!(
+            feed.bleed_gate.lock().unwrap().is_coupled(),
+            "bleed gate must be coupled before pause"
+        );
+
+        feed.set_paused(true);
+        feed.reset_chunkers_after_pause();
+        feed.set_paused(false);
+
+        assert!(
+            !feed.bleed_gate.lock().unwrap().is_coupled(),
+            "reset_chunkers_after_pause must clear bleed_gate coupling lock"
+        );
+        let gated_after_reset = feed.bleed_gate.lock().unwrap().gated_frames();
+        // Immediately after resume (no new Others audio), feeding audio that matched pre-pause
+        // Others must NOT be gated against stale pre-pause reference samples.
+        for m in bleed[delay..delay + 480 * 4].chunks(480) {
+            feed.push_me_chunker(m);
+        }
+        assert_eq!(
+            feed.bleed_gate.lock().unwrap().gated_frames(),
+            gated_after_reset,
+            "post-resume Me frames must not be gated against stale pre-pause far-end reference"
         );
     }
 }
