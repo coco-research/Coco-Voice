@@ -2219,7 +2219,7 @@ mod tests {
 
     #[test]
     fn delete_segment_rows_scopes_to_meeting_and_preserves_other_rows() {
-        let dir = tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let store = MeetingsStore::open(dir.path()).unwrap();
         let m1 = store.start_meeting("M1", "parakeet").unwrap();
         let m2 = store.start_meeting("M2", "parakeet").unwrap();

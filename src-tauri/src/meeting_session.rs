@@ -2162,24 +2162,15 @@ mod tests {
     fn bleed_gate_keeps_raw_mic_wav_untouched_while_suppressing_echo_segments() {
         let _lock = test_lock();
         let dir = tempfile::tempdir().unwrap();
-        let app = tauri::test::mock_builder()
-            .build(tauri::test::mock_context(tauri::test::noop_assets()))
-            .unwrap();
         let store = MeetingsStore::open(dir.path()).unwrap();
-        let session = MeetingSession {
-            app: Some(app.handle().clone()),
-            active: Mutex::new(None),
-            test_root: Some(dir.path().to_path_buf()),
-            test_models: Some(("parakeet".to_string(), vec!["parakeet".to_string()])),
-            test_transcribe: Some(Arc::new(|_| Ok("remote speaker sentence".to_string()))),
-            test_pin: None,
-            test_load: None,
-            test_clear: None,
-            #[cfg(target_os = "macos")]
-            test_tap_start: None,
-            test_mic_armed: None,
-            test_mic: None,
-        };
+        let session = MeetingSession::for_test(
+            dir.path().to_path_buf(),
+            PARAKEET,
+            vec![PARAKEET.to_string()],
+            Arc::new(|_| Ok("remote speaker sentence".to_string())),
+            Arc::new(|_| {}),
+            Arc::new(|| {}),
+        );
         let id = session.start_for_test(true).unwrap();
 
         // Synthesize 2 s of broadband speech on Others and a 35 ms / -12 dB echo on Me.

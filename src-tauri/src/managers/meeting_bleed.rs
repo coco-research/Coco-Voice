@@ -26,10 +26,14 @@ pub const MAX_LAG_DEC: usize = (SAMPLE_RATE / DECIMATION) / 4;
 pub const LAG_STEP_DEC: usize = 2;
 /// Far-end reference ring capacity on the 4 kHz grid (1.0 s = 4,000 samples).
 pub const REF_CAPACITY_DEC: usize = SAMPLE_RATE / DECIMATION;
-/// Minimum far-end RMS to treat `Others` as acoustically active (-54 dBFS).
-pub const FAR_ACTIVE_RMS: f32 = 0.002;
-/// Minimum near-end RMS worth evaluating (-54 dBFS); quieter frames pass unchanged.
-pub const MIC_ACTIVE_RMS: f32 = 0.002;
+/// Far-end wideband 16 kHz 30 ms frame-energy ring capacity (~1.02 s = 34 frames).
+pub const WB_ENERGY_FRAMES: usize = 34;
+/// Extra 30 ms frames searched after the locked acoustic delay to cover room RIR tails (~90 ms).
+pub const RIR_TAIL_FRAMES: usize = 3;
+/// Minimum far-end RMS to treat `Others` as acoustically active (-66 dBFS).
+pub const FAR_ACTIVE_RMS: f32 = 0.0005;
+/// Minimum near-end RMS worth evaluating (-66 dBFS); quieter frames pass unchanged.
+pub const MIC_ACTIVE_RMS: f32 = 0.0005;
 /// Peak normalized cross-correlation required to enter bleed gating.
 pub const COHERENCE_ENTER: f32 = 0.52;
 /// Lower coherence threshold allowed during short hangover to cover unvoiced echo transitions.
@@ -38,6 +42,22 @@ pub const COHERENCE_HOLD: f32 = 0.42;
 pub const HOLD_FRAMES: usize = 4;
 /// Upper bound on `E_me / E_far(D*)` for bleed gating; higher ratios indicate near-end speech.
 pub const ENERGY_RATIO_MAX: f32 = 0.65;
+/// Lag agreement tolerance on the 4 kHz grid for consistent-lag coupling lock (±8 ms = 32 samples).
+pub const LOCK_LAG_TOLERANCE_DEC: usize = 32;
+/// Number of agreeing high-coherence frames required before latching acoustic speaker coupling.
+pub const LOCK_CONFIRM_HITS: u32 = 3;
+/// Wideband energy headroom multiplier above estimated speaker-to-mic energy gain while locked.
+pub const COUPLED_GAIN_HEADROOM: f32 = 2.5;
+/// Minimum wideband energy-ratio ceiling while coupled (protects soft fricatives at low bleed gain).
+pub const COUPLED_MIN_RATIO: f32 = 0.12;
+/// EMA smoothing factor for tracking wideband speaker-to-mic energy coupling gain.
+pub const COUPLED_GAIN_ALPHA: f32 = 0.20;
+/// Far-end wideband RMS required before counting silent-mic frames toward headphone unlatch (-34 dBFS).
+pub const UNLATCH_FAR_RMS: f32 = 0.02;
+/// Mic energy fraction of expected coupled bleed below which a frame counts as headphone silence.
+pub const UNLATCH_RATIO_FRAC: f32 = 0.04;
+/// Consecutive loud-far / silent-mic 30 ms frames to auto-unlatch coupling (300 ms = 10 frames).
+pub const UNLATCH_SILENT_FRAMES: u32 = 10;
 
 /// Time tolerance (`±3 s`) for matching an overlapping `Others` transcript segment.
 pub const BLEED_WINDOW_MS: i64 = 3_000;
@@ -59,9 +79,17 @@ pub const MAX_HISTORY_SEGMENTS: usize = 64;
 pub struct AudioBleedGate {
     far_ref: VecDeque<f32>,
     far_pending: Vec<f32>,
+    far_wb_energy: VecDeque<f32>,
+    far_wb_accum: f32,
+    far_wb_count: usize,
     me_recent_dec: VecDeque<f32>,
     me_pending: Vec<f32>,
     hold_left: usize,
+    candidate_lag: Option<usize>,
+    candidate_hits: u32,
+    coupled_lag: Option<usize>,
+    coupled_gain: f32,
+    unlatch_silent_frames: u32,
     gated_frames: u64,
     total_frames: u64,
 }
@@ -77,21 +105,37 @@ impl AudioBleedGate {
         Self {
             far_ref: VecDeque::with_capacity(REF_CAPACITY_DEC),
             far_pending: Vec::with_capacity(DECIMATION),
+            far_wb_energy: VecDeque::with_capacity(WB_ENERGY_FRAMES),
+            far_wb_accum: 0.0,
+            far_wb_count: 0,
             me_recent_dec: VecDeque::with_capacity(DEC_FRAME_LEN),
             me_pending: Vec::with_capacity(DECIMATION),
             hold_left: 0,
+            candidate_lag: None,
+            candidate_hits: 0,
+            coupled_lag: None,
+            coupled_gain: 0.0,
+            unlatch_silent_frames: 0,
             gated_frames: 0,
             total_frames: 0,
         }
     }
 
-    /// Clear buffered far-end/near-end history (e.g. on Pause/Resume).
+    /// Clear buffered far-end/near-end history and coupling lock (e.g. on Pause/Resume).
     pub fn reset(&mut self) {
         self.far_ref.clear();
         self.far_pending.clear();
+        self.far_wb_energy.clear();
+        self.far_wb_accum = 0.0;
+        self.far_wb_count = 0;
         self.me_recent_dec.clear();
         self.me_pending.clear();
         self.hold_left = 0;
+        self.candidate_lag = None;
+        self.candidate_hits = 0;
+        self.coupled_lag = None;
+        self.coupled_gain = 0.0;
+        self.unlatch_silent_frames = 0;
     }
 
     /// Feed raw 16 kHz `Others` tap samples into the far-end reference ring buffer.
@@ -102,6 +146,18 @@ impl AudioBleedGate {
             &mut self.far_ref,
             REF_CAPACITY_DEC,
         );
+        for &x in samples {
+            self.far_wb_accum += x * x;
+            self.far_wb_count += 1;
+            if self.far_wb_count == FRAME_SAMPLES {
+                if self.far_wb_energy.len() == WB_ENERGY_FRAMES {
+                    self.far_wb_energy.pop_front();
+                }
+                self.far_wb_energy.push_back(self.far_wb_accum);
+                self.far_wb_accum = 0.0;
+                self.far_wb_count = 0;
+            }
+        }
     }
 
     /// Filter a 16 kHz `Me` mic slice for `Me`'s chunker/ASR.
@@ -120,8 +176,14 @@ impl AudioBleedGate {
                 &mut self.me_recent_dec,
                 DEC_FRAME_LEN,
             );
+            let raw_wb_e_me: f32 = chunk.iter().map(|&x| x * x).sum();
+            let wb_e_me = if chunk.len() == FRAME_SAMPLES {
+                raw_wb_e_me
+            } else {
+                raw_wb_e_me * (FRAME_SAMPLES as f32 / chunk.len() as f32)
+            };
             self.total_frames += 1;
-            if self.classify_current_window() {
+            if self.classify_current_window(wb_e_me) {
                 self.gated_frames += 1;
                 out.extend(std::iter::repeat_n(0.0_f32, chunk.len()));
             } else {
@@ -143,101 +205,200 @@ impl AudioBleedGate {
         self.total_frames
     }
 
-    fn classify_current_window(&mut self) -> bool {
-        if self.me_recent_dec.len() < DEC_FRAME_LEN || self.far_ref.len() < DEC_FRAME_LEN {
-            self.hold_left = 0;
-            return false;
+    /// Whether the consistent-lag acoustic coupling lock is currently latched (diagnostics / tests).
+    #[allow(dead_code)]
+    pub fn is_coupled(&self) -> bool {
+        self.coupled_lag.is_some()
+    }
+
+    fn far_wb_frame_at(&self, frames_ago: usize) -> f32 {
+        let len = self.far_wb_energy.len();
+        if frames_ago < len {
+            self.far_wb_energy[len - 1 - frames_ago]
+        } else {
+            0.0
+        }
+    }
+
+    fn far_wb_direct_energy(&self, lag_dec: usize) -> f32 {
+        let lag_frame = lag_dec / DEC_FRAME_LEN;
+        self.far_wb_frame_at(lag_frame)
+            .max(self.far_wb_frame_at(lag_frame + 1))
+    }
+
+    fn far_wb_window_energy(&self, lag_dec: usize) -> f32 {
+        let lag_frame = lag_dec / DEC_FRAME_LEN;
+        let mut best = 0.0_f32;
+        for offset in 0..=RIR_TAIL_FRAMES {
+            best = best.max(self.far_wb_frame_at(lag_frame + offset));
+        }
+        best
+    }
+
+    fn record_coupling_hit(&mut self, lag: usize, wb_gain_obs: f32) {
+        if let Some(cur) = self.coupled_lag {
+            if cur.abs_diff(lag) <= LOCK_LAG_TOLERANCE_DEC {
+                self.coupled_gain = (1.0 - COUPLED_GAIN_ALPHA) * self.coupled_gain
+                    + COUPLED_GAIN_ALPHA * wb_gain_obs;
+                self.unlatch_silent_frames = 0;
+                return;
+            }
+        }
+        match self.candidate_lag {
+            Some(cand) if cand.abs_diff(lag) <= LOCK_LAG_TOLERANCE_DEC => {
+                self.candidate_hits += 1;
+                if self.candidate_hits >= LOCK_CONFIRM_HITS {
+                    self.coupled_lag = Some(lag);
+                    self.coupled_gain = wb_gain_obs;
+                    self.candidate_lag = None;
+                    self.candidate_hits = 0;
+                    self.unlatch_silent_frames = 0;
+                }
+            }
+            _ => {
+                self.candidate_lag = Some(lag);
+                self.candidate_hits = 1;
+            }
+        }
+    }
+
+    fn classify_current_window(&mut self, wb_e_me: f32) -> bool {
+        let far_wb_floor = FAR_ACTIVE_RMS * FAR_ACTIVE_RMS * FRAME_SAMPLES as f32;
+
+        // Auto-unlatch coupling if the user plugs in headphones mid-meeting (loud Others,
+        // yet near-zero mic echo for UNLATCH_SILENT_FRAMES consecutive frames).
+        if let Some(d_star) = self.coupled_lag {
+            let direct_far_wb = self.far_wb_direct_energy(d_star);
+            let direct_far_rms = (direct_far_wb / FRAME_SAMPLES as f32).sqrt();
+            if direct_far_rms >= UNLATCH_FAR_RMS {
+                let expected_bleed = direct_far_wb * self.coupled_gain.max(0.01);
+                if wb_e_me < expected_bleed * UNLATCH_RATIO_FRAC {
+                    self.unlatch_silent_frames += 1;
+                    if self.unlatch_silent_frames >= UNLATCH_SILENT_FRAMES {
+                        self.coupled_lag = None;
+                        self.coupled_gain = 0.0;
+                        self.candidate_lag = None;
+                        self.candidate_hits = 0;
+                        self.unlatch_silent_frames = 0;
+                    }
+                } else {
+                    self.unlatch_silent_frames = 0;
+                }
+            }
         }
 
-        let mut me_win = [0.0_f32; DEC_FRAME_LEN];
-        for (dst, src) in me_win.iter_mut().zip(self.me_recent_dec.iter()) {
-            *dst = *src;
-        }
-        let e_me: f32 = me_win.iter().map(|&x| x * x).sum();
-        let rms_me = (e_me / DEC_FRAME_LEN as f32).sqrt();
-        if rms_me < MIC_ACTIVE_RMS {
+        let wb_rms_me = (wb_e_me / FRAME_SAMPLES as f32).sqrt();
+        if wb_rms_me < MIC_ACTIVE_RMS {
             self.hold_left = self.hold_left.saturating_sub(1);
             return false;
         }
 
-        let far_len = self.far_ref.len();
-        let max_lag = MAX_LAG_DEC.min(far_len - DEC_FRAME_LEN);
-        let far_floor_energy = FAR_ACTIVE_RMS * FAR_ACTIVE_RMS * DEC_FRAME_LEN as f32;
+        if self.me_recent_dec.len() >= DEC_FRAME_LEN && self.far_ref.len() >= DEC_FRAME_LEN {
+            let mut me_win = [0.0_f32; DEC_FRAME_LEN];
+            for (dst, src) in me_win.iter_mut().zip(self.me_recent_dec.iter()) {
+                *dst = *src;
+            }
+            let e_me: f32 = me_win.iter().map(|&x| x * x).sum();
+            let rms_me = (e_me / DEC_FRAME_LEN as f32).sqrt();
 
-        // Flatten far_ref once into a small stack/local slice view via slices.
-        let (s1, s2) = self.far_ref.as_slices();
-        let eval_lag = |lag: usize| -> Option<(f32, f32)> {
-            let start = far_len - DEC_FRAME_LEN - lag;
-            let mut dot = 0.0_f32;
-            let mut e_far = 0.0_f32;
-            for (i, &m) in me_win.iter().enumerate() {
-                let idx = start + i;
-                let f = if idx < s1.len() {
-                    s1[idx]
-                } else {
-                    s2[idx - s1.len()]
+            if rms_me >= MIC_ACTIVE_RMS {
+                let far_len = self.far_ref.len();
+                let max_lag = MAX_LAG_DEC.min(far_len - DEC_FRAME_LEN);
+                let far_floor_energy = FAR_ACTIVE_RMS * FAR_ACTIVE_RMS * DEC_FRAME_LEN as f32;
+
+                let (s1, s2) = self.far_ref.as_slices();
+                let eval_lag = |lag: usize| -> Option<(f32, f32)> {
+                    let start = far_len - DEC_FRAME_LEN - lag;
+                    let mut dot = 0.0_f32;
+                    let mut e_far = 0.0_f32;
+                    for (i, &m) in me_win.iter().enumerate() {
+                        let idx = start + i;
+                        let f = if idx < s1.len() {
+                            s1[idx]
+                        } else {
+                            s2[idx - s1.len()]
+                        };
+                        dot += m * f;
+                        e_far += f * f;
+                    }
+                    if e_far < far_floor_energy {
+                        return None;
+                    }
+                    Some((dot.abs() / (e_me * e_far).sqrt(), e_far))
                 };
-                dot += m * f;
-                e_far += f * f;
-            }
-            if e_far < far_floor_energy {
-                return None;
-            }
-            Some((dot.abs() / (e_me * e_far).sqrt(), e_far))
-        };
 
-        let mut best_rho = 0.0_f32;
-        let mut best_lag = 0usize;
-        let mut best_e_far = 0.0_f32;
+                let mut best_rho = 0.0_f32;
+                let mut best_lag = 0usize;
+                let mut best_e_far = 0.0_f32;
 
-        let mut lag = 0usize;
-        while lag <= max_lag {
-            if let Some((rho, e_far)) = eval_lag(lag) {
-                if rho > best_rho {
-                    best_rho = rho;
-                    best_lag = lag;
-                    best_e_far = e_far;
+                let mut lag = 0usize;
+                while lag <= max_lag {
+                    if let Some((rho, e_far)) = eval_lag(lag) {
+                        if rho > best_rho {
+                            best_rho = rho;
+                            best_lag = lag;
+                            best_e_far = e_far;
+                        }
+                    }
+                    lag += LAG_STEP_DEC;
                 }
-            }
-            lag += LAG_STEP_DEC;
-        }
-        if best_e_far > 0.0 {
-            let center = best_lag;
-            for candidate in [center.saturating_sub(1), (center + 1).min(max_lag)] {
-                if candidate == center {
-                    continue;
+                if best_e_far > 0.0 {
+                    let center = best_lag;
+                    for candidate in [center.saturating_sub(1), (center + 1).min(max_lag)] {
+                        if candidate == center {
+                            continue;
+                        }
+                        if let Some((rho, e_far)) = eval_lag(candidate) {
+                            if rho > best_rho {
+                                best_rho = rho;
+                                best_lag = candidate;
+                                best_e_far = e_far;
+                            }
+                        }
+                    }
                 }
-                if let Some((rho, e_far)) = eval_lag(candidate) {
-                    if rho > best_rho {
-                        best_rho = rho;
-                        best_lag = candidate;
-                        best_e_far = e_far;
+
+                if best_e_far >= far_floor_energy {
+                    let ratio = e_me / best_e_far;
+                    if ratio > ENERGY_RATIO_MAX {
+                        // Near-end speech is strong relative to far-end -> double-talk, open immediately.
+                        self.hold_left = 0;
+                        return false;
+                    }
+
+                    if best_rho >= COHERENCE_ENTER {
+                        let direct_far_wb = self.far_wb_direct_energy(best_lag);
+                        let wb_gain_obs = if direct_far_wb >= far_wb_floor {
+                            (wb_e_me / direct_far_wb).min(ENERGY_RATIO_MAX)
+                        } else {
+                            ratio.min(ENERGY_RATIO_MAX)
+                        };
+                        self.record_coupling_hit(best_lag, wb_gain_obs);
+                        self.hold_left = HOLD_FRAMES;
+                        return true;
+                    }
+
+                    if self.hold_left > 0 && best_rho >= COHERENCE_HOLD {
+                        self.hold_left -= 1;
+                        return true;
                     }
                 }
             }
         }
-        let _ = best_lag;
 
-        if best_e_far < far_floor_energy {
-            self.hold_left = 0;
-            return false;
-        }
-
-        let ratio = e_me / best_e_far;
-        if ratio > ENERGY_RATIO_MAX {
-            // Near-end speech is strong relative to far-end -> double-talk, open immediately.
-            self.hold_left = 0;
-            return false;
-        }
-
-        if best_rho >= COHERENCE_ENTER {
-            self.hold_left = HOLD_FRAMES;
-            return true;
-        }
-
-        if self.hold_left > 0 && best_rho >= COHERENCE_HOLD {
-            self.hold_left -= 1;
-            return true;
+        // Wideband locked-coupling fallback: catches high-frequency fricatives/sibilants (> 2 kHz,
+        // attenuated by 4 kHz decimation) and multi-tap room RIR tails while still opening
+        // immediately when near-end double-talk exceeds expected coupled speaker energy.
+        if let Some(d_star) = self.coupled_lag {
+            let wb_e_far_win = self.far_wb_window_energy(d_star);
+            if wb_e_far_win >= far_wb_floor {
+                let wb_ratio = wb_e_me / wb_e_far_win;
+                let coupled_limit = (self.coupled_gain * COUPLED_GAIN_HEADROOM)
+                    .clamp(COUPLED_MIN_RATIO, ENERGY_RATIO_MAX);
+                if wb_ratio <= coupled_limit {
+                    return true;
+                }
+            }
         }
 
         self.hold_left = 0;
@@ -559,12 +720,22 @@ mod tests {
         assert_eq!(MAX_LAG_DEC, 1_000);
         assert_eq!(LAG_STEP_DEC, 2);
         assert_eq!(REF_CAPACITY_DEC, 4_000);
-        assert!((FAR_ACTIVE_RMS - 0.002).abs() < 1e-7);
-        assert!((MIC_ACTIVE_RMS - 0.002).abs() < 1e-7);
+        assert_eq!(WB_ENERGY_FRAMES, 34);
+        assert_eq!(RIR_TAIL_FRAMES, 3);
+        assert!((FAR_ACTIVE_RMS - 0.0005).abs() < 1e-7);
+        assert!((MIC_ACTIVE_RMS - 0.0005).abs() < 1e-7);
         assert!((COHERENCE_ENTER - 0.52).abs() < 1e-7);
         assert!((COHERENCE_HOLD - 0.42).abs() < 1e-7);
         assert_eq!(HOLD_FRAMES, 4);
         assert!((ENERGY_RATIO_MAX - 0.65).abs() < 1e-7);
+        assert_eq!(LOCK_LAG_TOLERANCE_DEC, 32);
+        assert_eq!(LOCK_CONFIRM_HITS, 3);
+        assert!((COUPLED_GAIN_HEADROOM - 2.5).abs() < 1e-7);
+        assert!((COUPLED_MIN_RATIO - 0.12).abs() < 1e-7);
+        assert!((COUPLED_GAIN_ALPHA - 0.20).abs() < 1e-7);
+        assert!((UNLATCH_FAR_RMS - 0.02).abs() < 1e-7);
+        assert!((UNLATCH_RATIO_FRAC - 0.04).abs() < 1e-7);
+        assert_eq!(UNLATCH_SILENT_FRAMES, 10);
         assert_eq!(BLEED_WINDOW_MS, 3_000);
         assert_eq!(SHORT_STRICT_MARGIN_MS, 600);
         assert!((DROP_OVERLAP_RATIO - 0.60).abs() < 1e-7);
@@ -677,7 +848,100 @@ mod tests {
         // After reset, feeding the same signal on Me with no new far-end must pass through.
         let out = gate.filter_me(&far[..FRAME_SAMPLES * 2]);
         assert_eq!(gate.gated_frames(), 0);
+        assert!(!gate.is_coupled());
         assert_eq!(out, far[..FRAME_SAMPLES * 2]);
+    }
+
+    #[test]
+    fn audio_gate_suppresses_high_freq_sibilant_soft_bleed_and_unlatches_on_headphones() {
+        let delay = 560; // 35 ms at 16 kHz
+        let gain = 0.2512_f32; // -12 dB
+        let mut gate = AudioBleedGate::new();
+
+        // Phase 1: 0.5 s voiced speech bleed latches consistent-lag coupling.
+        let far_voiced = synthetic_voice(SAMPLE_RATE / 2, 0x4242, 0.22);
+        let mut mic_voiced = vec![0.0_f32; far_voiced.len()];
+        for i in delay..far_voiced.len() {
+            mic_voiced[i] = far_voiced[i - delay] * gain;
+        }
+        for (f, m) in far_voiced
+            .chunks(FRAME_SAMPLES)
+            .zip(mic_voiced.chunks(FRAME_SAMPLES))
+        {
+            gate.push_far(f);
+            let _ = gate.filter_me(m);
+        }
+        assert!(
+            gate.is_coupled(),
+            "consistent delayed bleed must latch speaker coupling"
+        );
+
+        // Phase 2: 6 kHz sibilant/fricative burst (completely cancelled by 4-sample 4 kHz boxcar
+        // decimation since 6 kHz aliases to 2 kHz alternating signs) must still be gated via the
+        // wideband 16 kHz frame-energy coupling path.
+        let sib_len = FRAME_SAMPLES * 8;
+        let far_sib: Vec<f32> = (0..sib_len)
+            .map(|i| {
+                let phase = 2.0 * std::f32::consts::PI * 6_000.0 * (i as f32) / SAMPLE_RATE as f32;
+                0.08 * phase.sin()
+            })
+            .collect();
+        let mut mic_sib = vec![0.0_f32; sib_len];
+        for i in delay..sib_len {
+            mic_sib[i] = far_sib[i - delay] * gain;
+        }
+        let mut sib_out = Vec::with_capacity(sib_len);
+        for (f, m) in far_sib
+            .chunks(FRAME_SAMPLES)
+            .zip(mic_sib.chunks(FRAME_SAMPLES))
+        {
+            gate.push_far(f);
+            sib_out.extend(gate.filter_me(m));
+        }
+        assert!(
+            rms(&sib_out[delay..]) < rms(&mic_sib[delay..]) * 0.10,
+            "6 kHz sibilant bleed must be suppressed while coupled: in={}, out={}",
+            rms(&mic_sib[delay..]),
+            rms(&sib_out[delay..])
+        );
+
+        // Phase 3: Quiet -40 dBFS Others bleed (-52 dBFS at mic) must also be gated.
+        let soft_len = FRAME_SAMPLES * 8;
+        let far_soft = synthetic_voice(soft_len, 0x7777, 0.015);
+        let mut mic_soft = vec![0.0_f32; soft_len];
+        for i in delay..soft_len {
+            mic_soft[i] = far_soft[i - delay] * gain;
+        }
+        let mut soft_out = Vec::with_capacity(soft_len);
+        for (f, m) in far_soft
+            .chunks(FRAME_SAMPLES)
+            .zip(mic_soft.chunks(FRAME_SAMPLES))
+        {
+            gate.push_far(f);
+            soft_out.extend(gate.filter_me(m));
+        }
+        assert!(
+            rms(&soft_out[delay..]) < rms(&mic_soft[delay..]) * 0.15,
+            "quiet -40 dBFS bleed must be suppressed: in={}, out={}",
+            rms(&mic_soft[delay..]),
+            rms(&soft_out[delay..])
+        );
+
+        // Phase 4: Mid-meeting headphone plug-in (loud Others, zero mic echo for >300 ms) must
+        // auto-unlatch coupling so subsequent headphone speech is never suppressed.
+        let far_hp = synthetic_voice(FRAME_SAMPLES * 14, 0x8888, 0.25);
+        let silent_mic = vec![0.0_f32; far_hp.len()];
+        for (f, m) in far_hp
+            .chunks(FRAME_SAMPLES)
+            .zip(silent_mic.chunks(FRAME_SAMPLES))
+        {
+            gate.push_far(f);
+            let _ = gate.filter_me(m);
+        }
+        assert!(
+            !gate.is_coupled(),
+            "loud Others with silent mic (>300 ms) must auto-unlatch coupling on headphone switch"
+        );
     }
 
     #[test]
