@@ -371,8 +371,8 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
           </section>
         ) : null}
 
-        <div className="grid grid-cols-1 @[1280px]/page:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-5 items-start">
-          <div className="min-w-0 space-y-3.5 @[1280px]/page:max-h-[calc(100vh-210px)] @[1280px]/page:overflow-y-auto @[1280px]/page:pe-1">
+        <div className="grid grid-cols-1 @[1080px]/page:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-5 items-start">
+          <div className="min-w-0 space-y-3.5 @[1080px]/page:max-h-[calc(100vh-210px)] @[1080px]/page:overflow-y-auto @[1080px]/page:pe-1">
             {status.state === "recording" && onRequestCatchUp ? (
               <CatchUpCard
                 lines={catchUpLines}
@@ -406,7 +406,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
             ) : null}
           </div>
 
-          <div className="min-w-0 @[1280px]/page:sticky @[1280px]/page:top-0">
+          <div className="min-w-0 @[1080px]/page:sticky @[1080px]/page:top-0">
             <LiveTranscriptSection
               status={status}
               segments={segments}
@@ -427,7 +427,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
                   : undefined
               }
               onSearchChange={segments.length > 3 ? setSearchQuery : undefined}
-              transcriptScrollClassName="max-h-72 @[1280px]/page:max-h-[calc(100vh-270px)]"
+              transcriptScrollClassName="max-h-72 @[1080px]/page:max-h-[calc(100vh-270px)]"
             />
           </div>
         </div>
