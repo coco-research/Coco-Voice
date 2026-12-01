@@ -81,16 +81,22 @@ pub fn app_log_dir(app: &tauri::AppHandle) -> Result<PathBuf, tauri::Error> {
 }
 
 /// On Unix, set a real directory to mode `0700` so other local users cannot
-/// read files inside it. A missing path is success. Symlinks are never
-/// followed or changed.
+/// read files inside it. Only chmods an absolute, non-symlink, user-owned
+/// directory. A missing path is success; symlinks and foreign-owned or
+/// relative paths are never followed or changed.
 #[cfg(unix)]
 pub(crate) fn make_private(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
+    if !dir.is_absolute() {
+        return Ok(());
+    }
+    let expected_uid = unsafe { libc::geteuid() };
     match std::fs::symlink_metadata(dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
         Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => Ok(()),
+        Ok(meta) if meta.uid() != expected_uid => Ok(()),
         Ok(meta) => {
             // ponytail: check-then-chmod loses a symlink swap; fchmodat(AT_SYMLINK_NOFOLLOW) if that matters.
             let mut perms = meta.permissions();
@@ -261,5 +267,10 @@ mod make_private_tests {
     fn missing_path_is_ok() {
         let dir = tempfile::tempdir().unwrap();
         assert!(make_private(&dir.path().join("missing")).is_ok());
+    }
+
+    #[test]
+    fn relative_path_is_left_alone() {
+        assert!(make_private(std::path::Path::new("relative-nonexistent-dir")).is_ok());
     }
 }

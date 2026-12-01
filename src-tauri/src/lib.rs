@@ -293,19 +293,29 @@ fn initialize_core_logic(app_handle: &AppHandle) {
         let state = Arc::new(Mutex::new(agent_ask_bridge::AgentAskBridgeState::new(
             enabled, key,
         )));
-        if let Ok(data_dir) = portable::app_data_dir(app_handle) {
-            let ah_ev = app_handle.clone();
-            if let Ok(server) = agent_ask_bridge::AgentAskServer::start(
-                &data_dir,
-                Arc::clone(&state),
-                Arc::new(move |ev| {
-                    if let Some(ov) = ah_ev.get_webview_window("recording_overlay") {
-                        let _ = ov.emit("agent-ask-question", ev);
+        match portable::app_data_dir(app_handle) {
+            Ok(data_dir) => {
+                let ah_ev = app_handle.clone();
+                match agent_ask_bridge::AgentAskServer::start(
+                    &data_dir,
+                    Arc::clone(&state),
+                    Arc::new(move |ev| {
+                        if let Some(ov) = ah_ev.get_webview_window("recording_overlay") {
+                            let _ = ov.emit("agent-ask-question", ev);
+                        }
+                    }),
+                ) {
+                    Ok(server) => {
+                        app_handle.manage(state);
+                        app_handle.manage(server);
                     }
-                }),
-            ) {
-                app_handle.manage(state);
-                app_handle.manage(server);
+                    Err(e) => {
+                        log::error!("agent-ask bridge not started: {e}");
+                    }
+                }
+            }
+            Err(e) => {
+                log::error!("agent-ask bridge not started: app data dir: {e}");
             }
         }
     }
