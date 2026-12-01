@@ -426,9 +426,8 @@ impl MeetingsStore {
         let tx = conn.transaction()?;
         let mut removed = 0usize;
         {
-            let mut stmt = tx.prepare(
-                "DELETE FROM meeting_segments WHERE meeting_id = ?1 AND id = ?2",
-            )?;
+            let mut stmt =
+                tx.prepare("DELETE FROM meeting_segments WHERE meeting_id = ?1 AND id = ?2")?;
             for &seg_id in ids {
                 removed += stmt.execute(params![meeting_id, seg_id])?;
             }

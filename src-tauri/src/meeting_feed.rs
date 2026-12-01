@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, RwLock};
@@ -56,6 +57,7 @@ pub(crate) struct Job {
     start_ms: i64,
     end_ms: i64,
     samples: Vec<f32>,
+    overlap_ms: i64,
     _pending: PendingGuard,
 }
 
@@ -92,7 +94,11 @@ impl Feed {
             return;
         }
         // Raw mic.wav stays untouched; only the chunker/ASR copy passes through the bleed gate.
-        let cleaned = self.bleed_gate.lock().unwrap_or_else(poison).filter_me(samples);
+        let cleaned = self
+            .bleed_gate
+            .lock()
+            .unwrap_or_else(poison)
+            .filter_me(samples);
         self.push_chunker(&self.me, &cleaned);
     }
 
@@ -101,7 +107,11 @@ impl Feed {
         if *paused {
             return;
         }
-        let cleaned = self.bleed_gate.lock().unwrap_or_else(poison).filter_me(samples);
+        let cleaned = self
+            .bleed_gate
+            .lock()
+            .unwrap_or_else(poison)
+            .filter_me(samples);
         self.push_chunker(&self.me, &cleaned);
     }
 
@@ -116,7 +126,10 @@ impl Feed {
         if !write_wav(&self.system_wav, &self.write_failed, samples) {
             return;
         }
-        self.bleed_gate.lock().unwrap_or_else(poison).push_far(samples);
+        self.bleed_gate
+            .lock()
+            .unwrap_or_else(poison)
+            .push_far(samples);
         self.push_chunker(&self.others, samples);
     }
 
@@ -137,6 +150,7 @@ impl Feed {
             start_ms: chunk.start_ms,
             end_ms: chunk.end_ms,
             samples: chunk.samples,
+            overlap_ms: chunk.overlap_ms,
             _pending: PendingGuard::acquire(),
         };
         let tx = self.tx.lock().unwrap_or_else(poison);
@@ -152,6 +166,13 @@ impl Feed {
             if let Some(chunk) = chunker.lock().unwrap_or_else(poison).finish() {
                 self.enqueue(chunk);
             }
+        }
+    }
+
+    pub(crate) fn reset_chunkers_after_pause(&self) {
+        self.bleed_gate.lock().unwrap_or_else(poison).reset();
+        for chunker in [&self.me, &self.others] {
+            chunker.lock().unwrap_or_else(poison).skip_paused(0);
         }
     }
 }
@@ -219,6 +240,54 @@ pub(crate) fn chunker(
     ChannelChunker::silero(channel, &path)
 }
 
+const MAX_OVERLAP_DEDUPE_WORDS: usize = 6;
+
+fn norm_word(token: &str) -> String {
+    token
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_ascii_lowercase()
+}
+
+/// Strip matching 1..=6-word boundary overlap from `curr` against the tail of `prev`
+/// after a 30 s hard split. Handles exact suffix/prefix matches (1..=6 words) and also
+/// recovers when the final token of `prev` was clipped mid-word (2..=6 words matching the
+/// tokens immediately preceding that clipped tail).
+pub(crate) fn dedupe_overlap_boundary(prev: &str, curr: &str) -> String {
+    let prev_norm: Vec<String> = prev
+        .split_whitespace()
+        .map(norm_word)
+        .filter(|w| !w.is_empty())
+        .collect();
+    let curr_raw: Vec<&str> = curr.split_whitespace().collect();
+    let curr_norm: Vec<String> = curr_raw.iter().map(|t| norm_word(t)).collect();
+    if prev_norm.is_empty() || curr_raw.is_empty() {
+        return curr.trim().to_string();
+    }
+
+    let max_k = MAX_OVERLAP_DEDUPE_WORDS
+        .min(prev_norm.len())
+        .min(curr_norm.len());
+    for k in (1..=max_k).rev() {
+        if prev_norm[prev_norm.len() - k..] == curr_norm[..k] {
+            return curr_raw[k..].join(" ");
+        }
+    }
+
+    if prev_norm.len() >= 3 {
+        let trimmed_prev = &prev_norm[..prev_norm.len() - 1];
+        let max_k2 = MAX_OVERLAP_DEDUPE_WORDS
+            .min(trimmed_prev.len())
+            .min(curr_norm.len());
+        for k in (2..=max_k2).rev() {
+            if trimmed_prev[trimmed_prev.len() - k..] == curr_norm[..k] {
+                return curr_raw[k..].join(" ");
+            }
+        }
+    }
+
+    curr.trim().to_string()
+}
+
 pub(crate) fn spawn_worker(
     store: MeetingsStore,
     id: i64,
@@ -227,6 +296,7 @@ pub(crate) fn spawn_worker(
     app: Option<AppHandle>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
+        let mut last_text: HashMap<&'static str, String> = HashMap::new();
         let mut bleed_filter = TranscriptBleedFilter::new();
         while let Ok(job) = rx.recv() {
             record_chunk(
@@ -235,6 +305,7 @@ pub(crate) fn spawn_worker(
                 job,
                 test_transcribe.as_ref(),
                 app.as_ref(),
+                &mut last_text,
                 &mut bleed_filter,
             );
         }
@@ -247,6 +318,7 @@ fn record_chunk(
     job: Job,
     test_transcribe: Option<&TranscribeFn>,
     app: Option<&AppHandle>,
+    last_text: &mut HashMap<&'static str, String>,
     bleed_filter: &mut TranscriptBleedFilter,
 ) {
     let transcribed = if let Some(transcribe) = test_transcribe {
@@ -263,20 +335,38 @@ fn record_chunk(
     };
     match transcribed {
         Ok(raw_text) => {
-            let text = match job.channel {
-                MeetingChannel::Me => match bleed_filter.filter_me(job.start_ms, job.end_ms, &raw_text) {
-                    BleedDecision::Drop => return,
-                    BleedDecision::Keep(cleaned) => cleaned,
-                },
-                MeetingChannel::Others => raw_text,
-            };
-            let seg_id = match store.insert_segment(id, job.start_ms, job.end_ms, job.channel, &text) {
-                Ok(seg_id) => seg_id,
-                Err(_) => {
-                    log::warn!("meeting {id} segment insert failed");
-                    return;
+            let channel_key = job.channel.as_str();
+            let deduped = if job.overlap_ms > 0 {
+                match last_text.get(channel_key) {
+                    Some(prev) => dedupe_overlap_boundary(prev, &raw_text),
+                    None => raw_text.trim().to_string(),
                 }
+            } else {
+                raw_text
             };
+            if job.overlap_ms > 0 && deduped.trim().is_empty() {
+                return;
+            }
+            let text = match job.channel {
+                MeetingChannel::Me => {
+                    match bleed_filter.filter_me(job.start_ms, job.end_ms, &deduped) {
+                        BleedDecision::Drop => return,
+                        BleedDecision::Keep(cleaned) => cleaned,
+                    }
+                }
+                MeetingChannel::Others => deduped,
+            };
+            if !text.trim().is_empty() {
+                last_text.insert(channel_key, text.clone());
+            }
+            let seg_id =
+                match store.insert_segment(id, job.start_ms, job.end_ms, job.channel, &text) {
+                    Ok(seg_id) => seg_id,
+                    Err(_) => {
+                        log::warn!("meeting {id} segment insert failed");
+                        return;
+                    }
+                };
             match job.channel {
                 MeetingChannel::Me => {
                     bleed_filter.record_me(seg_id, job.start_ms, job.end_ms, &text);
@@ -328,13 +418,103 @@ fn record_chunk(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::managers::meeting_chunker::CHANNEL_ME;
+    use crate::managers::meeting_chunker::{CHANNEL_ME, OVERLAP_MS};
     use std::collections::VecDeque;
     use std::sync::mpsc;
 
     #[test]
     fn non_fake_chunker_without_app_returns_err() {
         assert!(chunker(None, CHANNEL_ME, false).is_err());
+    }
+
+    #[test]
+    fn dedupe_overlap_boundary_strips_exact_case_punct_and_chopped_tail_overlaps() {
+        // Exact multi-word suffix/prefix match.
+        assert_eq!(
+            dedupe_overlap_boundary("we ship on Friday", "on Friday we verify"),
+            "we verify"
+        );
+        // Case and edge-punctuation insensitive while keeping original casing of remaining text.
+        assert_eq!(
+            dedupe_overlap_boundary(
+                "Count fifty-five, fifty-six.",
+                "Fifty-five fifty-six Fifty-Seven!"
+            ),
+            "Fifty-Seven!"
+        );
+        // Chopped trailing word on prev (e.g. hard 30 s cut mid-word) still strips preceding overlap.
+        assert_eq!(
+            dedupe_overlap_boundary(
+                "fifty four fifty five fifty six fif",
+                "fifty five fifty six fifty seven fifty eight"
+            ),
+            "fifty seven fifty eight"
+        );
+        // Non-overlapping text stays intact.
+        assert_eq!(
+            dedupe_overlap_boundary("first sentence done", "second sentence begins"),
+            "second sentence begins"
+        );
+        // Complete duplicate collapses to empty string.
+        assert_eq!(
+            dedupe_overlap_boundary("ship on Friday", "ship on Friday."),
+            ""
+        );
+    }
+
+    #[test]
+    fn worker_dedupes_overlap_chunk_per_channel_and_skips_empty_dup() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let id = store.start_meeting("Overlap Sync", "parakeet").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let replies = Arc::new(Mutex::new(VecDeque::from([
+            "fifty five fifty six".to_string(),
+            "fifty five fifty six fifty seven fifty eight".to_string(),
+            "fifty seven fifty eight".to_string(),
+        ])));
+        let transcribe: TranscribeFn =
+            Arc::new(move |_| Ok(replies.lock().unwrap().pop_front().unwrap_or_default()));
+        let worker = spawn_worker(store.clone(), id, rx, Some(transcribe), None);
+
+        tx.send(Job {
+            channel: MeetingChannel::Me,
+            start_ms: 0,
+            end_ms: 30_000,
+            samples: vec![0.1; 480],
+            overlap_ms: 0,
+            _pending: PendingGuard::acquire(),
+        })
+        .unwrap();
+        tx.send(Job {
+            channel: MeetingChannel::Me,
+            start_ms: 28_500,
+            end_ms: 36_000,
+            samples: vec![0.1; 480],
+            overlap_ms: OVERLAP_MS,
+            _pending: PendingGuard::acquire(),
+        })
+        .unwrap();
+        tx.send(Job {
+            channel: MeetingChannel::Me,
+            start_ms: 34_500,
+            end_ms: 36_000,
+            samples: vec![0.1; 480],
+            overlap_ms: OVERLAP_MS,
+            _pending: PendingGuard::acquire(),
+        })
+        .unwrap();
+        drop(tx);
+        worker.join().unwrap();
+
+        let segs = store.segments(id).unwrap();
+        assert_eq!(
+            segs.len(),
+            2,
+            "fully duplicated overlap chunk must not insert an empty row: {segs:?}"
+        );
+        assert_eq!(segs[0].text, "fifty five fifty six");
+        assert_eq!(segs[1].text, "fifty seven fifty eight");
     }
 
     #[test]
@@ -351,7 +531,8 @@ mod tests {
             // 3. Me echo arrives BEFORE Others -> inserted then retroactively deleted
             "Our first priority is fixing the local model download button.".to_string(),
             // 4. Others arrives for that turn -> deletes #3
-            "Our first priority is fixing the local model download button in the Models tab.".to_string(),
+            "Our first priority is fixing the local model download button in the Models tab."
+                .to_string(),
             // 5. Double-talk Others
             "When the remote voice comes out of the Mac speakers, the microphone picks it right back up.".to_string(),
             // 6. Double-talk Me with echoed leading sentence -> trimmed to Me's real words
@@ -375,6 +556,7 @@ mod tests {
                 start_ms,
                 end_ms,
                 samples: vec![0.1; 480],
+                overlap_ms: 0,
                 _pending: PendingGuard::acquire(),
             })
             .unwrap();
@@ -383,7 +565,11 @@ mod tests {
         worker.join().unwrap();
 
         let segs = store.segments(id).unwrap();
-        assert_eq!(segs.len(), 4, "expected 3 Others + 1 trimmed Me, got: {segs:?}");
+        assert_eq!(
+            segs.len(),
+            4,
+            "expected 3 Others + 1 trimmed Me, got: {segs:?}"
+        );
         assert_eq!(segs[0].channel, "others");
         assert_eq!(segs[1].channel, "others");
         assert_eq!(segs[2].channel, "others");
