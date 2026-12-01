@@ -6,9 +6,10 @@
 //!    1.0 s far-end (`Others`) reference ring buffer, applied only to the PCM copy fed into `Me`'s
 //!    chunker/ASR. Preserves double-talk (`em/ef` rises and coherence drops), headphones
 //!    (coherence stays near zero), and solo soft `Me` (`Others` below floor).
-//! 2. [`TranscriptBleedFilter`]: `±3 s` token-overlap bleed suppressor handling both `Others`-first
-//!    and `Me`-first ASR completion order, plus sentence-boundary edge trimming when a double-talk
-//!    chunk carries an echoed leading or trailing sentence from `Others`.
+//! 2. [`TranscriptBleedFilter`]: real time-overlap (`>= 50%` of `Me` duration against `Others`
+//!    extended by at most `500 ms` at the end) + in-order token bleed suppressor handling both
+//!    `Others`-first and `Me`-first ASR completion order, plus sentence-boundary edge trimming
+//!    when a double-talk chunk carries an echoed leading or trailing sentence from `Others`.
 
 use std::collections::VecDeque;
 
@@ -62,10 +63,12 @@ pub const UNLATCH_RATIO_FRAC: f32 = 0.04;
 /// Consecutive loud-far / silent-mic 30 ms frames to auto-unlatch coupling (300 ms = 10 frames).
 pub const UNLATCH_SILENT_FRAMES: u32 = 10;
 
-/// Time tolerance (`±3 s`) for matching an overlapping `Others` transcript segment.
-pub const BLEED_WINDOW_MS: i64 = 3_000;
-/// Tighter overlap tolerance (`±600 ms`) required before suppressing short 1..=3 word `Me` lines.
-pub const SHORT_STRICT_MARGIN_MS: i64 = 600;
+/// Maximum tail extension (`500 ms`) appended to an `Others` segment end to absorb acoustic delay
+/// and VAD hangover when checking whether a `Me` segment overlaps it in time.
+pub const BLEED_TAIL_MARGIN_MS: i64 = 500;
+/// Minimum fraction of a `Me` segment's own duration that must overlap an extended `Others` span
+/// (`[o.start_ms, o.end_ms + BLEED_TAIL_MARGIN_MS]`) before it may be dropped as bleed.
+pub const MIN_TIME_OVERLAP_RATIO: f32 = 0.50;
 /// Fraction of normalized `Me` tokens covered by overlapping `Others` segments to drop a `>= 4`-word line.
 pub const DROP_OVERLAP_RATIO: f32 = 0.60;
 /// Fraction of normalized tokens in a leading/trailing sentence required to trim echoed double-talk edges.
@@ -502,7 +505,8 @@ pub enum BleedDecision {
     Drop,
 }
 
-/// Transcript-level `±3 s` bleed-line suppressor handling both `Others`-first and `Me`-first order.
+/// Transcript-level time-overlap + in-order bleed-line suppressor handling both `Others`-first
+/// and `Me`-first order.
 pub struct TranscriptBleedFilter {
     recent_others: VecDeque<OthersSegment>,
     recent_me: VecDeque<MeSegment>,
@@ -522,7 +526,7 @@ impl TranscriptBleedFilter {
         }
     }
 
-    /// Evaluate an incoming `Me` transcript segment against recent `Others` segments within `±3 s`.
+    /// Evaluate an incoming `Me` transcript segment against overlapping `Others` segments.
     pub fn filter_me(&self, start_ms: i64, end_ms: i64, text: &str) -> BleedDecision {
         let trimmed = text.trim();
         let me_tokens = norm_tokens(trimmed);
@@ -598,34 +602,40 @@ impl TranscriptBleedFilter {
         to_remove
     }
 
-    fn overlapping_others(
-        &self,
-        start_ms: i64,
-        end_ms: i64,
-        margin_ms: i64,
-    ) -> Vec<&OthersSegment> {
+    fn overlapping_others(&self, start_ms: i64, end_ms: i64) -> Vec<&OthersSegment> {
+        if end_ms <= start_ms {
+            return Vec::new();
+        }
         let mut list: Vec<&OthersSegment> = self
             .recent_others
             .iter()
-            .filter(|o| o.end_ms >= start_ms - margin_ms && o.start_ms <= end_ms + margin_ms)
+            .filter(|o| span_overlap_ms(start_ms, end_ms, o) > 0)
             .collect();
         list.sort_by_key(|o| (o.start_ms, o.end_ms));
         list
     }
 
     fn matches_others(&self, start_ms: i64, end_ms: i64, me_tokens: &[String]) -> bool {
+        let me_dur = end_ms - start_ms;
+        if me_dur <= 0 {
+            return false;
+        }
+        let overlapping = self.overlapping_others(start_ms, end_ms);
+        if overlapping.is_empty() {
+            return false;
+        }
         if me_tokens.len() < MIN_FUZZY_WORDS {
             // Short 1..=3 word lines could be genuine backchannels ("Yes", "Sounds good") spoken
-            // right after Others finishes. Require tight overlap AND an exact contiguous phrase
-            // match inside an overlapping Others segment.
-            let strict = self.overlapping_others(start_ms, end_ms, SHORT_STRICT_MARGIN_MS);
-            return strict
-                .iter()
-                .any(|o| contains_contiguous_subslice(&o.tokens, me_tokens));
+            // right after Others finishes. Require real time overlap (>= 50% of Me's duration
+            // within Others' span + 500 ms tail) AND an exact contiguous phrase match.
+            return overlapping.iter().any(|o| {
+                let ov = span_overlap_ms(start_ms, end_ms, o);
+                (ov as f32 / me_dur as f32) >= MIN_TIME_OVERLAP_RATIO
+                    && contains_contiguous_subslice(&o.tokens, me_tokens)
+            });
         }
 
-        let overlapping = self.overlapping_others(start_ms, end_ms, BLEED_WINDOW_MS);
-        if overlapping.is_empty() {
+        if !meets_time_overlap(start_ms, end_ms, &overlapping) {
             return false;
         }
         let oth_seq: Vec<&str> = overlapping
@@ -640,7 +650,7 @@ impl TranscriptBleedFilter {
         if sentences.len() < 2 {
             return text.to_string();
         }
-        let overlapping = self.overlapping_others(start_ms, end_ms, BLEED_WINDOW_MS);
+        let overlapping = self.overlapping_others(start_ms, end_ms);
         if overlapping.is_empty() {
             return text.to_string();
         }
@@ -670,6 +680,51 @@ impl TranscriptBleedFilter {
         }
         sentences[lo..hi].join(" ")
     }
+}
+
+/// Intersection length (ms) of `[me_start, me_end]` with `[o.start_ms, o.end_ms + BLEED_TAIL_MARGIN_MS]`.
+fn span_overlap_ms(me_start: i64, me_end: i64, o: &OthersSegment) -> i64 {
+    let ov_start = me_start.max(o.start_ms);
+    let ov_end = me_end.min(o.end_ms.saturating_add(BLEED_TAIL_MARGIN_MS));
+    (ov_end - ov_start).max(0)
+}
+
+/// True when the union of extended `Others` spans covers at least `MIN_TIME_OVERLAP_RATIO`
+/// (`50%`) of `[me_start, me_end]`.
+fn meets_time_overlap(me_start: i64, me_end: i64, overlapping: &[&OthersSegment]) -> bool {
+    let me_dur = me_end - me_start;
+    if me_dur <= 0 || overlapping.is_empty() {
+        return false;
+    }
+    let mut covered = 0i64;
+    let mut cur_start: Option<i64> = None;
+    let mut cur_end = 0i64;
+    for o in overlapping {
+        let s = me_start.max(o.start_ms);
+        let e = me_end.min(o.end_ms.saturating_add(BLEED_TAIL_MARGIN_MS));
+        if e <= s {
+            continue;
+        }
+        match cur_start {
+            None => {
+                cur_start = Some(s);
+                cur_end = e;
+            }
+            Some(cs) if s <= cur_end => {
+                cur_end = cur_end.max(e);
+                let _ = cs;
+            }
+            Some(cs) => {
+                covered += cur_end - cs;
+                cur_start = Some(s);
+                cur_end = e;
+            }
+        }
+    }
+    if let Some(cs) = cur_start {
+        covered += cur_end - cs;
+    }
+    (covered as f32 / me_dur as f32) >= MIN_TIME_OVERLAP_RATIO
 }
 
 /// True when `me_tokens` matches `oth_seq` in chronological word order (via LCS ratio) AND
@@ -839,8 +894,8 @@ mod tests {
         assert!((UNLATCH_FAR_RMS - 0.02).abs() < 1e-7);
         assert!((UNLATCH_RATIO_FRAC - 0.04).abs() < 1e-7);
         assert_eq!(UNLATCH_SILENT_FRAMES, 10);
-        assert_eq!(BLEED_WINDOW_MS, 3_000);
-        assert_eq!(SHORT_STRICT_MARGIN_MS, 600);
+        assert_eq!(BLEED_TAIL_MARGIN_MS, 500);
+        assert!((MIN_TIME_OVERLAP_RATIO - 0.50).abs() < 1e-7);
         assert!((DROP_OVERLAP_RATIO - 0.60).abs() < 1e-7);
         assert!((EDGE_CLAUSE_OVERLAP_RATIO - 0.75).abs() < 1e-7);
         assert_eq!(MIN_FUZZY_WORDS, 4);
@@ -1175,6 +1230,94 @@ mod tests {
         assert_eq!(
             filter.filter_me(30_200, 34_000, scattered),
             BleedDecision::Keep(scattered.to_string())
+        );
+    }
+
+    #[test]
+    fn transcript_filter_requires_real_time_overlap_for_replies_live_and_retro() {
+        let others_ship = "We should ship the build on Friday after the review.";
+        let reply_ship = "Okay, so we ship on Friday.";
+        let others_week = "Do you think we can do that by the end of the week?";
+        let reply_week = "Yes, I think we can do that by the end of the week.";
+
+        // 1. Live path: replies spoken AFTER Others ends -> KEEP (even within 500 ms gap,
+        //    since overlap with [o.start, o.end + 500] is strictly < 50% of Me's duration).
+        let mut live = TranscriptBleedFilter::new();
+        let _ = live.record_others_and_find_retro_bleed(10_000, 15_000, others_ship);
+        let _ = live.record_others_and_find_retro_bleed(20_000, 25_000, others_week);
+
+        assert_eq!(
+            live.filter_me(15_200, 17_200, reply_ship),
+            BleedDecision::Keep(reply_ship.to_string()),
+            "reply after Others must be kept"
+        );
+        assert_eq!(
+            live.filter_me(25_100, 27_500, reply_week),
+            BleedDecision::Keep(reply_week.to_string()),
+            "end-of-week reply after Others must be kept"
+        );
+
+        // 2. Live path: same text OVERLAPPING Others in time (>= 50% of Me's duration) -> DROP.
+        assert_eq!(
+            live.filter_me(11_000, 14_500, reply_ship),
+            BleedDecision::Drop,
+            "overlapping echo of Others must be dropped"
+        );
+        assert_eq!(
+            live.filter_me(20_500, 24_800, reply_week),
+            BleedDecision::Drop,
+            "overlapping end-of-week echo must be dropped"
+        );
+
+        // 3. Exact 50% overlap and 500 ms tail boundary pins.
+        //    Others = 10_000..15_000 -> extended 10_000..15_500.
+        //    Me = 14_500..16_600 (dur=2100, ov=1000 -> 47.6% < 50%) -> KEEP.
+        assert_eq!(
+            live.filter_me(14_500, 16_600, reply_ship),
+            BleedDecision::Keep(reply_ship.to_string())
+        );
+        //    Me = 14_500..16_400 (dur=1900, ov=1000 -> 52.6% >= 50%) -> DROP.
+        assert_eq!(
+            live.filter_me(14_500, 16_400, reply_ship),
+            BleedDecision::Drop
+        );
+        //    Me = 15_600..16_600 (starts 600 ms after Others end, beyond 500 ms tail) -> KEEP.
+        assert_eq!(
+            live.filter_me(15_600, 16_600, reply_ship),
+            BleedDecision::Keep(reply_ship.to_string())
+        );
+
+        // 4. Retro path: Me arrives before Others.
+        //    id 101: reply after Others -> MUST BE KEPT (not returned in retro).
+        //    id 102: same text overlapping Others -> MUST BE RETRO-DELETED.
+        //    id 103: end-of-week reply after Others -> MUST BE KEPT.
+        //    id 104: end-of-week overlapping Others -> MUST BE RETRO-DELETED.
+        let mut retro = TranscriptBleedFilter::new();
+        retro.record_me(101, 15_200, 17_200, reply_ship);
+        retro.record_me(102, 11_000, 14_500, reply_ship);
+        retro.record_me(103, 25_100, 27_500, reply_week);
+        retro.record_me(104, 20_500, 24_800, reply_week);
+
+        let removed_ship = retro.record_others_and_find_retro_bleed(10_000, 15_000, others_ship);
+        assert_eq!(
+            removed_ship,
+            vec![RetroBleedSegment {
+                seg_id: 102,
+                start_ms: 11_000,
+                end_ms: 14_500,
+            }],
+            "retro path must keep post-Others reply (101) and delete overlapping echo (102)"
+        );
+
+        let removed_week = retro.record_others_and_find_retro_bleed(20_000, 25_000, others_week);
+        assert_eq!(
+            removed_week,
+            vec![RetroBleedSegment {
+                seg_id: 104,
+                start_ms: 20_500,
+                end_ms: 24_800,
+            }],
+            "retro path must keep post-Others end-of-week reply (103) and delete overlapping echo (104)"
         );
     }
 
