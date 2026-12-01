@@ -1,18 +1,5 @@
 fn main() {
-    let git_sha = std::env::var("COCO_GIT_SHA")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            std::process::Command::new("git")
-                .args(["rev-parse", "--short=12", "HEAD"])
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .map(|s| s.trim().to_string())
-        })
-        .unwrap_or_else(|| "unknown".to_string());
-    println!("cargo:rustc-env=COCO_GIT_SHA={git_sha}");
+    emit_git_sha_env();
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     build_apple_intelligence_bridge();
@@ -47,6 +34,85 @@ fn main() {
     stage_vc_runtime_dlls();
 
     tauri_build::build()
+}
+
+/// Export `COCO_GIT_SHA` and register worktree-safe Cargo rerun directives so shared
+/// `CARGO_TARGET_DIR` builds never bake a stale commit SHA after commits or branch switches.
+fn emit_git_sha_env() {
+    println!("cargo:rerun-if-env-changed=COCO_GIT_SHA");
+
+    let from_env = std::env::var("COCO_GIT_SHA")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let git_sha = match from_env {
+        Some(sha) => sha,
+        None => {
+            emit_git_head_rerun_directives();
+            std::process::Command::new("git")
+                .args(["rev-parse", "--short=12", "HEAD"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "unknown".to_string())
+        }
+    };
+    println!("cargo:rustc-env=COCO_GIT_SHA={git_sha}");
+}
+
+fn emit_git_head_rerun_directives() {
+    let Some(head_path) = resolve_git_path("HEAD") else {
+        return;
+    };
+    if !head_path.exists() {
+        return;
+    }
+    println!("cargo:rerun-if-changed={}", head_path.display());
+
+    if let Ok(head_contents) = std::fs::read_to_string(&head_path) {
+        if let Some(sym_ref) = head_contents.trim().strip_prefix("ref:") {
+            let sym_ref = sym_ref.trim();
+            if !sym_ref.is_empty() {
+                if let Some(ref_path) = resolve_git_path(sym_ref) {
+                    if let Some(existing) = ref_path.ancestors().find(|p| p.exists()) {
+                        println!("cargo:rerun-if-changed={}", existing.display());
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(packed_refs) = resolve_git_path("packed-refs") {
+        if packed_refs.exists() {
+            println!("cargo:rerun-if-changed={}", packed_refs.display());
+        }
+    }
+}
+
+fn resolve_git_path(git_rel: &str) -> Option<std::path::PathBuf> {
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "--git-path", git_rel])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let raw = String::from_utf8(output.stdout).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = std::path::PathBuf::from(trimmed);
+    if path.is_absolute() {
+        Some(path)
+    } else {
+        let base = std::env::var_os("CARGO_MANIFEST_DIR")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())?;
+        Some(base.join(path))
+    }
 }
 
 /// Stage the MSVC runtime DLLs into `transcribe-libs/` for app-local deployment.
