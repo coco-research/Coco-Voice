@@ -2639,6 +2639,33 @@
       "recommended": false,
       "recommended_rank": 2,
       "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
+    },
+    {
+      "id": "openbmb/MiniCPM5-2B-GGUF",
+      "name": "MiniCPM5 2B (Sep 2026)",
+      "description": "Small, fast on-device model for transcription cleanup, meeting notes, and Ask via llama.cpp. Apache-2.0 license. Runs entirely offline with Metal acceleration.",
+      "architecture": "minicpm5",
+      "license": "apache-2.0",
+      "revision": "8ad02b786ab81e33d465e1c80562640c55ab2877",
+      "languages": ["en", "zh"],
+      "capabilities": {
+        "streaming": true,
+        "translate": false,
+        "lang_detect": false
+      },
+      "speed_score": 85,
+      "accuracy_score": 82,
+      "files": [
+        {
+          "filename": "MiniCPM5-2B-Q4_K_M.gguf",
+          "quant": "Q4_K_M",
+          "size_bytes": 1561318368
+        }
+      ],
+      "default_quant": "Q4_K_M",
+      "recommended": false,
+      "recommended_rank": 3,
+      "sha256": "ec2d5801640099e97d8d7e8003ad4d81f336e757811f03a26173dddf386602fd"
     }
   ]
 }
