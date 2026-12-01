@@ -69,7 +69,7 @@ struct CatalogModel {
 /// Architectures served by llama.cpp for transcript cleanup (`qwen3_asr` and
 /// `canary_qwen` are transcribe-cpp speech archs and do not match).
 fn is_local_llm_arch(architecture: Option<&str>) -> bool {
-    matches!(architecture, Some("qwen2" | "qwen3"))
+    matches!(architecture, Some("qwen2" | "qwen3" | "minicpm5"))
 }
 
 #[derive(Clone, Deserialize)]
@@ -390,11 +390,12 @@ mod tests {
     }
 
     const QWEN3_REPO: &str = "Qwen/Qwen3-4B-GGUF";
+    const MINICPM5_REPO: &str = "openbmb/MiniCPM5-2B-GGUF";
 
     #[test]
     fn qwen_cleanup_entries_pass_the_allowlist_and_are_not_speech_models() {
         let root: CatalogRoot = serde_json::from_str(include_str!("catalog.json")).unwrap();
-        for repo in [QWEN3_REPO] {
+        for repo in [QWEN3_REPO, MINICPM5_REPO] {
             // Allowed by the licence allowlist, not on legal hold.
             let entry = root.models.iter().find(|m| m.id == repo).expect(repo);
             assert_eq!(entry.license.as_deref(), Some("apache-2.0"), "{repo}");
@@ -404,29 +405,44 @@ mod tests {
             );
             assert!(!repo_withheld(repo), "{repo}");
 
-            // Offered as a local LLM, downloaded only from Qwen's own repo at a pinned commit.
+            // Offered as a local LLM, downloaded at a pinned 40-hex commit with a pinned sha256.
             let d = CATALOG
                 .iter()
                 .find(|d| d.id.starts_with(&format!("{repo}/")))
                 .expect(repo);
             assert!(!d.engine_type.is_speech(), "{repo}");
             assert!(
-                matches!(&d.source, ModelSource::HuggingFace { repo_id, revision, .. }
+                matches!(&d.source, ModelSource::HuggingFace { repo_id, revision, sha256: Some(sha), .. }
                     if repo_id == repo
                         && revision.len() == 40
-                        && revision.bytes().all(|b| b.is_ascii_hexdigit())),
+                        && revision.bytes().all(|b| b.is_ascii_hexdigit())
+                        && sha.len() == 64),
                 "{repo}: {:?}",
                 d.source
             );
         }
 
-        // Only Qwen3-4B (the 1.5B is not offered in 0.10.0: unmeasured on the on-device
-        // prompt). The ASR archs that merely contain "qwen" stay speech models.
+        let minicpm5 = CATALOG
+            .iter()
+            .find(|d| d.id == "openbmb/MiniCPM5-2B-GGUF/MiniCPM5-2B-Q4_K_M.gguf")
+            .expect("MiniCPM5-2B catalog entry");
+        assert_eq!(minicpm5.name, "MiniCPM5 2B (Sep 2026)");
+        assert_eq!(minicpm5.caps.architecture.as_deref(), Some("minicpm5"));
+        assert!(!minicpm5.recommended);
+        assert!(matches!(
+            &minicpm5.source,
+            ModelSource::HuggingFace { repo_id, revision, sha256: Some(sha), .. }
+                if repo_id == MINICPM5_REPO
+                    && revision == "8ad02b786ab81e33d465e1c80562640c55ab2877"
+                    && sha == "ec2d5801640099e97d8d7e8003ad4d81f336e757811f03a26173dddf386602fd"
+        ));
+
+        // Local LLMs offered in the catalog. ASR archs that contain "qwen" stay speech models.
         let llms = CATALOG
             .iter()
             .filter(|d| !d.engine_type.is_speech())
             .count();
-        assert_eq!(llms, 1);
+        assert_eq!(llms, 2);
         let asr = CATALOG
             .iter()
             .find(|d| d.caps.architecture.as_deref() == Some("qwen3_asr"))

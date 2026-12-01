@@ -105,6 +105,40 @@ test("Whisper, CC-BY and Qwen renderings carry their required lines", () => {
   expect(qwen.attribution).toContain(
     "Redistributed unmodified by Coco Research.",
   );
+
+  const minicpm = docs("openbmb/MiniCPM5-2B-GGUF");
+  expect(minicpm.readme).toContain(
+    "Unofficial mirror of MiniCPM5-2B-GGUF by OpenBMB, as published by OpenBMB. " +
+      "Not affiliated with or endorsed by OpenBMB.",
+  );
+  expect(minicpm.readme).not.toContain("handy-computer");
+  expect(minicpm.readme).not.toContain("{UNKNOWN:");
+  expect(minicpm.attribution).toContain(
+    "There is no handy-computer conversion and no NOTICE for this model.",
+  );
+  expect(minicpm.attribution).toContain(
+    "Redistributed unmodified by Coco Research.",
+  );
+
+  const realLicences = readFileSync(
+    join(root, "src-tauri/src/catalog/model_licences.json"),
+    "utf8",
+  );
+  const minicpmEntry = mirrorSet(catalog, holds).find(
+    (item) => item.id === "openbmb/MiniCPM5-2B-GGUF",
+  );
+  expect(minicpmEntry).toBeDefined();
+  const rendered = renderMirrorTexts(
+    templates,
+    minicpmEntry!,
+    row("openbmb/MiniCPM5-2B-GGUF"),
+    null,
+    realLicences,
+  );
+  expect(rendered.readme).toContain("MiniCPM5-2B-GGUF");
+  expect(rendered.attribution).toContain(
+    "8ad02b786ab81e33d465e1c80562640c55ab2877",
+  );
 });
 
 const ID = "handy-computer/canary-180m-flash-gguf";
