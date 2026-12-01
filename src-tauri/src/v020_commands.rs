@@ -426,6 +426,7 @@ pub mod meetings_ext {
         pub enabled: bool,
         pub allow_live_meeting: bool,
         pub allow_past_meetings: bool,
+        pub allow_todos: bool,
         pub recent_reads: Vec<AgentReadAuditDto>,
     }
 
@@ -449,7 +450,7 @@ pub mod meetings_ext {
         let kind =
             crate::mcp_store::audit_read_kind(&entry.tool, entry.kind.as_deref()).to_string();
         let target_title = match kind.as_str() {
-            "list" => String::new(),
+            "list" | "todos" | "ask_user" => String::new(),
             "live" if entry.target == "none" => String::new(),
             _ => entry.target,
         };
@@ -753,6 +754,7 @@ pub mod meetings_ext {
             enabled: s.agent_access_enabled,
             allow_live_meeting: s.agent_access_live,
             allow_past_meetings: s.agent_access_past,
+            allow_todos: s.agent_access_todos,
             recent_reads: reads,
         })
     }
@@ -763,9 +765,10 @@ pub mod meetings_ext {
         app: AppHandle,
         enabled: bool,
     ) -> Result<AgentAccessSnapshotDto, String> {
-        let mut s = settings::get_settings(&app);
-        s.agent_access_enabled = enabled;
-        settings::write_settings(&app, s);
+        settings::update_settings(&app, |s| {
+            s.agent_access_enabled = enabled;
+        });
+        settings::save_settings_store(&app);
         agent_access_state(app)
     }
 
@@ -775,11 +778,16 @@ pub mod meetings_ext {
         app: AppHandle,
         allow_live_meeting: bool,
         allow_past_meetings: bool,
+        allow_todos: Option<bool>,
     ) -> Result<AgentAccessSnapshotDto, String> {
-        let mut s = settings::get_settings(&app);
-        s.agent_access_live = allow_live_meeting;
-        s.agent_access_past = allow_past_meetings;
-        settings::write_settings(&app, s);
+        settings::update_settings(&app, |s| {
+            s.agent_access_live = allow_live_meeting;
+            s.agent_access_past = allow_past_meetings;
+            if let Some(todos) = allow_todos {
+                s.agent_access_todos = todos;
+            }
+        });
+        settings::save_settings_store(&app);
         agent_access_state(app)
     }
 
