@@ -1219,7 +1219,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Permite que un agente de IA en este Mac (Claude Code, Cursor, Codex) lea tus reuniones mientras trabajas. Desactivado hasta que lo actives. Cuando está activado, los agentes de IA que conectes pueden leer las transcripciones y notas de tus reuniones. Tu agente puede enviarlas a su propio servicio en la nube, bajo los términos de ese servicio. Coco Voice en sí no envía nada.",
+      "subtitle": "Permite que un agente de IA en este Mac (Claude Code, Cursor, Codex) consulte tus reuniones mientras trabajas. Desactivado hasta que lo actives. Cuando está activado, los agentes de IA que conectes pueden leer las transcripciones y notas de tus reuniones. Tu agente puede enviarlas a su propio servicio en la nube, bajo los términos de ese servicio. Coco Voice en sí no envía nada.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
