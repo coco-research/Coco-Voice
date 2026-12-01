@@ -119,10 +119,26 @@ fn store_chunks(
     mut chunks: Vec<FinishedChunk>,
     transcribe: &dyn Fn(Vec<f32>) -> Result<String, String>,
 ) -> Result<usize, AppendAudioRefusal> {
+    use std::collections::HashMap;
     chunks.sort_by_key(|c| c.start_ms);
+    let mut last_text: HashMap<&'static str, String> = HashMap::new();
     let mut count = 0usize;
     for chunk in chunks {
-        let text = transcribe(chunk.samples).map_err(AppendAudioRefusal::Transcription)?;
+        let raw_text = transcribe(chunk.samples).map_err(AppendAudioRefusal::Transcription)?;
+        let text = if chunk.overlap_ms > 0 {
+            match last_text.get(chunk.channel) {
+                Some(prev) => crate::meeting_feed::dedupe_overlap_boundary(prev, &raw_text),
+                None => raw_text.trim().to_string(),
+            }
+        } else {
+            raw_text
+        };
+        if chunk.overlap_ms > 0 && text.trim().is_empty() {
+            continue;
+        }
+        if !text.trim().is_empty() {
+            last_text.insert(chunk.channel, text.clone());
+        }
         let channel = crate::managers::meetings::MeetingChannel::from_label(chunk.channel)
             .ok_or_else(|| AppendAudioRefusal::Io("unknown meeting channel".to_string()))?;
         store

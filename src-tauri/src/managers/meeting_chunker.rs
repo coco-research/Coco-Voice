@@ -1,6 +1,9 @@
 //! Per-channel meeting chunks. Silence uses one Silero session per channel
-//! (threshold 0.3, 480-sample frames, 15-frame hangover). A chunk also closes
-//! at 30 seconds. Each finished chunk is one `meeting_segments` row.
+//! (threshold 0.25 with 2-frame onset confirmation, 450 ms pre-roll, VAD-only
+//! slow RMS normalisation, 1.5 s silence LSTM reset, 480-sample frames,
+//! 15-frame hangover). Long monologues split naturally on a pause or RMS dip
+//! inside 25..30 s, or at 30 s with a 1.5 s trailing overlap for boundary word
+//! deduplication. Each finished chunk is one `meeting_segments` row.
 
 #![cfg(feature = "meetings")]
 
@@ -11,12 +14,30 @@ use crate::managers::model::EngineType;
 use crate::managers::transcription::TranscriptionManager;
 use anyhow::{anyhow, Result};
 use log::warn;
+use std::collections::VecDeque;
 use std::path::Path;
 
 const FRAME_SAMPLES: usize = 480;
 const HANGOVER_FRAMES: usize = 15;
+const PRE_ROLL_FRAMES: usize = 15; // 15 * 30 ms = 450 ms pre-roll
+const ONSET_CONFIRM_FRAMES: usize = 2;
+const SILENCE_RESET_FRAMES: usize = 50; // 50 * 30 ms = 1.5 s silence resets Silero LSTM
+const SOFT_SPLIT_SAMPLES: usize = 16_000 * 25;
+const SOFT_SPLIT_PAUSE_FRAMES: usize = 3; // 90 ms pause inside 25..30 s soft window
+const SOFT_SPLIT_DIP_FRAMES: usize = 2; // 60 ms consecutive RMS dip avoids mid-consonant cuts
+const SOFT_SPLIT_DIP_RATIO: f32 = 0.15;
 const MAX_CHUNK_SAMPLES: usize = 16_000 * 30;
+const OVERLAP_SAMPLES: usize = 16_000 * 3 / 2; // 1.5 s trailing overlap at 30 s hard cap
+pub(crate) const OVERLAP_MS: i64 = 1_500;
 const SAMPLE_RATE: u64 = 16_000;
+/// Silero probability threshold for meeting tracks (paired with 2-frame onset confirmation).
+const SILERO_THRESHOLD: f32 = 0.25;
+/// VAD-only RMS normalizer constants: boosts soft speech up to +18 dB above -55 dBFS floor
+/// without ever modifying the PCM written to WAV or passed to ASR.
+const VAD_NOISE_FLOOR_RMS: f32 = 0.001_778_3; // -55 dBFS
+const VAD_TARGET_RMS: f32 = 0.10; // -20 dBFS
+const VAD_MIN_GAIN: f32 = 0.5;
+const VAD_MAX_GAIN: f32 = 7.943_282; // +18 dB
 /// Speech if a frame's peak is at least this. Tests and Silero-less append runs use it.
 const ENERGY_THRESHOLD: f32 = 0.2;
 
@@ -35,21 +56,60 @@ fn ms(samples: u64) -> i64 {
     (samples * 1000 / SAMPLE_RATE) as i64
 }
 
+fn frame_mean_square(frame: &[f32]) -> f64 {
+    if frame.is_empty() {
+        return 0.0;
+    }
+    let sum: f64 = frame.iter().map(|&s| (s as f64) * (s as f64)).sum();
+    sum / frame.len() as f64
+}
+
+/// Normalise one 30 ms frame into `out` strictly for VAD scoring (never for ASR/WAV).
+/// Returns the applied gain factor (`1.0` when below the `-55 dBFS` noise floor).
+pub(crate) fn normalize_frame_for_vad(frame: &[f32], rms_env: &mut f32, out: &mut [f32]) -> f32 {
+    let frame_rms = frame_mean_square(frame).sqrt() as f32;
+    let gain = if frame_rms < VAD_NOISE_FLOOR_RMS {
+        *rms_env *= 0.7;
+        if *rms_env < VAD_NOISE_FLOOR_RMS {
+            *rms_env = 0.0;
+        }
+        1.0
+    } else {
+        if *rms_env == 0.0 {
+            *rms_env = frame_rms;
+        } else if frame_rms > *rms_env {
+            *rms_env = 0.5 * *rms_env + 0.5 * frame_rms;
+        } else {
+            *rms_env = 0.7 * *rms_env + 0.3 * frame_rms;
+        }
+        (VAD_TARGET_RMS / (*rms_env).max(VAD_NOISE_FLOOR_RMS)).clamp(VAD_MIN_GAIN, VAD_MAX_GAIN)
+    };
+    for (dst, &src) in out.iter_mut().zip(frame.iter()) {
+        *dst = (src * gain).clamp(-1.0, 1.0);
+    }
+    gain
+}
+
 pub trait FrameSpeech: Send {
     fn is_speech_frame(&mut self, frame: &[f32]) -> bool;
+
+    /// Reset internal recurrent / envelope state after prolonged silence or pause.
+    fn reset(&mut self) {}
 }
 
 /// One Silero session. The dictation recorder keeps its own.
 #[allow(dead_code)]
 pub struct SileroSpeech {
     vad: SileroVad,
+    rms_env: f32,
     warned: bool,
 }
 
 impl SileroSpeech {
     pub fn new(model_path: &Path) -> Result<Self> {
         Ok(Self {
-            vad: SileroVad::new(model_path, 0.3)?,
+            vad: SileroVad::new(model_path, SILERO_THRESHOLD)?,
+            rms_env: 0.0,
             warned: false,
         })
     }
@@ -57,7 +117,14 @@ impl SileroSpeech {
 
 impl FrameSpeech for SileroSpeech {
     fn is_speech_frame(&mut self, frame: &[f32]) -> bool {
-        match self.vad.push_frame(frame) {
+        let mut normalized = [0.0f32; FRAME_SAMPLES];
+        let input: &[f32] = if frame.len() == FRAME_SAMPLES {
+            normalize_frame_for_vad(frame, &mut self.rms_env, &mut normalized);
+            &normalized
+        } else {
+            frame
+        };
+        match self.vad.push_frame(input) {
             Ok(frame) => frame.is_speech(),
             Err(err) => {
                 if !self.warned {
@@ -67,6 +134,11 @@ impl FrameSpeech for SileroSpeech {
                 false
             }
         }
+    }
+
+    fn reset(&mut self) {
+        self.vad.reset();
+        self.rms_env = 0.0;
     }
 }
 
@@ -84,6 +156,15 @@ pub struct FinishedChunk {
     pub start_ms: i64,
     pub end_ms: i64,
     pub samples: Vec<f32>,
+    /// Leading overlap duration (ms) repeated from the previous same-channel chunk
+    /// after a 30 s hard split (`0` for normal or soft-split chunks).
+    pub overlap_ms: i64,
+}
+
+struct PendingOverlap {
+    start_sample: u64,
+    samples: Vec<f32>,
+    silence_left: usize,
 }
 
 pub struct ChannelChunker {
@@ -93,8 +174,17 @@ pub struct ChannelChunker {
     seen: u64,
     chunk: Vec<f32>,
     chunk_start: u64,
+    chunk_overlap_ms: i64,
+    chunk_energy_sum: f64,
+    chunk_frame_count: usize,
     in_speech: bool,
     hangover: usize,
+    soft_pause_frames: usize,
+    soft_dip_frames: usize,
+    silence_frames: usize,
+    pre_roll: VecDeque<[f32; FRAME_SAMPLES]>,
+    onset_frames: Vec<[f32; FRAME_SAMPLES]>,
+    pending_overlap: Option<PendingOverlap>,
     base_offset_ms: i64,
 }
 
@@ -107,8 +197,17 @@ impl ChannelChunker {
             seen: 0,
             chunk: Vec::new(),
             chunk_start: 0,
+            chunk_overlap_ms: 0,
+            chunk_energy_sum: 0.0,
+            chunk_frame_count: 0,
             in_speech: false,
             hangover: 0,
+            soft_pause_frames: 0,
+            soft_dip_frames: 0,
+            silence_frames: 0,
+            pre_roll: VecDeque::with_capacity(PRE_ROLL_FRAMES),
+            onset_frames: Vec::with_capacity(ONSET_CONFIRM_FRAMES),
+            pending_overlap: None,
             base_offset_ms: 0,
         }
     }
@@ -122,7 +221,17 @@ impl ChannelChunker {
         self.pending.clear();
         self.in_speech = false;
         self.hangover = 0;
+        self.soft_pause_frames = 0;
+        self.soft_dip_frames = 0;
+        self.silence_frames = 0;
         self.chunk.clear();
+        self.chunk_overlap_ms = 0;
+        self.chunk_energy_sum = 0.0;
+        self.chunk_frame_count = 0;
+        self.pre_roll.clear();
+        self.onset_frames.clear();
+        self.pending_overlap = None;
+        self.vad.reset();
         self.seen += sample_count as u64;
     }
 
@@ -153,6 +262,9 @@ impl ChannelChunker {
 
     /// Close an open chunk at stop, without waiting out the hangover.
     pub fn finish(&mut self) -> Option<FinishedChunk> {
+        self.pending_overlap = None;
+        self.pre_roll.clear();
+        self.onset_frames.clear();
         if self.in_speech && !self.pending.is_empty() {
             let tail = std::mem::take(&mut self.pending);
             self.seen += tail.len() as u64;
@@ -164,45 +276,194 @@ impl ChannelChunker {
             return None;
         }
         let done = self.emit();
-        self.in_speech = false;
-        self.hangover = 0;
+        self.reset_active_chunk(0);
         done
     }
 
-    fn take_frame(&mut self, frame: &[f32]) -> Option<FinishedChunk> {
+    fn push_pre_roll(&mut self, frame: [f32; FRAME_SAMPLES]) {
+        if self.pre_roll.len() == PRE_ROLL_FRAMES {
+            self.pre_roll.pop_front();
+        }
+        self.pre_roll.push_back(frame);
+    }
+
+    fn reset_active_chunk(&mut self, silence_frames: usize) {
+        self.in_speech = false;
+        self.hangover = 0;
+        self.soft_pause_frames = 0;
+        self.soft_dip_frames = 0;
+        self.chunk_overlap_ms = 0;
+        self.chunk_energy_sum = 0.0;
+        self.chunk_frame_count = 0;
+        self.pre_roll.clear();
+        self.onset_frames.clear();
+        self.silence_frames = silence_frames;
+    }
+
+    fn seed_energy_from_samples(&mut self, samples: &[f32]) {
+        self.chunk_energy_sum = 0.0;
+        self.chunk_frame_count = 0;
+        for slice in samples.chunks_exact(FRAME_SAMPLES) {
+            self.chunk_energy_sum += frame_mean_square(slice);
+            self.chunk_frame_count += 1;
+        }
+    }
+
+    fn take_frame(&mut self, frame: &[f32; FRAME_SAMPLES]) -> Option<FinishedChunk> {
         let speech = self.vad.is_speech_frame(frame);
         if !self.in_speech {
-            if !speech {
-                self.seen += frame.len() as u64;
+            if let Some(mut ov) = self.pending_overlap.take() {
+                if speech {
+                    self.chunk_start = ov.start_sample;
+                    self.chunk = ov.samples;
+                    self.chunk_overlap_ms = OVERLAP_MS;
+                    self.in_speech = true;
+                    self.hangover = HANGOVER_FRAMES;
+                    self.soft_pause_frames = 0;
+                    self.silence_frames = 0;
+                    self.pre_roll.clear();
+                    self.onset_frames.clear();
+                    let snapshot = self.chunk.clone();
+                    self.seed_energy_from_samples(&snapshot);
+                    // Fall through to append the current speech frame below.
+                } else {
+                    ov.silence_left = ov.silence_left.saturating_sub(1);
+                    if ov.silence_left > 0 {
+                        ov.samples.extend_from_slice(frame);
+                        self.pending_overlap = Some(ov);
+                    } else {
+                        // Speaker stopped at the 30 s cap; discard overlap without emitting a silence chunk.
+                        self.push_pre_roll(*frame);
+                    }
+                    self.seen += FRAME_SAMPLES as u64;
+                    self.silence_frames += 1;
+                    if self.silence_frames == SILENCE_RESET_FRAMES {
+                        self.vad.reset();
+                    }
+                    return None;
+                }
+            } else {
+                if !speech {
+                    if !self.onset_frames.is_empty() {
+                        let cancelled = std::mem::take(&mut self.onset_frames);
+                        for prev in cancelled {
+                            self.push_pre_roll(prev);
+                        }
+                    }
+                    self.push_pre_roll(*frame);
+                    self.seen += FRAME_SAMPLES as u64;
+                    self.silence_frames += 1;
+                    if self.silence_frames == SILENCE_RESET_FRAMES {
+                        self.vad.reset();
+                    }
+                    return None;
+                }
+
+                self.silence_frames = 0;
+                self.onset_frames.push(*frame);
+                if self.onset_frames.len() < ONSET_CONFIRM_FRAMES {
+                    self.seen += FRAME_SAMPLES as u64;
+                    return None;
+                }
+
+                // Onset confirmed: prepend buffered pre-roll + onset frames.
+                self.seen += FRAME_SAMPLES as u64;
+                let total_frames = self.pre_roll.len() + self.onset_frames.len();
+                let total_samples = (total_frames * FRAME_SAMPLES) as u64;
+                self.chunk_start = self.seen.saturating_sub(total_samples);
+                self.chunk.clear();
+                self.chunk.reserve(total_samples as usize);
+                self.chunk_energy_sum = 0.0;
+                self.chunk_frame_count = 0;
+                while let Some(pre) = self.pre_roll.pop_front() {
+                    self.chunk.extend_from_slice(&pre);
+                }
+                let confirmed = std::mem::take(&mut self.onset_frames);
+                for onset in confirmed {
+                    self.chunk_energy_sum += frame_mean_square(&onset);
+                    self.chunk_frame_count += 1;
+                    self.chunk.extend_from_slice(&onset);
+                }
+                self.in_speech = true;
+                self.hangover = HANGOVER_FRAMES;
+                self.soft_pause_frames = 0;
+                self.chunk_overlap_ms = 0;
                 return None;
             }
-            self.in_speech = true;
-            self.hangover = HANGOVER_FRAMES;
-            self.chunk_start = self.seen;
-            self.chunk.clear();
         }
 
         self.chunk.extend_from_slice(frame);
-        self.seen += frame.len() as u64;
+        self.seen += FRAME_SAMPLES as u64;
+        let frame_msq = frame_mean_square(frame);
+        let prev_rms = if self.chunk_frame_count > 0 {
+            (self.chunk_energy_sum / self.chunk_frame_count as f64).sqrt() as f32
+        } else {
+            0.0
+        };
+        let frame_rms = frame_msq.sqrt() as f32;
+        self.chunk_energy_sum += frame_msq;
+        self.chunk_frame_count += 1;
+
         if speech {
             self.hangover = HANGOVER_FRAMES;
+            self.soft_pause_frames = 0;
         } else {
             self.hangover = self.hangover.saturating_sub(1);
+            if self.chunk.len() >= SOFT_SPLIT_SAMPLES {
+                self.soft_pause_frames += 1;
+            }
         }
 
         let hit_silence = !speech && self.hangover == 0;
-        // ponytail: the cut lands on the frame that reaches 30 s, so a chunk
-        // can run one 30 ms frame past the cap. A sample-accurate trim is the
-        // upgrade if a later check cares.
-        let hit_cap = self.chunk.len() >= MAX_CHUNK_SAMPLES;
-        if !hit_silence && !hit_cap {
-            return None;
+        if hit_silence {
+            let done = self.emit();
+            self.reset_active_chunk(HANGOVER_FRAMES);
+            return done;
         }
 
-        let done = self.emit();
-        self.in_speech = false;
-        self.hangover = 0;
-        done
+        // Soft split window [25 s .. 30 s]: cut on a brief pause (>= 90 ms) or sustained RMS dip
+        // (>= 60 ms) so long monologues break cleanly between words without mid-consonant chops.
+        if self.chunk.len() >= SOFT_SPLIT_SAMPLES && self.chunk.len() < MAX_CHUNK_SAMPLES {
+            let hit_soft_pause = !speech && self.soft_pause_frames >= SOFT_SPLIT_PAUSE_FRAMES;
+            if self.chunk_frame_count > 10
+                && prev_rms > 0.01
+                && frame_rms < SOFT_SPLIT_DIP_RATIO * prev_rms
+            {
+                self.soft_dip_frames += 1;
+            } else {
+                self.soft_dip_frames = 0;
+            }
+            let hit_rms_dip = self.soft_dip_frames >= SOFT_SPLIT_DIP_FRAMES;
+            if hit_soft_pause || hit_rms_dip {
+                let silence_so_far = if hit_soft_pause {
+                    self.soft_pause_frames
+                } else {
+                    0
+                };
+                let done = self.emit();
+                self.reset_active_chunk(silence_so_far);
+                return done;
+            }
+        }
+
+        // Hard cap at 30 s: preserve the trailing 1.5 s overlap for immediate continuation
+        // if the speaker keeps talking, without emitting a trailing silence chunk if they stop.
+        if self.chunk.len() >= MAX_CHUNK_SAMPLES {
+            let keep = self.chunk.len().min(OVERLAP_SAMPLES);
+            let tail_start = self.chunk.len() - keep;
+            let overlap_samples = self.chunk[tail_start..].to_vec();
+            let overlap_start = self.seen.saturating_sub(keep as u64);
+            let done = self.emit();
+            self.reset_active_chunk(0);
+            self.pending_overlap = Some(PendingOverlap {
+                start_sample: overlap_start,
+                samples: overlap_samples,
+                silence_left: SOFT_SPLIT_PAUSE_FRAMES,
+            });
+            return done;
+        }
+
+        None
     }
 
     fn emit(&mut self) -> Option<FinishedChunk> {
@@ -216,6 +477,7 @@ impl ChannelChunker {
             start_ms: self.base_offset_ms + ms(self.chunk_start),
             end_ms: self.base_offset_ms + ms(end),
             samples,
+            overlap_ms: self.chunk_overlap_ms,
         })
     }
 }
@@ -464,7 +726,8 @@ mod tests {
         assert_eq!(me_chunks.len(), 2, "me channel did not cut on silence");
         assert_eq!(me_chunks[0].start_ms, 0);
         assert_eq!(me_chunks[0].end_ms, 1050);
-        assert_eq!(me_chunks[1].start_ms, 1800);
+        // Second burst starts at 1800 ms; 450 ms pre-roll begins the chunk at 1350 ms.
+        assert_eq!(me_chunks[1].start_ms, 1350);
         assert!(me_chunks[1].end_ms > me_chunks[1].start_ms);
         for chunk in me_chunks {
             assert_eq!(channel_label(chunk.channel), Some("Me"));
@@ -1195,5 +1458,215 @@ mod tests {
         }
         .to_string()
         .contains(model_id)
+    }
+
+    #[test]
+    fn pre_roll_prepends_450ms_and_rejects_single_frame_onset_blip() {
+        // 1. A single speech frame surrounded by silence must be ignored (2-frame onset confirm).
+        let mut blip = vec![0.0_f32; 30 * FRAME_SAMPLES];
+        blip.extend(vec![0.5_f32; FRAME_SAMPLES]);
+        blip.extend(vec![0.0_f32; 30 * FRAME_SAMPLES]);
+        let mut chunker = ChannelChunker::new(CHANNEL_ME, Box::new(EnergySpeech));
+        assert!(
+            collect(&mut chunker, &blip).is_empty(),
+            "single-frame blip must not open a chunk"
+        );
+
+        // 2. 1.0 s of quiet lead-in (0.05 < ENERGY_THRESHOLD) followed by 1.0 s speech (0.5)
+        // must prepend 450 ms (7,200 samples) of raw lead-in PCM and start at 550 ms.
+        let mut audio = vec![0.05_f32; SAMPLE_RATE as usize];
+        audio.extend(vec![0.5_f32; SAMPLE_RATE as usize]);
+        audio.extend(vec![0.0_f32; SAMPLE_RATE as usize]);
+        let mut chunker = ChannelChunker::new(CHANNEL_ME, Box::new(EnergySpeech));
+        let chunks = collect(&mut chunker, &audio);
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].overlap_ms, 0);
+        // 16_000 samples = 33 full 480-sample frames (15,840) + 160 samples into frame 34;
+        // frame 34 has 160 lead-in + 320 speech (triggers EnergySpeech), frame 35 confirms onset,
+        // and 15 pre-roll frames (450 ms = 7,200 samples) precede frame 34 -> 15,840 - 7,200 = 8,640 -> 540 ms.
+        assert!(
+            chunks[0].start_ms <= 550 && chunks[0].start_ms >= 510,
+            "expected ~450 ms pre-roll start_ms near 540..550 ms, got {}",
+            chunks[0].start_ms
+        );
+        let pre_roll_samples = PRE_ROLL_FRAMES * FRAME_SAMPLES;
+        assert!(
+            chunks[0].samples[..pre_roll_samples]
+                .iter()
+                .all(|&s| (s - 0.05).abs() < 1e-6),
+            "pre-roll must preserve unmodified raw lead-in PCM"
+        );
+    }
+
+    #[test]
+    fn silence_reset_calls_vad_reset_after_one_and_a_half_seconds() {
+        use std::sync::atomic::AtomicUsize;
+
+        struct CountingVad {
+            resets: Arc<AtomicUsize>,
+        }
+        impl FrameSpeech for CountingVad {
+            fn is_speech_frame(&mut self, frame: &[f32]) -> bool {
+                frame.iter().any(|s| s.abs() >= ENERGY_THRESHOLD)
+            }
+            fn reset(&mut self) {
+                self.resets.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let resets = Arc::new(AtomicUsize::new(0));
+        let mut chunker = ChannelChunker::new(
+            CHANNEL_ME,
+            Box::new(CountingVad {
+                resets: Arc::clone(&resets),
+            }),
+        );
+
+        // 49 silent frames (1.47 s) -> not yet reset.
+        let _ = chunker.push(&vec![0.0_f32; (SILENCE_RESET_FRAMES - 1) * FRAME_SAMPLES]);
+        assert_eq!(resets.load(Ordering::SeqCst), 0);
+
+        // 50th silent frame (1.50 s) -> reset triggered once.
+        let _ = chunker.push(&vec![0.0_f32; FRAME_SAMPLES]);
+        assert_eq!(resets.load(Ordering::SeqCst), 1);
+
+        // Continuing silence does not spam reset.
+        let _ = chunker.push(&vec![0.0_f32; 20 * FRAME_SAMPLES]);
+        assert_eq!(resets.load(Ordering::SeqCst), 1);
+
+        // Speech followed by another >= 1.5 s of silence resets a second time.
+        let mut turn = vec![0.5_f32; 10 * FRAME_SAMPLES];
+        turn.extend(vec![0.0_f32; (SILENCE_RESET_FRAMES + 5) * FRAME_SAMPLES]);
+        let chunks = chunker.push(&turn);
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(resets.load(Ordering::SeqCst), 2);
+
+        // skip_paused resets VAD immediately.
+        chunker.skip_paused(1_600);
+        assert_eq!(resets.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn vad_only_normalizer_boosts_soft_speech_respects_noise_floor_and_leaves_pcm_raw() {
+        let mut rms_env = 0.0_f32;
+        let mut out = [0.0_f32; FRAME_SAMPLES];
+
+        // Below -55 dBFS room hiss (~0.001) must never be boosted.
+        let hiss = [0.001_f32; FRAME_SAMPLES];
+        let g_hiss = normalize_frame_for_vad(&hiss, &mut rms_env, &mut out);
+        assert_eq!(g_hiss, 1.0);
+        assert!((out[0] - 0.001).abs() < 1e-6);
+
+        // Soft -34 dBFS speech (~0.020 RMS) is boosted cleanly toward -20 dBFS without mutating input.
+        let soft = [0.020_f32; FRAME_SAMPLES];
+        let g_soft = normalize_frame_for_vad(&soft, &mut rms_env, &mut out);
+        assert!(
+            (4.5..=VAD_MAX_GAIN).contains(&g_soft),
+            "expected ~5x boost for -34 dBFS speech, got {g_soft}"
+        );
+        assert!(
+            (soft[0] - 0.020).abs() < 1e-6,
+            "input PCM must stay untouched"
+        );
+
+        // Loud -16 dBFS (0.16) followed immediately by soft -34 dBFS (0.020) recovers boost quickly.
+        let loud = [0.16_f32; FRAME_SAMPLES];
+        for _ in 0..15 {
+            normalize_frame_for_vad(&loud, &mut rms_env, &mut out);
+        }
+        let mut g_after = 1.0_f32;
+        for _ in 0..10 {
+            g_after = normalize_frame_for_vad(&soft, &mut rms_env, &mut out);
+        }
+        assert!(
+            g_after >= 3.5,
+            "VAD-only gain must recover quickly on loud->soft transition, got {g_after}"
+        );
+
+        // Very soft -46 dBFS (0.005) respects +18 dB max gain ceiling.
+        let mut env2 = 0.0_f32;
+        let very_soft = [0.005_f32; FRAME_SAMPLES];
+        let g_cap = normalize_frame_for_vad(&very_soft, &mut env2, &mut out);
+        assert!(
+            (g_cap - VAD_MAX_GAIN).abs() < 1e-3,
+            "gain must clamp at +18 dB ({VAD_MAX_GAIN}), got {g_cap}"
+        );
+    }
+
+    #[test]
+    fn soft_split_breaks_long_monologue_inside_25_to_30s_on_brief_pause_and_rms_dip() {
+        // 1. Brief 90 ms pause at 26 s inside [25 s .. 30 s] triggers soft split with overlap_ms=0.
+        let mut audio_pause = vec![0.5_f32; 26 * SAMPLE_RATE as usize];
+        audio_pause.extend(vec![0.0_f32; SOFT_SPLIT_PAUSE_FRAMES * FRAME_SAMPLES]);
+        audio_pause.extend(vec![0.5_f32; 4 * SAMPLE_RATE as usize]);
+        audio_pause.extend(vec![0.0_f32; SAMPLE_RATE as usize]);
+        let mut chunker = ChannelChunker::new(CHANNEL_ME, Box::new(EnergySpeech));
+        let chunks = collect(&mut chunker, &audio_pause);
+        assert_eq!(
+            chunks.len(),
+            2,
+            "expected soft split on 90 ms pause at 26 s"
+        );
+        assert!(
+            chunks[0].end_ms >= 25_000 && chunks[0].end_ms < 27_000,
+            "first chunk should cut near 26 s pause, got end_ms={}",
+            chunks[0].end_ms
+        );
+        assert_eq!(chunks[0].overlap_ms, 0);
+        assert_eq!(chunks[1].overlap_ms, 0);
+
+        // 2. Local RMS dip (< 0.15 * chunk_rms) at 26 s cuts cleanly without waiting for 30 s.
+        struct AlwaysSpeech;
+        impl FrameSpeech for AlwaysSpeech {
+            fn is_speech_frame(&mut self, _frame: &[f32]) -> bool {
+                true
+            }
+        }
+        let frames_26s = (26 * SAMPLE_RATE as usize) / FRAME_SAMPLES;
+        let mut audio_dip = vec![0.5_f32; frames_26s * FRAME_SAMPLES];
+        audio_dip.extend(vec![0.04_f32; SOFT_SPLIT_DIP_FRAMES * FRAME_SAMPLES]); // 0.04 < 0.15 * 0.5
+        audio_dip.extend(vec![0.5_f32; 4 * SAMPLE_RATE as usize]);
+        let mut dip_chunker = ChannelChunker::new(CHANNEL_ME, Box::new(AlwaysSpeech));
+        let dip_chunks = collect(&mut dip_chunker, &audio_dip);
+        assert_eq!(
+            dip_chunks.len(),
+            2,
+            "expected soft split on RMS dip at 26 s"
+        );
+        assert!(
+            dip_chunks[0].end_ms >= 25_000 && dip_chunks[0].end_ms < 27_000,
+            "RMS-dip cut should land near 26 s, got end_ms={}",
+            dip_chunks[0].end_ms
+        );
+        assert_eq!(dip_chunks[1].overlap_ms, 0);
+    }
+
+    #[test]
+    fn hard_30s_cap_preserves_1500ms_overlap_without_dead_gap() {
+        // 35 s continuous constant-level speech (no pause, no RMS dip) + 1 s silence.
+        let mut audio = vec![0.5_f32; 35 * SAMPLE_RATE as usize];
+        audio.extend(vec![0.0_f32; SAMPLE_RATE as usize]);
+        let mut chunker = ChannelChunker::new(CHANNEL_ME, Box::new(EnergySpeech));
+        let chunks = collect(&mut chunker, &audio);
+        assert_eq!(
+            chunks.len(),
+            2,
+            "35 s continuous speech must split into 2 overlapping chunks"
+        );
+        assert_eq!(chunks[0].start_ms, 0);
+        assert_eq!(chunks[0].end_ms, 30_000);
+        assert_eq!(chunks[0].overlap_ms, 0);
+        assert_eq!(
+            chunks[1].start_ms, 28_500,
+            "second chunk must start 1.5 s before the 30 s cap"
+        );
+        assert_eq!(chunks[1].overlap_ms, OVERLAP_MS);
+        assert!(chunks[1].end_ms >= 35_000);
+        let tail = &chunks[0].samples[chunks[0].samples.len() - OVERLAP_SAMPLES..];
+        let head = &chunks[1].samples[..OVERLAP_SAMPLES];
+        assert_eq!(
+            tail, head,
+            "trailing 1.5 s of chunk 0 must match leading 1.5 s of chunk 1"
+        );
     }
 }

@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use tauri::{AppHandle, Manager};
 
@@ -67,6 +68,7 @@ struct Active {
     mic_only: bool,
     fake: bool,
     store: MeetingsStore,
+    paused_at: Option<Instant>,
 }
 
 impl Drop for Active {
@@ -414,27 +416,41 @@ impl MeetingSession {
     }
     fn pause_id(&self, id: i64) {
         let handles = {
-            let slot = self.active.lock().unwrap_or_else(poison);
-            slot.as_ref()
-                .filter(|active| active.id == id)
-                .map(|active| (Arc::clone(&active.feed), active.mic.clone()))
+            let mut slot = self.active.lock().unwrap_or_else(poison);
+            slot.as_mut()
+                .filter(|active| active.id == id && active.paused_at.is_none())
+                .map(|active| {
+                    active.paused_at = Some(Instant::now());
+                    (Arc::clone(&active.feed), active.mic.clone())
+                })
         };
         if let Some((feed, mic)) = handles {
             feed.set_paused(true);
             if let Some(mic) = mic {
                 mic.set_user_paused(true);
             }
+            feed.finish_chunkers();
         }
     }
 
     fn resume_id(&self, id: i64) {
         let handles = {
-            let slot = self.active.lock().unwrap_or_else(poison);
-            slot.as_ref()
+            let mut slot = self.active.lock().unwrap_or_else(poison);
+            slot.as_mut()
                 .filter(|active| active.id == id)
-                .map(|active| (Arc::clone(&active.feed), active.mic.clone()))
+                .map(|active| {
+                    let paused_samples = active
+                        .paused_at
+                        .take()
+                        .map(|started| {
+                            (started.elapsed().as_secs_f64() * 16_000.0).round() as usize
+                        })
+                        .unwrap_or(0);
+                    (Arc::clone(&active.feed), active.mic.clone(), paused_samples)
+                })
         };
-        if let Some((feed, mic)) = handles {
+        if let Some((feed, mic, paused_samples)) = handles {
+            feed.skip_paused(paused_samples);
             if let Some(mic) = mic {
                 mic.set_user_paused(false);
             }
@@ -811,6 +827,7 @@ impl MeetingSession {
             mic_only,
             fake: !live,
             store,
+            paused_at: None,
         });
         Ok(started)
     }
@@ -2020,5 +2037,63 @@ mod tests {
         );
 
         session.end(MeetingEnd::Stopped);
+    }
+
+    #[test]
+    fn pause_flushes_open_chunk_and_resume_advances_timeline_without_merging() {
+        let _lock = test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let tm = Arc::new(TranscriptionManager::new_for_test(app.handle().clone()));
+        let pin_tm = Arc::clone(&tm);
+        let clear_tm = Arc::clone(&tm);
+        let call_n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let call_n_cb = Arc::clone(&call_n);
+        let session = MeetingSession::for_test(
+            dir.path().to_path_buf(),
+            PARAKEET,
+            vec![PARAKEET.to_string()],
+            Arc::new(move |_| {
+                let n = call_n_cb.fetch_add(1, Ordering::SeqCst) + 1;
+                Ok(format!("utterance {n}"))
+            }),
+            Arc::new(move |model| pin_tm.pin_meeting_model(model)),
+            Arc::new(move || clear_tm.clear_meeting_pin()),
+        );
+
+        let id = session.start_for_test(true).unwrap();
+        let speech = vec![0.5_f32; 8_000]; // 500 ms continuous speech, no trailing silence -> open chunk
+        session.push_me(&speech);
+
+        // Pause must flush the open chunk immediately rather than leaving it to stitch on resume.
+        session.pause_id(id);
+        std::thread::sleep(std::time::Duration::from_millis(120));
+
+        // While paused, samples are dropped; resume advances timeline past the pause gap.
+        session.push_me(&speech);
+        session.resume_id(id);
+        session.push_me(&speech);
+        session.end(MeetingEnd::Stopped);
+
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let segs = store.segments(id).unwrap();
+        assert_eq!(
+            segs.len(),
+            2,
+            "pause must flush open utterance so pre-pause and post-resume stay separate: {segs:?}"
+        );
+        assert_eq!(segs[0].text, "utterance 1");
+        assert_eq!(segs[1].text, "utterance 2");
+        assert!(
+            segs[1].start_ms >= segs[0].end_ms + 80,
+            "resume must advance chunk timeline past the pause gap: seg0={}..{}, seg1={}..{}",
+            segs[0].start_ms,
+            segs[0].end_ms,
+            segs[1].start_ms,
+            segs[1].end_ms
+        );
     }
 }
