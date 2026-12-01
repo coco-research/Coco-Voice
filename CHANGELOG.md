@@ -6,6 +6,13 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.22.1](https://github.com/coco-research/Coco-Voice/compare/v0.22.0...v0.22.1) (2026-12-01)
+
+
+### Fixed
+
+* **docs:** keep at most one semver per release-please README line ([#423](https://github.com/coco-research/Coco-Voice/issues/423)) ([60df73f](https://github.com/coco-research/Coco-Voice/commit/60df73fd002690ec9a3631ea99f19b235bcb79bb))
+
 ## [0.22.0](https://github.com/coco-research/Coco-Voice/compare/v0.21.0...v0.22.0) (2026-12-01)
 
 
