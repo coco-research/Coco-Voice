@@ -38,7 +38,10 @@ describe("meeting live transcript ordering and segmentKey", () => {
     const earlyOthers = seg("others", 10_000, 14_000, "Earlier remote");
     const sameStartMe = seg("me", 10_000, 13_500, "Simultaneous me");
 
-    const merged = mergeOrderedSegments([lateOthers], [earlyOthers, sameStartMe]);
+    const merged = mergeOrderedSegments(
+      [lateOthers],
+      [earlyOthers, sameStartMe],
+    );
     expect(merged.map((s) => `${s.channel}@${s.start_ms}`)).toEqual([
       "me@10000",
       "others@10000",
