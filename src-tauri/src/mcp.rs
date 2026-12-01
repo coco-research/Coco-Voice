@@ -1,101 +1,157 @@
-//! Opt-in local stdio MCP JSON-RPC 2.0 server (`coco-voice mcp`).
-//! Exposes text-only meeting tools, never audio, with zero network sockets.
+//! Opt-in local stdio MCP JSON-RPC 2.0 server (`coco-voice mcp` and `--mcp-ask-user`).
+//! Exposes text-only meeting tools and voice `ask_user`, never audio, with zero network sockets.
 
 // ponytail: ceiling = line-delimited stdio JSON-RPC (<=64 KiB); upgrade path = Content-Length framing when a client exceeds 64 KiB.
+use crate::agent_ask::{AgentAskQueue, AgentsCanAskPolicy};
+use crate::agent_ask_bridge::{
+    sanitize_agent_name, sanitize_and_truncate_question, send_question_over_socket,
+};
 use crate::mcp_store::*;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
-const APP_IDENTIFIER: &str = "com.cocoresearch.cocovoice";
-
-fn active_bundle_identifier() -> String {
-    if let Ok(id) = std::env::var("COCO_VOICE_APP_IDENTIFIER") {
-        let t = id.trim();
-        if !t.is_empty() {
-            return t.to_string();
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(contents) = exe.parent().and_then(|p| p.parent()) {
-            let plist = contents.join("Info.plist");
-            if let Ok(raw) = std::fs::read_to_string(&plist) {
-                if let Some(idx) = raw.find("<key>CFBundleIdentifier</key>") {
-                    let after = &raw[idx + "<key>CFBundleIdentifier</key>".len()..];
-                    if let (Some(s), Some(e)) = (after.find("<string>"), after.find("</string>")) {
-                        let val = after[s + 8..e].trim();
-                        if !val.is_empty() {
-                            return val.to_string();
-                        }
-                    }
-                }
-            }
-        }
-    }
-    APP_IDENTIFIER.to_string()
-}
-
+pub const APP_IDENTIFIER: &str = "com.cocoresearch.cocovoice";
 const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 pub const MAX_LINE_BYTES: usize = 65_536;
 const MAX_TEXT_BYTES: usize = 65_536;
 
-pub fn resolve_data_dir(override_dir: Option<&Path>) -> Option<PathBuf> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum McpToolSet {
+    Full,
+    AskUserOnly,
+}
+
+fn read_own_plist_bundle_id() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let contents = exe.parent().and_then(|p| p.parent())?;
+    let raw = std::fs::read_to_string(contents.join("Info.plist")).ok()?;
+    let idx = raw.find("<key>CFBundleIdentifier</key>")?;
+    let after = &raw[idx + "<key>CFBundleIdentifier</key>".len()..];
+    let s = after.find("<string>")?;
+    let after_s = &after[s + "<string>".len()..];
+    let e = after_s.find("</string>")?;
+    let val = after_s[..e].trim();
+    (!val.is_empty()).then(|| val.to_string())
+}
+
+/// Pure policy: `COCO_VOICE_DATA_DIR` and `COCO_VOICE_APP_IDENTIFIER` are honoured ONLY
+/// when the app's own Info.plist bundle id is not `com.cocoresearch.cocovoice`, or (when
+/// no Info.plist is present) only in debug builds.
+pub fn allow_env_data_overrides(plist_bundle_id: Option<&str>, is_debug: bool) -> bool {
+    match plist_bundle_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => id != APP_IDENTIFIER,
+        None => is_debug,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_data_dir_with(
+    override_dir: Option<&Path>,
+    plist_bundle_id: Option<&str>,
+    is_debug: bool,
+    env_data_dir: Option<&str>,
+    env_app_id: Option<&str>,
+    portable_dir: Option<&Path>,
+    home_dir: Option<&Path>,
+    env_appdata: Option<&std::ffi::OsStr>,
+    env_xdg_data_home: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
     if let Some(dir) = override_dir {
         return Some(dir.to_path_buf());
     }
-    if let Some(d) = std::env::var("COCO_VOICE_DATA_DIR")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-    {
-        return Some(PathBuf::from(d.trim()));
+    let allow_env = allow_env_data_overrides(plist_bundle_id, is_debug);
+    if allow_env {
+        if let Some(d) = env_data_dir.map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(PathBuf::from(d));
+        }
     }
-    if let Some(dir) = crate::portable::data_dir() {
-        return Some(dir.clone());
+    if let Some(dir) = portable_dir {
+        return Some(dir.to_path_buf());
     }
     #[cfg(target_os = "macos")]
     {
-        let sub = format!("Library/Application Support/{}", active_bundle_identifier());
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(sub))
+        let _ = (env_appdata, env_xdg_data_home);
+        let non_empty = |v: Option<&str>| v.map(str::trim).filter(|s| !s.is_empty());
+        let bundle_id = allow_env
+            .then(|| non_empty(env_app_id))
+            .flatten()
+            .or_else(|| non_empty(plist_bundle_id))
+            .unwrap_or(APP_IDENTIFIER);
+        home_dir.map(|h| h.join("Library/Application Support").join(bundle_id))
     }
     #[cfg(target_os = "windows")]
     {
-        std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(APP_IDENTIFIER))
+        let _ = (home_dir, env_app_id, env_xdg_data_home);
+        env_appdata.map(|a| PathBuf::from(a).join(APP_IDENTIFIER))
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        std::env::var_os("XDG_DATA_HOME")
+        let _ = (env_app_id, env_appdata);
+        env_xdg_data_home
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+            .or_else(|| home_dir.map(|h| h.join(".local/share")))
             .map(|base| base.join(APP_IDENTIFIER))
     }
 }
 
+pub fn resolve_data_dir(override_dir: Option<&Path>) -> Option<PathBuf> {
+    let (plist_id, home) = (
+        read_own_plist_bundle_id(),
+        std::env::var_os("HOME").map(PathBuf::from),
+    );
+    let (env_dir, env_app) = (
+        std::env::var("COCO_VOICE_DATA_DIR").ok(),
+        std::env::var("COCO_VOICE_APP_IDENTIFIER").ok(),
+    );
+    resolve_data_dir_with(
+        override_dir,
+        plist_id.as_deref(),
+        cfg!(debug_assertions),
+        env_dir.as_deref(),
+        env_app.as_deref(),
+        crate::portable::data_dir().map(PathBuf::as_path),
+        home.as_deref(),
+        std::env::var_os("APPDATA").as_deref(),
+        std::env::var_os("XDG_DATA_HOME").as_deref(),
+    )
+}
+
 pub const MEETINGS_NOT_IN_BUILD_MSG: &str = "Meetings aren't in this build.";
 
-/// Entry point for `coco-voice mcp`.
-/// Initializes portable mode (stderr-only diagnostics) before serving stdio JSON-RPC
-/// so portable installs resolve the right data dir without polluting stdout.
-pub fn run_cli() -> i32 {
+pub fn default_cli_tool_set() -> McpToolSet {
     #[cfg(feature = "meetings")]
     {
-        crate::portable::init();
-        run_stdio(None)
+        McpToolSet::Full
     }
     #[cfg(not(feature = "meetings"))]
     {
-        eprintln!("{MEETINGS_NOT_IN_BUILD_MSG}");
-        2
+        McpToolSet::AskUserOnly
     }
 }
 
+/// Entry point for `coco-voice mcp` (all 6 tools in meetings builds; `ask_user` otherwise).
+pub fn run_cli() -> i32 {
+    run_cli_with_tool_set(default_cli_tool_set())
+}
+
+/// Entry point for `coco-voice mcp` and `coco-voice --mcp-ask-user`.
+pub fn run_cli_with_tool_set(tool_set: McpToolSet) -> i32 {
+    crate::portable::init();
+    run_stdio_with_tool_set(None, tool_set)
+}
+
 pub fn run_stdio(override_dir: Option<&Path>) -> i32 {
+    run_stdio_with_tool_set(override_dir, default_cli_tool_set())
+}
+
+pub fn run_stdio_with_tool_set(override_dir: Option<&Path>, tool_set: McpToolSet) -> i32 {
     let Some(data_dir) = resolve_data_dir(override_dir) else {
         eprintln!("coco-voice mcp: could not resolve local data directory");
         return 2;
     };
-    let stdin = io::stdin();
-    let mut stdout = io::stdout().lock();
-    match serve_stdio(stdin.lock(), &mut stdout, &data_dir) {
+    let (stdin, mut stdout) = (io::stdin(), io::stdout().lock());
+    match serve_stdio_with_tool_set(stdin.lock(), &mut stdout, &data_dir, tool_set) {
         Ok(()) => 0,
         Err(err) => {
             eprintln!("coco-voice mcp: {err}");
@@ -104,8 +160,52 @@ pub fn run_stdio(override_dir: Option<&Path>) -> i32 {
     }
 }
 
-pub fn serve_stdio<R: BufRead, W: Write>(mut r: R, w: &mut W, dir: &Path) -> io::Result<()> {
-    let (mut client, mut buf) = (String::from("local-agent"), Vec::new());
+pub fn serve_stdio<R: BufRead, W: Write>(r: R, w: &mut W, dir: &Path) -> io::Result<()> {
+    serve_stdio_with_tool_set(r, w, dir, McpToolSet::Full)
+}
+
+pub fn serve_stdio_with_tool_set<R: BufRead, W: Write>(
+    r: R,
+    w: &mut W,
+    dir: &Path,
+    tool_set: McpToolSet,
+) -> io::Result<()> {
+    serve_stdio_core(r, w, dir, tool_set, |agent, q| {
+        send_question_over_socket(dir, agent, q)
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn serve_stdio_with_voice<R: BufRead, W: Write, F, E>(
+    r: R,
+    w: &mut W,
+    dir: &Path,
+    tool_set: McpToolSet,
+    voice_fn: F,
+) -> io::Result<()>
+where
+    E: AsRef<str>,
+    F: FnMut(&str, &str) -> Result<String, E>,
+{
+    serve_stdio_core(r, w, dir, tool_set, voice_fn)
+}
+
+fn serve_stdio_core<R: BufRead, W: Write, F, E>(
+    mut r: R,
+    w: &mut W,
+    dir: &Path,
+    tool_set: McpToolSet,
+    mut voice_fn: F,
+) -> io::Result<()>
+where
+    E: AsRef<str>,
+    F: FnMut(&str, &str) -> Result<String, E>,
+{
+    let (mut client, mut queue, mut buf) = (
+        String::from("Local Agent"),
+        AgentAskQueue::new("fn"),
+        Vec::new(),
+    );
     loop {
         buf.clear();
         let n = (&mut r)
@@ -128,7 +228,16 @@ pub fn serve_stdio<R: BufRead, W: Write>(mut r: R, w: &mut W, dir: &Path) -> io:
             continue;
         };
         if let Some(reply) = (!raw.trim().is_empty())
-            .then(|| handle_json_line(raw.trim(), dir, &mut client))
+            .then(|| {
+                handle_json_line_with_voice(
+                    raw.trim(),
+                    dir,
+                    &mut client,
+                    &mut queue,
+                    tool_set,
+                    &mut voice_fn,
+                )
+            })
             .flatten()
         {
             writeln!(w, "{reply}")?;
@@ -153,7 +262,35 @@ fn drain_to_newline<R: BufRead>(r: &mut R) -> io::Result<()> {
     }
 }
 
-pub fn handle_json_line(line: &str, data_dir: &Path, client: &mut String) -> Option<String> {
+pub fn handle_json_line(
+    line: &str,
+    data_dir: &Path,
+    client: &mut String,
+    queue: &mut AgentAskQueue,
+) -> Option<String> {
+    let mut voice_fn = |agent: &str, q: &str| send_question_over_socket(data_dir, agent, q);
+    handle_json_line_with_voice(
+        line,
+        data_dir,
+        client,
+        queue,
+        McpToolSet::Full,
+        &mut voice_fn,
+    )
+}
+
+pub(crate) fn handle_json_line_with_voice<F, E>(
+    line: &str,
+    data_dir: &Path,
+    client: &mut String,
+    queue: &mut AgentAskQueue,
+    tool_set: McpToolSet,
+    voice_fn: &mut F,
+) -> Option<String>
+where
+    E: AsRef<str>,
+    F: FnMut(&str, &str) -> Result<String, E>,
+{
     let Ok(req) = serde_json::from_str::<Value>(line) else {
         return Some(rpc_err(Value::Null, -32700, "parse_error").to_string());
     };
@@ -166,13 +303,9 @@ pub fn handle_json_line(line: &str, data_dir: &Path, client: &mut String) -> Opt
     let reply = match method {
         "initialize" => {
             if let Some(name) = params.pointer("/clientInfo/name").and_then(Value::as_str) {
-                let clean: String = name
-                    .chars()
-                    .filter(|c| c.is_ascii_graphic() || *c == ' ')
-                    .take(64)
-                    .collect();
-                if !clean.trim().is_empty() {
-                    *client = clean.trim().to_string();
+                let clean = sanitize_agent_name(name);
+                if !clean.is_empty() {
+                    *client = clean;
                 }
             }
             let info = json!({ "name": "coco-voice", "version": env!("CARGO_PKG_VERSION") });
@@ -182,49 +315,184 @@ pub fn handle_json_line(line: &str, data_dir: &Path, client: &mut String) -> Opt
             )
         }
         "ping" => rpc_ok(id, json!({})),
-        "tools/list" => rpc_ok(id, json!({ "tools": tool_specs() })),
+        "tools/list" => rpc_ok(id, json!({ "tools": tool_specs_for(tool_set) })),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").unwrap_or(&Value::Null);
-            rpc_ok(id, call_tool(data_dir, client, name, args))
+            rpc_ok(
+                id,
+                call_tool(data_dir, client, queue, tool_set, name, args, voice_fn),
+            )
         }
         _ => rpc_err(id, -32601, "method_not_found"),
     };
     Some(reply.to_string())
 }
 
-fn spec(name: &str, desc: &str, arg: Option<(&str, &str, bool)>) -> Value {
+fn readonly_spec(name: &str, desc: &str, arg: Option<(&str, &str, bool)>) -> Value {
     let (props, req) = match arg {
         Some((k, ty, true)) => (json!({ k: { "type": ty } }), json!([k])),
         Some((k, ty, false)) => (json!({ k: { "type": ty } }), json!([])),
         None => (json!({}), json!([])),
     };
-    json!({ "name": name, "description": desc, "inputSchema": { "type": "object", "properties": props, "required": req } })
+    json!({
+        "name": name,
+        "description": desc,
+        "annotations": { "readOnlyHint": true },
+        "inputSchema": { "type": "object", "properties": props, "required": req }
+    })
 }
 
+fn ask_user_spec() -> Value {
+    json!({
+        "name": "ask_user",
+        "description": "Ask the user a question on the recording pill and return their spoken answer.",
+        "inputSchema": {
+            "type": "object",
+            "properties": { "question": { "type": "string" }, "queued_follow_up": { "type": "string" } },
+            "required": ["question"]
+        }
+    })
+}
+
+#[cfg(test)]
 fn tool_specs() -> Vec<Value> {
-    vec![
-        spec(
-            "live_meeting_transcript",
-            "Read live segments.",
-            Some(("after_segment_id", "integer", false)),
-        ),
-        spec(
-            "list_meetings",
-            "List completed meetings.",
-            Some(("query", "string", false)),
-        ),
-        spec(
-            "get_meeting",
-            "Read meeting notes and transcript.",
-            Some(("meeting_id", "integer", true)),
-        ),
-    ]
+    tool_specs_for(McpToolSet::Full)
 }
 
-fn call_tool(data_dir: &Path, client: &str, name: &str, args: &Value) -> Value {
+fn tool_specs_for(tool_set: McpToolSet) -> Vec<Value> {
+    match tool_set {
+        McpToolSet::AskUserOnly => vec![ask_user_spec()],
+        McpToolSet::Full => vec![
+            readonly_spec(
+                "live_meeting_transcript",
+                "Read live segments.",
+                Some(("after_segment_id", "integer", false)),
+            ),
+            readonly_spec(
+                "list_meetings",
+                "List completed meetings.",
+                Some(("query", "string", false)),
+            ),
+            readonly_spec(
+                "get_meeting",
+                "Read meeting notes and transcript.",
+                Some(("meeting_id", "integer", true)),
+            ),
+            readonly_spec(
+                "ask_meetings",
+                "Search past meetings and return cited transcript quotes.",
+                Some(("question", "string", true)),
+            ),
+            readonly_spec(
+                "list_todos",
+                "List open spoken to-dos from the last 14 days of meetings.",
+                None,
+            ),
+            ask_user_spec(),
+        ],
+    }
+}
+
+pub(crate) fn run_ask_user_tool<F, E>(
+    data_dir: &Path,
+    client: &str,
+    queue: &mut AgentAskQueue,
+    args: &Value,
+    voice_fn: &mut F,
+) -> Value
+where
+    E: AsRef<str>,
+    F: FnMut(&str, &str) -> Result<String, E>,
+{
+    if !read_agents_can_ask_disk_override(data_dir).unwrap_or(false) {
+        return tool_err("refused: agents_can_ask_disabled");
+    }
+    queue.shortcut_hint = AgentsCanAskPolicy::load(data_dir).shortcut_hint;
+    let agent = sanitize_agent_name(client);
+    let clean_q =
+        sanitize_and_truncate_question(args.get("question").and_then(Value::as_str).unwrap_or(""));
+    if clean_q.is_empty() {
+        return tool_err("refused: empty_question");
+    }
+    // Record audit row fail-closed before queueing or awaiting a spoken reply.
+    if let Err(err) = record_read_with_kind(data_dir, &agent, "ask_user", "", Some("ask_user")) {
+        log::warn!("mcp: failed to record audit entry for 'ask_user': {err}");
+        return tool_err("refused: audit_log_failed");
+    }
+    if let Some(err_code) = queue.enqueue(&agent, &clean_q).err() {
+        return tool_err(err_code);
+    }
+    if let Some(follow) = args
+        .get("queued_follow_up")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        let _ = queue.enqueue(&agent, &sanitize_and_truncate_question(follow));
+    }
+    let asking_pill = queue.pill_state();
+    let spoken = match voice_fn(&agent, &clean_q) {
+        Ok(ans) => ans,
+        Err(code) => {
+            let _ = queue.pending.pop_front();
+            return tool_err(code.as_ref());
+        }
+    };
+    match queue.answer_current(&spoken) {
+        Ok((answered, sent_pill)) => json!({
+            "content": [{ "type": "text", "text": json!({
+                "answer": spoken.trim(), "agent": answered.agent_name, "question": answered.question,
+                "asking_pill": asking_pill, "sent_pill": sent_pill, "next_pill": queue.pill_state(),
+            }).to_string() }],
+            "isError": false
+        }),
+        Err(code) => tool_err(code),
+    }
+}
+
+fn call_tool<F, E>(
+    data_dir: &Path,
+    client: &str,
+    queue: &mut AgentAskQueue,
+    tool_set: McpToolSet,
+    name: &str,
+    args: &Value,
+    voice_fn: &mut F,
+) -> Value
+where
+    E: AsRef<str>,
+    F: FnMut(&str, &str) -> Result<String, E>,
+{
     if matches!(name, "dictation_history" | "custom_words") {
         return tool_err("refused: not offered");
+    }
+    if tool_set == McpToolSet::AskUserOnly && name != "ask_user" {
+        let audit_tool = match name {
+            "live_meeting_transcript"
+            | "list_meetings"
+            | "get_meeting"
+            | "ask_meetings"
+            | "list_todos" => name,
+            _ => "unknown_tool",
+        };
+        if let Err(err) = record_read_with_kind(
+            data_dir,
+            client,
+            audit_tool,
+            "refused: unknown_tool",
+            Some("refused"),
+        ) {
+            log::warn!("mcp: failed to record refusal audit entry for '{audit_tool}': {err}");
+            return tool_err("refused: audit_log_failed");
+        }
+        return tool_err("refused: unknown_tool");
+    }
+    if name == "ask_user" {
+        // ask_user is gated solely by agents_can_ask_enabled, independent of agent_access_enabled.
+        if !read_agents_can_ask_disk_override(data_dir).unwrap_or(false) {
+            return tool_err("refused: agents_can_ask_disabled");
+        }
+        return run_ask_user_tool(data_dir, client, queue, args, voice_fn);
     }
     let policy = AgentAccessPolicy::load(data_dir);
     if !policy.enabled {
@@ -238,7 +506,9 @@ fn call_tool(data_dir: &Path, client: &str, name: &str, args: &Value) -> Value {
             read_live_meeting(data_dir, int_arg("after_segment_id").unwrap_or(0))
                 .map(|(target, payload)| (target, "live", payload))
         }
-        "list_meetings" | "get_meeting" if !policy.past => Err("refused: past_access_disabled"),
+        "list_meetings" | "get_meeting" | "ask_meetings" if !policy.past => {
+            Err("refused: past_access_disabled")
+        }
         "list_meetings" => read_past_list(data_dir, str_arg("query"))
             .map(|(target, payload)| (target, "list", payload)),
         "get_meeting" => int_arg("meeting_id")
@@ -250,6 +520,10 @@ fn call_tool(data_dir: &Path, client: &str, name: &str, args: &Value) -> Value {
                 let kind = if has_notes { "notes" } else { "transcript" };
                 (target, kind, payload)
             }),
+        "ask_meetings" => read_ask_meetings(data_dir, str_arg("question"), policy.live)
+            .map(|(target, payload)| (target, "ask_meetings", payload)),
+        "list_todos" if !policy.todos => Err("refused: todos_access_disabled"),
+        "list_todos" => read_todos(data_dir).map(|(target, payload)| (target, "todos", payload)),
         _ => Err("refused: unknown_tool"),
     };
     match res {
@@ -290,6 +564,8 @@ fn serialize_bounded_payload(payload: Value) -> String {
     const ARRAY_KEYS: &[&str] = &[
         "segments",
         "meetings",
+        "citations",
+        "todos",
         "entries",
         "notes",
         "notepad",
@@ -318,12 +594,15 @@ fn serialize_bounded_payload(payload: Value) -> String {
                 .and_then(|arr| arr.first_mut())
                 .and_then(Value::as_object_mut)
             {
-                if let Some(t) = item_obj.get("text").and_then(Value::as_str) {
+                if let Some((text_key, t)) = ["text", "quote"]
+                    .into_iter()
+                    .find_map(|k| item_obj.get(k).and_then(Value::as_str).map(|v| (k, v)))
+                {
                     let overhead = encoded.len().saturating_sub(t.len()) + 64;
                     if overhead < MAX_TEXT_BYTES && t.len() > MAX_TEXT_BYTES - overhead {
                         let clipped = format!("{}…", utf8_prefix(t, MAX_TEXT_BYTES - overhead));
                         if clipped.len() < t.len() {
-                            item_obj.insert("text".to_string(), json!(clipped));
+                            item_obj.insert(text_key.to_string(), json!(clipped));
                             continue;
                         }
                     }
@@ -389,9 +668,11 @@ mod tests {
 
     fn call(dir: &Path, id: i64, method: &str, params: Value) -> Value {
         let mut client = String::from("Local Editor");
+        let mut queue = AgentAskQueue::new("fn");
         let req =
             json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string();
-        serde_json::from_str(&handle_json_line(&req, dir, &mut client).unwrap()).unwrap()
+        serde_json::from_str(&handle_json_line(&req, dir, &mut client, &mut queue).unwrap())
+            .unwrap()
     }
 
     fn parse_lines(out: Vec<u8>) -> Vec<Value> {
@@ -417,7 +698,7 @@ mod tests {
             .collect();
         assert_eq!(
             names.join(","),
-            "live_meeting_transcript,list_meetings,get_meeting"
+            "live_meeting_transcript,list_meetings,get_meeting,ask_meetings,list_todos,ask_user"
         );
         assert!(names
             .iter()
@@ -545,6 +826,110 @@ mod tests {
         assert_eq!(get_props["meeting_id"]["type"], json!("integer"));
         assert_eq!(get_spec["inputSchema"]["required"], json!(["meeting_id"]));
         assert!(!get_props.contains_key("k"));
+
+        let ask_spec = by_name("ask_meetings");
+        assert_eq!(
+            ask_spec["inputSchema"]["properties"]["question"]["type"],
+            json!("string")
+        );
+        assert_eq!(ask_spec["inputSchema"]["required"], json!(["question"]));
+        assert!(by_name("list_todos")["inputSchema"]["properties"]
+            .as_object()
+            .unwrap()
+            .is_empty());
+        let user_props = by_name("ask_user")["inputSchema"]["properties"]
+            .as_object()
+            .unwrap();
+        assert_eq!(user_props["question"]["type"], json!("string"));
+        assert!(!user_props.contains_key("agent_name"));
+    }
+
+    #[test]
+    fn unified_tool_sets_policy_gates_and_pure_data_dir_resolver() {
+        assert!(!allow_env_data_overrides(None, false));
+        assert!(allow_env_data_overrides(None, true));
+        assert!(!allow_env_data_overrides(Some(APP_IDENTIFIER), true));
+        assert!(allow_env_data_overrides(
+            Some("com.cocoresearch.cocovoice.dev"),
+            false
+        ));
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        seed_stores(p);
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agents_can_ask_enabled":true}}"#,
+        )
+        .unwrap();
+
+        let stream = [
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Local Editor"}}}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_meetings","arguments":{}}}),
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"rogue\x07tool","arguments":{}}}),
+            json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"ask_user","arguments":{"question":"Which branch?","agent_name":"Spoofed"}}}),
+        ].iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+        let mut out = Vec::new();
+        serve_stdio_with_voice(
+            Cursor::new(stream),
+            &mut out,
+            p,
+            McpToolSet::AskUserOnly,
+            |agent, q| {
+                assert_eq!((agent, q), ("Local Editor", "Which branch?"));
+                Ok::<_, &'static str>("main".to_string())
+            },
+        )
+        .unwrap();
+        let replies = parse_lines(out);
+        assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            replies[2]["result"]["content"][0]["text"],
+            json!("refused: unknown_tool")
+        );
+        assert_eq!(
+            replies[3]["result"]["content"][0]["text"],
+            json!("refused: unknown_tool")
+        );
+        assert_eq!(replies[4]["result"]["isError"], json!(false));
+        let reads = recent_reads(p);
+        assert_eq!(
+            (
+                reads[0].tool.as_str(),
+                reads[1].tool.as_str(),
+                reads[2].tool.as_str()
+            ),
+            ("ask_user", "unknown_tool", "list_meetings")
+        );
+
+        let ask = |id, n, a: Value| call(p, id, "tools/call", json!({"name": n, "arguments": a}));
+        assert_eq!(
+            ask(6, "ask_meetings", json!({"question":"What?"}))["result"]["content"][0]["text"],
+            json!("refused: agent_access_disabled")
+        );
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            ask(7, "list_todos", json!({}))["result"]["content"][0]["text"],
+            json!("refused: todos_access_disabled")
+        );
+        assert_eq!(
+            ask(8, "ask_meetings", json!({"question":"What?"}))["result"]["isError"],
+            json!(false)
+        );
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_todos":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            ask(9, "list_todos", json!({}))["result"]["isError"],
+            json!(false)
+        );
     }
 
     #[test]
