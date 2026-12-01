@@ -6,6 +6,13 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.20.13](https://github.com/coco-research/Coco-Voice/compare/v0.20.12...v0.20.13) (2026-12-01)
+
+
+### Fixed
+
+* **meetings:** suppress speaker bleed on Me track, align track clocks, and sort live transcript ([#404](https://github.com/coco-research/Coco-Voice/issues/404)) ([72754f8](https://github.com/coco-research/Coco-Voice/commit/72754f8a285bb176f09c9add2addd32f06ad79c3))
+
 ## [0.20.12](https://github.com/coco-research/Coco-Voice/compare/v0.20.11...v0.20.12) (2026-12-01)
 
 
