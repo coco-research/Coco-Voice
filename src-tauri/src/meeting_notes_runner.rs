@@ -27,24 +27,6 @@ pub const NOTEPAD_KIND: &str = "notepad";
 /// clean-up keeps its own 2,048 window; both reuse the same cached GGUF weights.
 pub const DEFAULT_LOCAL_NOTES_N_CTX: usize = 4096;
 
-/// Existing `LocalLlmError::OverBudget` reason string, returned verbatim when
-/// a meeting requires more than one piece under the 4,096 one-shot guard.
-pub const NOTES_OVER_BUDGET_REASON: &str =
-    "Local LLM prompt exceeds the context budget; pasting the raw transcript";
-
-/// Enforce the one-shot guard (`piece_count <= 1`) shared across after-Stop,
-/// Retry, and rolling notes paths.
-///
-/// ponytail: ceiling = 1 piece on a 4,096 context; upgrade path = P2 decides
-/// whether map-merge comes back or is deleted.
-pub(crate) fn require_one_shot_pieces(meeting_id: i64, piece_count: usize) -> Result<()> {
-    if piece_count > 1 {
-        return Err(anyhow!(NOTES_OVER_BUDGET_REASON))
-            .with_context(|| format!("meeting {meeting_id}: notes model failed, nothing saved"));
-    }
-    Ok(())
-}
-
 /// One model call on a full notes prompt.
 pub trait NotesGenerator {
     fn generate(&mut self, prompt: &str) -> Result<String>;
@@ -56,6 +38,13 @@ pub trait NotesGenerator {
     /// source of truth.
     fn context_window(&mut self) -> Result<usize> {
         Ok(DEFAULT_LOCAL_NOTES_N_CTX)
+    }
+
+    /// Optional extra prompt tokens appended by wrapper generators (for example
+    /// custom meeting words or template instructions) so piece planning leaves
+    /// room inside `context_window()`.
+    fn extra_prompt_tokens(&self) -> usize {
+        0
     }
 }
 
@@ -132,9 +121,10 @@ pub fn generate_meeting_notes_with_headings<G: NotesGenerator>(
         }
     };
 
-    let prompt_tokens = estimate_tokens(&build_piece_prompt(&[], &[]));
-    let notepad_tokens =
-        estimate_tokens(&build_piece_prompt(&[], &notepad)).saturating_sub(prompt_tokens);
+    let extra_tokens = generator.extra_prompt_tokens();
+    let prompt_tokens = estimate_tokens(&build_piece_prompt(&[], &[])).saturating_add(extra_tokens);
+    let notepad_tokens = estimate_tokens(&build_piece_prompt(&[], &notepad))
+        .saturating_sub(estimate_tokens(&build_piece_prompt(&[], &[])));
     let segment_tokens: Vec<usize> = segments.iter().map(|s| estimate_tokens(&s.text)).collect();
     let budget = piece_budget(n_ctx, prompt_tokens).saturating_sub(notepad_tokens);
     let cost = |r: &Range<usize>| -> usize {
@@ -144,9 +134,6 @@ pub fn generate_meeting_notes_with_headings<G: NotesGenerator>(
     };
 
     let planned = plan_pieces(&segment_tokens, notepad_tokens, prompt_tokens, n_ctx);
-    // ponytail: ceiling = 1 piece on a 4,096 context; upgrade path = P2 decides
-    // whether map-merge comes back or is deleted.
-    require_one_shot_pieces(meeting_id, planned.len())?;
 
     let (pieces, oversized): (Vec<_>, Vec<_>) =
         planned.into_iter().partition(|r| cost(r) <= budget);
@@ -215,6 +202,7 @@ pub fn generate_meeting_notes_with_headings<G: NotesGenerator>(
     }
 
     let merged_deterministic = merge_pieces(mapped);
+    let mut calls_made = pieces.len();
     let final_lines = if needs_merge_call && !merged_deterministic.is_empty() {
         let draft_for_merge: Vec<MergeDraftLine> = merged_deterministic
             .iter()
@@ -223,19 +211,46 @@ pub fn generate_meeting_notes_with_headings<G: NotesGenerator>(
             })
             .collect();
         let merge_prompt = build_merge_notes_prompt(&draft_for_merge, &notepad, custom_headings);
-        let merge_reply = generator
-            .generate(&merge_prompt)
-            .with_context(|| format!("meeting {meeting_id}: notes merge failed, nothing saved"))?;
-        on_progress(NotesProgress {
-            calls_done: calls_total,
-            calls_total,
-            elapsed_secs: started.elapsed().as_secs(),
-        });
-        let reconciled = parse_piece(&merge_reply, &segments);
-        if reconciled.is_empty() {
-            merged_deterministic
+        let merge_budget = piece_budget(n_ctx, extra_tokens);
+        if estimate_tokens(&merge_prompt) <= merge_budget {
+            calls_made += 1;
+            match generator.generate(&merge_prompt) {
+                Ok(merge_reply) => {
+                    on_progress(NotesProgress {
+                        calls_done: calls_total,
+                        calls_total,
+                        elapsed_secs: started.elapsed().as_secs(),
+                    });
+                    let reconciled = parse_piece(&merge_reply, &segments);
+                    if reconciled.is_empty() {
+                        merged_deterministic
+                    } else {
+                        merge_pieces(vec![reconciled])
+                    }
+                }
+                Err(err) => {
+                    warn!(
+                        "meeting {meeting_id}: merge reconciliation failed ({err:#}); keeping deterministic merged piece notes"
+                    );
+                    on_progress(NotesProgress {
+                        calls_done: calls_total,
+                        calls_total,
+                        elapsed_secs: started.elapsed().as_secs(),
+                    });
+                    merged_deterministic
+                }
+            }
         } else {
-            merge_pieces(vec![reconciled])
+            debug!(
+                "meeting {meeting_id}: merge prompt ({} est. tokens) exceeds budget ({merge_budget}); keeping deterministic merged piece notes",
+                estimate_tokens(&merge_prompt)
+            );
+            on_progress(NotesProgress {
+                calls_done: calls_total,
+                calls_total,
+                elapsed_secs: started.elapsed().as_secs(),
+            });
+            merged_deterministic
         }
     } else {
         merged_deterministic
@@ -267,7 +282,7 @@ pub fn generate_meeting_notes_with_headings<G: NotesGenerator>(
     Ok(NotesOutcome {
         notes,
         oversized_segments,
-        calls_total,
+        calls_total: calls_made,
     })
 }
 
@@ -436,14 +451,15 @@ mod tests {
         assert_eq!(ok_gen.prompts.len(), 1);
         assert_eq!(out.notes.len(), 1);
 
-        // 2. A multi-piece meeting fails with the existing OverBudget reason,
-        //    never invokes the generator (no map or merge prompt), and keeps
-        //    both the transcript and any earlier saved notes intact.
+        // 2. A multi-piece meeting (> 4,096 one-shot budget) succeeds via map-merge:
+        //    every piece prompt AND the merge prompt stay strictly within `n_ctx`,
+        //    and citations from early and late segments are preserved.
         let long_id = store.start_meeting("Long Sync", "turbo").unwrap();
         let body =
             "We reviewed the migration schedule and deployment checklist in detail. ".repeat(14);
+        let mut long_seg_ids = Vec::new();
         for i in 0..16 {
-            store
+            let sid = store
                 .insert_segment(
                     long_id,
                     i * 10_000,
@@ -452,24 +468,385 @@ mod tests {
                     &body,
                 )
                 .unwrap();
+            long_seg_ids.push(sid);
         }
-        let mut blocked_gen = RecordingBoundedGen {
+
+        struct PieceAwareBoundedGen {
+            n_ctx: usize,
+            prompts: Vec<String>,
+        }
+        impl NotesGenerator for PieceAwareBoundedGen {
+            fn context_window(&mut self) -> Result<usize> {
+                Ok(self.n_ctx)
+            }
+            fn generate(&mut self, prompt: &str) -> Result<String> {
+                let est = estimate_tokens(prompt);
+                let limit = self.n_ctx - crate::meeting_notes_pieces::NOTES_MAX_TOKENS;
+                if est > limit {
+                    return Err(anyhow!("prompt {est} exceeds context limit {limit}"));
+                }
+                self.prompts.push(prompt.to_string());
+                if prompt.starts_with("Merge these partial meeting notes") {
+                    let mut out = Vec::new();
+                    for line in prompt.lines() {
+                        if let Some(rest) = line.strip_prefix("- ") {
+                            out.push(rest.to_string());
+                        }
+                    }
+                    return Ok(out.join("\n"));
+                }
+                let first_tag = prompt
+                    .split("[S")
+                    .skip(1)
+                    .filter_map(|s| s.split(']').next())
+                    .find(|tag| !tag.is_empty() && tag.bytes().all(|b| b.is_ascii_digit()))
+                    .unwrap_or("1");
+                Ok(format!(
+                    "SUMMARY: Covered migration milestones in segment {first_tag} [S{first_tag}]"
+                ))
+            }
+        }
+
+        let mut multi_gen = PieceAwareBoundedGen {
             n_ctx: DEFAULT_LOCAL_NOTES_N_CTX,
             prompts: Vec::new(),
         };
-        let err = generate_meeting_notes(&store, long_id, &mut blocked_gen, &mut |_| {})
-            .expect_err("multi-piece meeting must fail under the 4,096 one-shot guard");
-        let full_err = format!("{err:#}");
+        let mut progress_steps = Vec::new();
+        let long_out = generate_meeting_notes(&store, long_id, &mut multi_gen, &mut |p| {
+            progress_steps.push((p.calls_done, p.calls_total));
+        })
+        .expect("multi-piece meeting must succeed via map-merge");
+
         assert!(
-            full_err.contains(NOTES_OVER_BUDGET_REASON),
-            "expected existing OverBudget reason, got: {full_err}"
+            multi_gen.prompts.len() >= 3,
+            "expected >= 2 piece map calls + 1 merge call, got {}",
+            multi_gen.prompts.len()
+        );
+        assert_eq!(long_out.calls_total, multi_gen.prompts.len());
+        assert_eq!(
+            progress_steps.last().map(|(done, total)| (*done, *total)),
+            Some((multi_gen.prompts.len(), multi_gen.prompts.len()))
         );
         assert!(
-            blocked_gen.prompts.is_empty(),
-            "multi-piece meeting must never send map or merge prompts, sent {}",
-            blocked_gen.prompts.len()
+            long_out.notes.len() >= 2,
+            "expected notes from multiple pieces, got {:?}",
+            long_out.notes
         );
         assert_eq!(store.segments(long_id).unwrap().len(), 16);
-        assert!(store.notes(long_id).unwrap().is_empty());
+        assert_eq!(store.notes(long_id).unwrap().len(), long_out.notes.len());
+        let cited_first = long_seg_ids[0];
+        let cited_last_piece = long_out
+            .notes
+            .iter()
+            .flat_map(|n| n.citations.iter().copied())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            long_out
+                .notes
+                .iter()
+                .any(|n| n.citations.contains(&cited_first)),
+            "first piece citation [S{cited_first}] must be preserved"
+        );
+        assert!(
+            cited_last_piece > cited_first,
+            "later piece citations must be preserved (got max S{cited_last_piece})"
+        );
+    }
+
+    #[test]
+    fn multi_piece_notes_skips_over_budget_merge_and_keeps_deterministic_merge() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let id = store.start_meeting("Huge Board Sync", "turbo").unwrap();
+        let body =
+            "We covered detailed quarterly engineering targets and deliverables. ".repeat(14);
+        for i in 0..16 {
+            store
+                .insert_segment(
+                    id,
+                    i * 10_000,
+                    i * 10_000 + 8_000,
+                    crate::managers::meetings::MeetingChannel::Me,
+                    &body,
+                )
+                .unwrap();
+        }
+
+        // Emit verbose piece notes whose combined merge prompt exceeds piece_budget(4096, 0).
+        struct VerbosePieceGen {
+            merge_called: bool,
+            map_calls: usize,
+        }
+        impl NotesGenerator for VerbosePieceGen {
+            fn generate(&mut self, prompt: &str) -> Result<String> {
+                if prompt.starts_with("Merge these partial meeting notes") {
+                    self.merge_called = true;
+                    return Err(anyhow!("merge prompt should have been skipped"));
+                }
+                self.map_calls += 1;
+                let tag = prompt
+                    .split("[S")
+                    .skip(1)
+                    .filter_map(|s| s.split(']').next())
+                    .find(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+                    .unwrap_or("1");
+                let filler = "detailed milestone summary note item ".repeat(35);
+                let mut lines = Vec::new();
+                for k in 0..12 {
+                    lines.push(format!(
+                        "SUMMARY: Piece {} point {k} {filler} [S{tag}]",
+                        self.map_calls
+                    ));
+                }
+                Ok(lines.join("\n"))
+            }
+        }
+
+        let mut gen = VerbosePieceGen {
+            merge_called: false,
+            map_calls: 0,
+        };
+        let out = generate_meeting_notes(&store, id, &mut gen, &mut |_| {})
+            .expect("over-budget merge prompt must fall back to deterministic merge");
+        assert!(
+            !gen.merge_called,
+            "over-budget merge prompt must not be sent"
+        );
+        assert!(gen.map_calls >= 2);
+        assert_eq!(out.calls_total, gen.map_calls);
+        assert!(out.notes.len() >= 24);
+        assert_eq!(store.notes(id).unwrap().len(), out.notes.len());
+    }
+
+    #[test]
+    fn planning_counts_wrapper_extra_prompt_tokens_so_every_piece_stays_in_n_ctx() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let id = store.start_meeting("Wrapper Budget Sync", "turbo").unwrap();
+        // ~2,000 est. tokens of segments: fits in 1 piece if extra_prompt_tokens were ignored
+        // (piece_budget(4096, ~100) ~ 2,970), but MUST split into >= 2 pieces once a ~1,300-token
+        // wrapper suffix (long custom words + template instructions) is counted.
+        let body =
+            "We reviewed release milestones, rollout owners, and verification tasks. ".repeat(11);
+        for i in 0..10 {
+            store
+                .insert_segment(
+                    id,
+                    i * 15_000,
+                    i * 15_000 + 12_000,
+                    crate::managers::meetings::MeetingChannel::Me,
+                    &body,
+                )
+                .unwrap();
+        }
+
+        let wrapper_suffix = format!(
+            "\nPreferred spelling of meeting terms and names: {}\n\
+             User template instructions:\n{}\n",
+            (0..80)
+                .map(|i| format!("ComponentTerm{i}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            "Keep every milestone concise and cite exact transcript lines. ".repeat(60),
+        );
+        let extra = estimate_tokens(&wrapper_suffix);
+        assert!(
+            extra >= 1_000,
+            "wrapper suffix should be >= 1,000 est. tokens, got {extra}"
+        );
+
+        struct WrappedBudgetGen {
+            suffix: String,
+            extra: usize,
+            map_calls: usize,
+            max_full_prompt_tokens: usize,
+        }
+        impl NotesGenerator for WrappedBudgetGen {
+            fn extra_prompt_tokens(&self) -> usize {
+                self.extra
+            }
+            fn generate(&mut self, prompt: &str) -> Result<String> {
+                let full_prompt = format!("{prompt}{}", self.suffix);
+                let full_tokens = estimate_tokens(&full_prompt);
+                self.max_full_prompt_tokens = self.max_full_prompt_tokens.max(full_tokens);
+                let hard_cap = piece_budget(DEFAULT_LOCAL_NOTES_N_CTX, 0);
+                assert!(
+                    full_tokens <= hard_cap,
+                    "wrapped prompt ({full_tokens} est. tokens) exceeded budget ({hard_cap})"
+                );
+                if prompt.starts_with("Merge these partial meeting notes") {
+                    return Ok(prompt
+                        .lines()
+                        .filter(|l| l.starts_with("SUMMARY:"))
+                        .collect::<Vec<_>>()
+                        .join("\n"));
+                }
+                self.map_calls += 1;
+                let tag = prompt
+                    .split("[S")
+                    .skip(1)
+                    .filter_map(|s| s.split(']').next())
+                    .find(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+                    .unwrap_or("1");
+                Ok(format!(
+                    "SUMMARY: Piece {} summary [S{tag}]",
+                    self.map_calls
+                ))
+            }
+        }
+
+        let mut gen = WrappedBudgetGen {
+            suffix: wrapper_suffix,
+            extra,
+            map_calls: 0,
+            max_full_prompt_tokens: 0,
+        };
+        let out = generate_meeting_notes(&store, id, &mut gen, &mut |_| {})
+            .expect("wrapper-aware planning must keep every piece inside n_ctx");
+        assert!(
+            gen.map_calls >= 2,
+            "expected >= 2 pieces once wrapper tokens are counted, got {}",
+            gen.map_calls
+        );
+        assert!(out.notes.len() >= 2);
+    }
+
+    #[test]
+    fn merge_budget_counts_wrapper_extra_prompt_tokens() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let id = store
+            .start_meeting("Merge Wrapper Budget", "turbo")
+            .unwrap();
+        let body =
+            "We walked through deployment checkpoints and ownership commitments. ".repeat(14);
+        for i in 0..16 {
+            store
+                .insert_segment(
+                    id,
+                    i * 10_000,
+                    i * 10_000 + 8_000,
+                    crate::managers::meetings::MeetingChannel::Me,
+                    &body,
+                )
+                .unwrap();
+        }
+
+        // Produce ~2,200 est. tokens of merged draft notes: fits inside piece_budget(4096, 0)=3072,
+        // but exceeds piece_budget(4096, 1100)=1972 once wrapper extra_prompt_tokens is counted.
+        struct MidVerboseWrappedGen {
+            merge_called: bool,
+            map_calls: usize,
+        }
+        impl NotesGenerator for MidVerboseWrappedGen {
+            fn extra_prompt_tokens(&self) -> usize {
+                1_100
+            }
+            fn generate(&mut self, prompt: &str) -> Result<String> {
+                if prompt.starts_with("Merge these partial meeting notes") {
+                    self.merge_called = true;
+                    return Err(anyhow!(
+                        "merge prompt should have been skipped after counting wrapper tokens"
+                    ));
+                }
+                self.map_calls += 1;
+                let tag = prompt
+                    .split("[S")
+                    .skip(1)
+                    .filter_map(|s| s.split(']').next())
+                    .find(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+                    .unwrap_or("1");
+                let filler = "quarterly engineering milestone detail ".repeat(12);
+                let mut lines = Vec::new();
+                for k in 0..6 {
+                    lines.push(format!(
+                        "SUMMARY: Piece {} note {k} {filler} [S{tag}]",
+                        self.map_calls
+                    ));
+                }
+                Ok(lines.join("\n"))
+            }
+        }
+
+        let mut gen = MidVerboseWrappedGen {
+            merge_called: false,
+            map_calls: 0,
+        };
+        let out = generate_meeting_notes(&store, id, &mut gen, &mut |_| {})
+            .expect("wrapper-aware merge budget must skip over-budget merge cleanly");
+        assert!(
+            !gen.merge_called,
+            "merge call must be skipped when merge_prompt + extra_prompt_tokens exceeds budget"
+        );
+        assert!(gen.map_calls >= 2);
+        assert_eq!(out.calls_total, gen.map_calls);
+        assert!(out.notes.len() >= 12);
+    }
+
+    #[test]
+    fn multi_piece_notes_keeps_deterministic_merge_when_merge_call_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let id = store.start_meeting("Merge Fallback Sync", "turbo").unwrap();
+        let body =
+            "We reviewed release timing, launch checklists, and team commitments. ".repeat(14);
+        let mut seg_ids = Vec::new();
+        for i in 0..16 {
+            let sid = store
+                .insert_segment(
+                    id,
+                    i * 10_000,
+                    i * 10_000 + 8_000,
+                    crate::managers::meetings::MeetingChannel::Me,
+                    &body,
+                )
+                .unwrap();
+            seg_ids.push(sid);
+        }
+
+        struct MergeErrGen {
+            map_calls: usize,
+            merge_attempted: bool,
+        }
+        impl NotesGenerator for MergeErrGen {
+            fn generate(&mut self, prompt: &str) -> Result<String> {
+                if prompt.starts_with("Merge these partial meeting notes") {
+                    self.merge_attempted = true;
+                    return Err(anyhow!("synthetic merge reconciliation error"));
+                }
+                self.map_calls += 1;
+                let tag = prompt
+                    .split("[S")
+                    .skip(1)
+                    .filter_map(|s| s.split(']').next())
+                    .find(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+                    .unwrap_or("1");
+                Ok(format!(
+                    "SUMMARY: Piece {} kept point [S{tag}]",
+                    self.map_calls
+                ))
+            }
+        }
+
+        let mut gen = MergeErrGen {
+            map_calls: 0,
+            merge_attempted: false,
+        };
+        let mut progress = Vec::new();
+        let out = generate_meeting_notes(&store, id, &mut gen, &mut |p| {
+            progress.push((p.calls_done, p.calls_total));
+        })
+        .expect("merge error must fall back to deterministic merged piece notes");
+
+        assert!(gen.merge_attempted, "expected optional merge call attempt");
+        assert!(gen.map_calls >= 2);
+        assert_eq!(out.notes.len(), gen.map_calls);
+        assert_eq!(store.notes(id).unwrap().len(), gen.map_calls);
+        assert!(out.notes.iter().any(|n| n.citations.contains(&seg_ids[0])));
+        assert_eq!(
+            progress.last().copied(),
+            Some((gen.map_calls + 1, gen.map_calls + 1))
+        );
     }
 }
