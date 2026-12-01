@@ -6,6 +6,13 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.20.12](https://github.com/coco-research/Coco-Voice/compare/v0.20.11...v0.20.12) (2026-12-01)
+
+
+### Fixed
+
+* meeting transcripts no longer drop the start of what you say, no longer cut off long turns, and stay lined up with the recording after you pause ([#400](https://github.com/coco-research/Coco-Voice/issues/400)) ([0dcb0ad](https://github.com/coco-research/Coco-Voice/commit/0dcb0ad80c33a285a162c2d51416dc7a19143a5e))
+
 ## [0.20.11](https://github.com/coco-research/Coco-Voice/compare/v0.20.10...v0.20.11) (2026-12-01)
 
 
