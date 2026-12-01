@@ -718,7 +718,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
     );
 
     return (
-      <div className="!mt-0">
+      <div className="!mt-0 @container/notes">
         <div className="my-4 flex items-center justify-start">
           <div
             role="group"
@@ -758,7 +758,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
         {activeView === "left_out" ? (
           leftOutSection
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
+          <div className="grid grid-cols-1 @[640px]/notes:grid-cols-2 gap-3 items-stretch">
             {notepadCard(5)}
             <section
               data-testid="frame-14-notes"
