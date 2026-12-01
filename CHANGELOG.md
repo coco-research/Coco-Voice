@@ -6,6 +6,13 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.22.2](https://github.com/coco-research/Coco-Voice/compare/v0.22.1...v0.22.2) (2026-12-01)
+
+
+### Fixed
+
+* **mcp:** harden private dir/RO sqlite opens, add todos access scope, log bridge startup errors ([#414](https://github.com/coco-research/Coco-Voice/issues/414)) ([d0ce48c](https://github.com/coco-research/Coco-Voice/commit/d0ce48c6142b02dc05b2e12ca3c45491f3bd25f9))
+
 ## [0.22.1](https://github.com/coco-research/Coco-Voice/compare/v0.22.0...v0.22.1) (2026-12-01)
 
 
