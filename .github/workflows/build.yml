@@ -617,6 +617,101 @@ jobs:
               fi
             done
 
+      # On Ubuntu 24.04 ARM64 runners, Tauri invokes linuxdeploy-aarch64.AppImage
+      # before FUSE is installed and against Ubuntu 24.04 binaries whose newer
+      # ELF sections can trip linuxdeploy's bundled strip, while upstream
+      # continuous/master tool downloads can occasionally fail transiently.
+      # Scope APPIMAGE_EXTRACT_AND_RUN=1, NO_STRIP=true, verbose logging, and a
+      # single AppImage-only retry strictly to ARM64 Linux (never setting empty
+      # env vars on other runners, and leaving deb/rpm untouched).
+      - name: Configure Linux ARM64 AppImage bundling
+        if: contains(inputs.platform, 'ubuntu') && contains(inputs.platform, 'arm')
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
+          echo "NO_STRIP=true" >> "$GITHUB_ENV"
+
+          cat <<'EOF' > "$RUNNER_TEMP/tauri-arm-wrapper.sh"
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          read -r -a tauri_cmd <<< "${TAURI_ARM_WRAPPER_CMD:-bun tauri}"
+
+          if [ "${1:-}" != "build" ]; then
+            exec "${tauri_cmd[@]}" "$@"
+          fi
+          shift
+
+          before_dd=()
+          after_dd=()
+          bundles_val=""
+          in_after_dd=0
+
+          while [ "$#" -gt 0 ]; do
+            if [ "$in_after_dd" -eq 1 ]; then
+              after_dd+=("$1")
+              shift
+              continue
+            fi
+            case "$1" in
+              --)
+                in_after_dd=1
+                after_dd+=("$1")
+                shift
+                ;;
+              --bundles|-b)
+                if [ "$#" -lt 2 ]; then
+                  echo "ERROR: $1 requires a value" >&2
+                  exit 2
+                fi
+                bundles_val="$2"
+                shift 2
+                ;;
+              --bundles=*|-b=*)
+                bundles_val="${1#*=}"
+                shift
+                ;;
+              *)
+                before_dd+=("$1")
+                shift
+                ;;
+            esac
+          done
+
+          if [ -z "$bundles_val" ]; then
+            exec "${tauri_cmd[@]}" build ${before_dd[@]+"${before_dd[@]}"} ${after_dd[@]+"${after_dd[@]}"}
+          fi
+
+          has_appimage=0
+          other_bundles=""
+          IFS=',' read -r -a bundle_list <<< "$bundles_val"
+          for b in "${bundle_list[@]}"; do
+            if [ "$b" = "appimage" ]; then
+              has_appimage=1
+            elif [ -n "$b" ]; then
+              other_bundles="${other_bundles:+${other_bundles},}${b}"
+            fi
+          done
+
+          if [ "$has_appimage" -eq 0 ]; then
+            exec "${tauri_cmd[@]}" build ${before_dd[@]+"${before_dd[@]}"} --bundles "$bundles_val" ${after_dd[@]+"${after_dd[@]}"}
+          fi
+
+          if [ -n "$other_bundles" ]; then
+            "${tauri_cmd[@]}" build ${before_dd[@]+"${before_dd[@]}"} --bundles "$other_bundles" ${after_dd[@]+"${after_dd[@]}"}
+          fi
+
+          if ! "${tauri_cmd[@]}" build ${before_dd[@]+"${before_dd[@]}"} --bundles appimage ${after_dd[@]+"${after_dd[@]}"}; then
+            echo "::warning::ARM64 AppImage bundling failed on attempt 1; clearing Tauri AppImage tool cache and retrying once."
+            cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/tauri"
+            rm -rf "${cache_dir}"/linuxdeploy* "${cache_dir}"/AppRun* "${cache_dir}"/appimagetool*
+            sleep "${TAURI_ARM_RETRY_SLEEP_SECS:-5}"
+            "${tauri_cmd[@]}" build ${before_dd[@]+"${before_dd[@]}"} --bundles appimage ${after_dd[@]+"${after_dd[@]}"}
+          fi
+          EOF
+          chmod +x "$RUNNER_TEMP/tauri-arm-wrapper.sh"
+
       - name: Build with Tauri
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
@@ -649,8 +744,10 @@ jobs:
           # APPLE_CERTIFICATE is set, even to an empty string, so drop those vars.
           # sign-macos keeps APPLE_SIGNING_IDENTITY; the APPLE_ID vars stay
           # dropped so nothing is notarized.
-          tauriScript: ${{ (!inputs.sign-binaries && contains(inputs.platform, 'macos')) && format('env -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD{0} -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID bun tauri', steps.macos-sign.outputs.enabled != 'true' && ' -u APPLE_SIGNING_IDENTITY' || '') || '' }}
-          args: ${{ contains(inputs.platform, 'macos') && format('--features meetings --config src-tauri/tauri.meetings.conf.json {0}', inputs.build-args) || inputs.build-args }}
+          # Linux ARM64 builds run via the wrapper prepared above so deb/rpm build
+          # once and only the AppImage bundle retries once on failure.
+          tauriScript: ${{ (!inputs.sign-binaries && contains(inputs.platform, 'macos')) && format('env -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD{0} -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID bun tauri', steps.macos-sign.outputs.enabled != 'true' && ' -u APPLE_SIGNING_IDENTITY' || '') || (contains(inputs.platform, 'ubuntu') && contains(inputs.platform, 'arm')) && format('bash {0}/tauri-arm-wrapper.sh', runner.temp) || '' }}
+          args: ${{ contains(inputs.platform, 'macos') && format('--features meetings --config src-tauri/tauri.meetings.conf.json {0}', inputs.build-args) || (contains(inputs.platform, 'ubuntu') && contains(inputs.platform, 'arm')) && format('--verbose {0}', inputs.build-args) || inputs.build-args }}
 
       - name: Verify macOS dylib bundling
         if: inputs.target == 'x86_64-apple-darwin'
