@@ -389,12 +389,13 @@ mod tests {
         );
     }
 
+    const QWEN3_2507_REPO: &str = "unsloth/Qwen3-4B-Instruct-2507-GGUF";
     const QWEN3_REPO: &str = "Qwen/Qwen3-4B-GGUF";
 
     #[test]
     fn qwen_cleanup_entries_pass_the_allowlist_and_are_not_speech_models() {
         let root: CatalogRoot = serde_json::from_str(include_str!("catalog.json")).unwrap();
-        for repo in [QWEN3_REPO] {
+        for repo in [QWEN3_2507_REPO, QWEN3_REPO] {
             // Allowed by the licence allowlist, not on legal hold.
             let entry = root.models.iter().find(|m| m.id == repo).expect(repo);
             assert_eq!(entry.license.as_deref(), Some("apache-2.0"), "{repo}");
@@ -404,29 +405,30 @@ mod tests {
             );
             assert!(!repo_withheld(repo), "{repo}");
 
-            // Offered as a local LLM, downloaded only from Qwen's own repo at a pinned commit.
+            // Offered as a local LLM, downloaded at a pinned 40-hex commit with a pinned sha256.
             let d = CATALOG
                 .iter()
                 .find(|d| d.id.starts_with(&format!("{repo}/")))
                 .expect(repo);
             assert!(!d.engine_type.is_speech(), "{repo}");
             assert!(
-                matches!(&d.source, ModelSource::HuggingFace { repo_id, revision, .. }
+                matches!(&d.source, ModelSource::HuggingFace { repo_id, revision, sha256: Some(sha), .. }
                     if repo_id == repo
                         && revision.len() == 40
-                        && revision.bytes().all(|b| b.is_ascii_hexdigit())),
+                        && revision.bytes().all(|b| b.is_ascii_hexdigit())
+                        && sha.len() == 64),
                 "{repo}: {:?}",
                 d.source
             );
         }
 
-        // Only Qwen3-4B (the 1.5B is not offered in 0.10.0: unmeasured on the on-device
-        // prompt). The ASR archs that merely contain "qwen" stay speech models.
+        // Qwen3-4B-Instruct-2507 (new default) + Qwen3-4B (kept for existing users).
+        // The ASR archs that merely contain "qwen" stay speech models.
         let llms = CATALOG
             .iter()
             .filter(|d| !d.engine_type.is_speech())
             .count();
-        assert_eq!(llms, 1);
+        assert_eq!(llms, 2);
         let asr = CATALOG
             .iter()
             .find(|d| d.caps.architecture.as_deref() == Some("qwen3_asr"))
@@ -438,6 +440,7 @@ mod tests {
     fn local_llm_model_ids_are_exactly_the_non_speech_entries() {
         let ids = local_llm_model_ids();
         assert!(ids.contains(&crate::settings::LOCAL_LLM_DEFAULT_MODEL_ID.to_string()));
+        assert!(ids.contains(&"Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf".to_string()));
         for d in CATALOG.iter() {
             assert_eq!(ids.contains(&d.id), !d.engine_type.is_speech(), "{}", d.id);
         }
@@ -450,12 +453,28 @@ mod tests {
             .iter()
             .find(|d| d.id == id)
             .expect("default in catalog");
+        assert_eq!(d.name, "Qwen3 4B Instruct (Aug 2025)");
         assert_eq!(d.caps.architecture.as_deref(), Some("qwen3"));
         assert!(matches!(
             &d.source,
-            ModelSource::HuggingFace { repo_id, revision, .. }
+            ModelSource::HuggingFace { repo_id, revision, sha256: Some(sha), .. }
+                if repo_id == QWEN3_2507_REPO
+                    && revision == "a06e946bb6b655725eafa393f4a9745d460374c9"
+                    && sha == "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
+        ));
+        // Existing Qwen3-4B (Apr 2025) stays in the catalog with its exact id, revision,
+        // filename, and sha256 so existing users keep their downloaded file and selection.
+        let legacy = CATALOG
+            .iter()
+            .find(|d| d.id == "Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf")
+            .expect("legacy Qwen3-4B kept in catalog");
+        assert!(!legacy.recommended);
+        assert!(matches!(
+            &legacy.source,
+            ModelSource::HuggingFace { repo_id, revision, sha256: Some(sha), .. }
                 if repo_id == QWEN3_REPO
                     && revision == "bc640142c66e1fdd12af0bd68f40445458f3869b"
+                    && sha == "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
         ));
         // Among the local LLMs only the default is recommended.
         for llm in CATALOG.iter().filter(|d| !d.engine_type.is_speech()) {

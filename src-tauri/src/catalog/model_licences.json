@@ -480,6 +480,12 @@
       "publisher": "openai/whisper-large-v3-turbo",
       "revision": "41f01f3fe87f28c78e2fbf8b568835947dd65ed9",
       "url": "https://huggingface.co/openai/whisper-large-v3-turbo/tree/41f01f3fe87f28c78e2fbf8b568835947dd65ed9"
+    },
+    "unsloth/Qwen3-4B-Instruct-2507-GGUF": {
+      "licence": "Apache-2.0",
+      "publisher": "Qwen/Qwen3-4B-Instruct-2507",
+      "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+      "url": "https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/tree/cdbee75f17c01a7cc42f958dc650907174af0554"
     }
   }
 }

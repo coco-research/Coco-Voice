@@ -13,7 +13,7 @@ import { useSettingsStore } from "./settingsStore";
 
 /** Default on-device cleanup / meeting notes model id (matches `settings.rs`). */
 export const LOCAL_LLM_DEFAULT_MODEL_ID =
-  "Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf";
+  "unsloth/Qwen3-4B-Instruct-2507-GGUF/Qwen3-4B-Instruct-2507-Q4_K_M.gguf";
 
 async function fetchLocalCleanupModelInfo(): Promise<ModelInfo | null> {
   if (typeof commands.getModelInfo !== "function") {

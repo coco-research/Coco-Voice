@@ -6,7 +6,9 @@ import { I18nContext, I18nextProvider, initReactI18next } from "react-i18next";
 import en from "../src/i18n/locales/en/translation.json";
 import type { DownloadFailureCause, ModelInfo } from "../src/bindings";
 
-const DEFAULT_CLEANUP_ID = "Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf";
+const DEFAULT_CLEANUP_ID =
+  "unsloth/Qwen3-4B-Instruct-2507-GGUF/Qwen3-4B-Instruct-2507-Q4_K_M.gguf";
+const LEGACY_QWEN3_4B_ID = "Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf";
 
 function makeModel(overrides: Partial<ModelInfo> = {}): ModelInfo {
   return {
@@ -52,11 +54,21 @@ const SPEECH_ONLY_MODELS: ModelInfo[] = [
 
 const QWEN_CLEANUP_UNDOWNLOADED: ModelInfo = makeModel({
   id: DEFAULT_CLEANUP_ID,
-  name: "Qwen3 4B (Local LLM)",
+  name: "Qwen3 4B Instruct (Aug 2025)",
   description: "On-device clean-up and meeting notes",
-  filename: "Qwen3-4B-Q4_K_M.gguf",
+  filename: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
   size_mb: 2382,
   is_downloaded: false,
+  engine_type: "LlamaCpp",
+});
+
+const LEGACY_QWEN_CLEANUP_DOWNLOADED: ModelInfo = makeModel({
+  id: LEGACY_QWEN3_4B_ID,
+  name: "Qwen3 4B (Apr 2025)",
+  description: "Previous default on-device clean-up and meeting notes model",
+  filename: "Qwen3-4B-Q4_K_M.gguf",
+  size_mb: 2382,
+  is_downloaded: true,
   engine_type: "LlamaCpp",
 });
 
@@ -588,7 +600,7 @@ describe("B1: cleanup model download & failure/retry on Models and Local rows (#
       const cleanupSlice = html.slice(
         html.indexOf('data-testid="local-cleanup-models-section"'),
       );
-      expect(cleanupSlice).toContain("Qwen3 4B (Local LLM)");
+      expect(cleanupSlice).toContain("Qwen3 4B Instruct (Aug 2025)");
       expect(cleanupSlice).toContain(">Download</button>");
       expect(cleanupSlice).not.toMatch(/<button[^>]*\sdisabled(?:=""|\s|>)/);
     } finally {
@@ -702,5 +714,81 @@ describe("B1: cleanup model download & failure/retry on Models and Local rows (#
     expect(cleanupSlice).toContain(">Delete</button>");
     expect(cleanupSlice).not.toContain(">Download</button>");
     expect(cleanupSlice).not.toContain('data-testid="cleanup-model-in-use"');
+  });
+
+  test("T-d: existing user with saved Qwen3-4B keeps their file and selection after default changes to Qwen3-4B-Instruct-2507", async () => {
+    const i18n = await makeI18n();
+    const queriedIds: string[] = [];
+    const downloadCalls: string[] = [];
+    const prevGetInfo = mockGetModelInfoImpl;
+    const prevDownload = mockDownloadModelImpl;
+    mockGetModelInfoImpl = async (id) => {
+      queriedIds.push(id);
+      if (id === LEGACY_QWEN3_4B_ID) {
+        return { status: "ok", data: LEGACY_QWEN_CLEANUP_DOWNLOADED };
+      }
+      if (id === LOCAL_LLM_DEFAULT_MODEL_ID) {
+        return { status: "ok", data: QWEN_CLEANUP_UNDOWNLOADED };
+      }
+      return { status: "ok", data: null };
+    };
+    mockDownloadModelImpl = async (id) => {
+      downloadCalls.push(id);
+      return { status: "ok", data: null };
+    };
+
+    const prevSettings = { ...useSettingsStore.getState() };
+    const prevModels = { ...useModelStore.getState() };
+    try {
+      const nextSettings = {
+        isLoading: false,
+        settings: {
+          ...(prevSettings.settings ?? {}),
+          post_process_enabled: true,
+          post_process_provider_id: "local_llm",
+          post_process_models: { local_llm: LEGACY_QWEN3_4B_ID },
+        } as never,
+      };
+      Object.assign(useSettingsStore.getInitialState(), nextSettings);
+      useSettingsStore.setState(nextSettings);
+      useModelStore.setState({
+        loading: false,
+        models: [],
+        localCleanupModel: null,
+        downloadingModels: {},
+        downloadProgress: {},
+        downloadFailures: {},
+      });
+
+      await useModelStore.getState().loadModels();
+      expect(queriedIds).toEqual([LEGACY_QWEN3_4B_ID]);
+      expect(useModelStore.getState().localCleanupModel?.id).toBe(
+        LEGACY_QWEN3_4B_ID,
+      );
+      expect(useModelStore.getState().localCleanupModel?.is_downloaded).toBe(
+        true,
+      );
+      expect(downloadCalls).toEqual([]);
+
+      Object.assign(useModelStore.getInitialState(), useModelStore.getState());
+      const html = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ModelsSettings />
+        </I18nextProvider>,
+      );
+      const cleanupSlice = html.slice(
+        html.indexOf('data-testid="local-cleanup-models-section"'),
+      );
+      expect(cleanupSlice).toContain("Qwen3 4B (Apr 2025)");
+      expect(cleanupSlice).toContain('data-testid="cleanup-model-in-use"');
+      expect(cleanupSlice).not.toContain(">Download</button>");
+    } finally {
+      mockGetModelInfoImpl = prevGetInfo;
+      mockDownloadModelImpl = prevDownload;
+      Object.assign(useSettingsStore.getInitialState(), prevSettings);
+      useSettingsStore.setState(prevSettings);
+      Object.assign(useModelStore.getInitialState(), prevModels);
+      useModelStore.setState(prevModels);
+    }
   });
 });

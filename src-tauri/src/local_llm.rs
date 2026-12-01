@@ -336,6 +336,27 @@ fn is_qwen3(architecture: Option<&str>, file_name: &str) -> bool {
     }
 }
 
+/// Whether a Qwen3 model needs the empty `<think>\n\n</think>\n\n` prefill tail
+/// to suppress chain-of-thought reasoning.
+///
+/// The April 2025 hybrid-thinking `Qwen3-4B` requires `QWEN3_NO_THINK`, whereas
+/// the August 2025 non-thinking `Qwen3-4B-Instruct-2507` uses plain ChatML
+/// (`<|im_start|>assistant\n`) per its own GGUF `tokenizer.chat_template`.
+fn qwen3_needs_no_think(
+    architecture: Option<&str>,
+    model_name: Option<&str>,
+    file_name: &str,
+) -> bool {
+    if !is_qwen3(architecture, file_name) {
+        return false;
+    }
+    let is_instruct_2507 = model_name
+        .map(|n| n.to_ascii_lowercase().contains("instruct-2507"))
+        .unwrap_or(false)
+        || file_name.to_ascii_lowercase().contains("instruct-2507");
+    !is_instruct_2507
+}
+
 /// ChatML pieces. The transcript is never truncated; an over-budget prompt is refused.
 fn chat_template_parts(
     system_prompt: &str,
@@ -541,12 +562,19 @@ fn generate_with_model(
     // cannot cut through `<|im_start|>` turn markers. BOS belongs on the prefix
     // only; a second BOS would land in the middle of the prompt.
     let architecture = model.meta_val_str("general.architecture").ok();
+    let model_name = model
+        .meta_val_str("general.basename")
+        .or_else(|_| model.meta_val_str("general.name"))
+        .ok();
     let file_name = model_path
         .file_name()
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
     let qwen3 = is_qwen3(architecture.as_deref(), &file_name);
-    let (prefix, transcript, suffix) = chat_template_parts(system_prompt, user_content, qwen3);
+    let qwen3_no_think =
+        qwen3_needs_no_think(architecture.as_deref(), model_name.as_deref(), &file_name);
+    let (prefix, transcript, suffix) =
+        chat_template_parts(system_prompt, user_content, qwen3_no_think);
     let (prefix_tokens, transcript_tokens, suffix_tokens) = tokenize_prompt_parts(
         |bytes, add_bos, parse_special| vocab.tokenize(bytes, add_bos, parse_special),
         &prefix,
@@ -689,8 +717,8 @@ fn generate_with_model(
 mod tests {
     use super::{
         chat_template_parts, clamped_max_gen, clamped_max_gen_for_ctx, idle_should_unload,
-        is_qwen3, prompt_budget, prompt_budget_for_ctx, prompt_over_budget, stop_outcome,
-        strip_think_blocks, tokenize_prompt_parts, LocalLlmError, BACKEND, N_CTX,
+        is_qwen3, prompt_budget, prompt_budget_for_ctx, prompt_over_budget, qwen3_needs_no_think,
+        stop_outcome, strip_think_blocks, tokenize_prompt_parts, LocalLlmError, BACKEND, N_CTX,
     };
     use llama_cpp_2::llama_backend::LlamaBackend;
     use llama_cpp_2::model::params::LlamaModelParams;
@@ -804,6 +832,47 @@ mod tests {
         assert!(is_qwen3(None, "Qwen3-4B-Q4_K_M.gguf"));
         assert!(!is_qwen3(None, "qwen2.5-3b-instruct-q4_k_m.gguf"));
         assert!(!is_qwen3(None, "Qwen3-ASR-0.6B-Q8_0.gguf"));
+    }
+
+    #[test]
+    fn qwen3_instruct_2507_uses_plain_chatml_tail_while_legacy_qwen3_keeps_no_think() {
+        // Legacy hybrid-thinking Qwen3-4B (Apr 2025) keeps empty think block.
+        assert!(qwen3_needs_no_think(
+            Some("qwen3"),
+            Some("Qwen3-4B"),
+            "Qwen3-4B-Q4_K_M.gguf"
+        ));
+        assert!(qwen3_needs_no_think(
+            Some("qwen3"),
+            None,
+            "Qwen3-4B-Q4_K_M.gguf"
+        ));
+        // Non-thinking Qwen3-4B-Instruct-2507 (Aug 2025) uses plain ChatML assistant tail.
+        assert!(!qwen3_needs_no_think(
+            Some("qwen3"),
+            Some("Qwen3-4B-Instruct-2507"),
+            "anything.gguf"
+        ));
+        assert!(!qwen3_needs_no_think(
+            Some("qwen3"),
+            None,
+            "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+        ));
+        assert!(!qwen3_needs_no_think(
+            None,
+            None,
+            "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+        ));
+        let (_, _, suffix_2507) = chat_template_parts(
+            "sys",
+            "hello",
+            qwen3_needs_no_think(
+                Some("qwen3"),
+                Some("Qwen3-4B-Instruct-2507"),
+                "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+            ),
+        );
+        assert_eq!(suffix_2507, "\n<|im_end|>\n<|im_start|>assistant\n");
     }
 
     #[test]

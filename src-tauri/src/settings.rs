@@ -16,7 +16,8 @@ use tauri_plugin_store::StoreExt;
 pub const APPLE_INTELLIGENCE_PROVIDER_ID: &str = "apple_intelligence";
 pub const APPLE_INTELLIGENCE_DEFAULT_MODEL_ID: &str = "Apple Intelligence";
 pub const LOCAL_LLM_PROVIDER_ID: &str = "local_llm";
-pub const LOCAL_LLM_DEFAULT_MODEL_ID: &str = "Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf";
+pub const LOCAL_LLM_DEFAULT_MODEL_ID: &str =
+    "unsloth/Qwen3-4B-Instruct-2507-GGUF/Qwen3-4B-Instruct-2507-Q4_K_M.gguf";
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
 #[serde(rename_all = "lowercase")]
@@ -2494,6 +2495,26 @@ mod tests {
         assert_eq!(
             settings.post_process_models[LOCAL_LLM_PROVIDER_ID],
             LOCAL_LLM_DEFAULT_MODEL_ID
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn existing_qwen3_4b_user_keeps_selection_when_default_changes() {
+        const LEGACY_QWEN3_4B_ID: &str = "Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf";
+        assert_ne!(LOCAL_LLM_DEFAULT_MODEL_ID, LEGACY_QWEN3_4B_ID);
+
+        let mut settings = get_default_settings();
+        settings.post_process_models.insert(
+            LOCAL_LLM_PROVIDER_ID.to_string(),
+            LEGACY_QWEN3_4B_ID.to_string(),
+        );
+
+        let _ = ensure_post_process_defaults(&mut settings);
+
+        assert_eq!(
+            settings.post_process_models[LOCAL_LLM_PROVIDER_ID], LEGACY_QWEN3_4B_ID,
+            "existing user selection must survive the default model update"
         );
     }
 
