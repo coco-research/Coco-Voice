@@ -6,7 +6,7 @@
     <img
       src="assets/branding/banner-dark.png"
       width="100%"
-      alt="Coco Voice v0.21.0 by Coco Research — private on-device dictation and meeting notes that type straight into the app you have open."
+      alt="Coco Voice v0.22.0 by Coco Research — private on-device dictation and meeting notes that type straight into the app you have open."
     />
   </picture>
 </p>
@@ -43,11 +43,11 @@ Talking is faster than typing, but most dictation tools record you, send the aud
 
 ### For users
 
-Release `0.21.0` targets macOS (`Coco.Voice_0.21.0_aarch64.dmg` for Apple Silicon and `Coco.Voice_0.21.0_x64.dmg` for Intel), Windows `x64` (`Coco.Voice_0.21.0_x64-setup.exe` per-user NSIS installer with bundled ONNX Runtime, plus `_x64_en-US.msi`), and Linux (`_amd64.AppImage`, `_amd64.deb`, and `.x86_64.rpm`). Every release publishes `SHA256SUMS`, `latest.json`, and minisign `.sig` updater signatures. Step-by-step macOS, Windows x64, and Linux x64 install and checksum verification instructions are in [INSTALL.md](INSTALL.md). <!-- x-release-please-version -->
+Release `0.22.0` targets macOS (`Coco.Voice_0.21.0_aarch64.dmg` for Apple Silicon and `Coco.Voice_0.21.0_x64.dmg` for Intel), Windows `x64` (`Coco.Voice_0.21.0_x64-setup.exe` per-user NSIS installer with bundled ONNX Runtime, plus `_x64_en-US.msi`), and Linux (`_amd64.AppImage`, `_amd64.deb`, and `.x86_64.rpm`). Every release publishes `SHA256SUMS`, `latest.json`, and minisign `.sig` updater signatures. Step-by-step macOS, Windows x64, and Linux x64 install and checksum verification instructions are in [INSTALL.md](INSTALL.md). <!-- x-release-please-version -->
 
 - **macOS (Apple Silicon & Intel):** Download the `.dmg` for your Mac from the [latest release](https://github.com/coco-research/Coco-Voice/releases/latest), drag **Coco Voice** into **Applications**, and on first launch right-click **Coco Voice** in Applications → **Open** → **Open** (a one-time step while builds use self-signed code signing rather than paid Apple notarization).
-- **Windows x64:** Download `Coco.Voice_0.21.0_x64-setup.exe`, optionally verify its SHA-256 with `Get-FileHash` against `SHA256SUMS`, and if Windows SmartScreen prompts on first launch click **More info** → **Run anyway**. <!-- x-release-please-version -->
-- **Linux x64:** Download `Coco.Voice_0.21.0_amd64.AppImage` (`chmod +x` and run) or install `Coco.Voice_0.21.0_amd64.deb` / `.x86_64.rpm`. <!-- x-release-please-version -->
+- **Windows x64:** Download `Coco.Voice_0.22.0_x64-setup.exe`, optionally verify its SHA-256 with `Get-FileHash` against `SHA256SUMS`, and if Windows SmartScreen prompts on first launch click **More info** → **Run anyway**. <!-- x-release-please-version -->
+- **Linux x64:** Download `Coco.Voice_0.22.0_amd64.AppImage` (`chmod +x` and run) or install `Coco.Voice_0.21.0_amd64.deb` / `.x86_64.rpm`. <!-- x-release-please-version -->
 
 On first launch macOS asks for Microphone and Accessibility permissions (Accessibility enables the global push-to-talk shortcut and paste keystroke; signing with the fixed Coco Research certificate preserves Accessibility across updates). Choose and download a local speech model in onboarding — default push-to-talk is `Option+Space` on macOS and `Ctrl+Space` on Windows and Linux.
 
@@ -95,7 +95,7 @@ The shortcut opens the microphone through cpal. Silero voice activity detection 
 
 ## Status and roadmap
 
-Coco Voice `0.21.0` ships local dictation, custom vocabulary and whole-word corrections, local SQLite transcript history, minisign-verified in-app updates, and local meeting capture/notes infrastructure. See [CHANGELOG.md](CHANGELOG.md) for version-by-version changes and [INSTALL.md](INSTALL.md) for platform setup notes. <!-- x-release-please-version -->
+Coco Voice `0.22.0` ships local dictation, custom vocabulary and whole-word corrections, local SQLite transcript history, minisign-verified in-app updates, and local meeting capture/notes infrastructure. See [CHANGELOG.md](CHANGELOG.md) for version-by-version changes and [INSTALL.md](INSTALL.md) for platform setup notes. <!-- x-release-please-version -->
 
 ## Models and licences
 

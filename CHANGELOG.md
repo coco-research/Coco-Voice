@@ -6,6 +6,18 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.22.0](https://github.com/coco-research/Coco-Voice/compare/v0.21.0...v0.22.0) (2026-12-01)
+
+
+### Added
+
+* **models:** add MiniCPM5-2B catalog row, family template, and scoped anti-loop penalty ([#412](https://github.com/coco-research/Coco-Voice/issues/412)) ([1480847](https://github.com/coco-research/Coco-Voice/commit/1480847ec4746ed64aec8968324f3a52f2253610))
+
+
+### Fixed
+
+* **docs:** update README release versions to 0.21.0 and wire release-please generic updater ([#411](https://github.com/coco-research/Coco-Voice/issues/411)) ([306a3ec](https://github.com/coco-research/Coco-Voice/commit/306a3ec66d7456ed99dfa7ae9e98b3d917743825))
+
 ## [0.21.0](https://github.com/coco-research/Coco-Voice/compare/v0.20.14...v0.21.0) (2026-12-01)
 
 
