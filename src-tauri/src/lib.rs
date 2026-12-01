@@ -90,6 +90,7 @@ mod tray;
 mod tray_i18n;
 mod utils;
 pub mod v020_commands;
+mod window_state;
 #[cfg(test)]
 mod y7_privacy_guards;
 
@@ -1497,22 +1498,32 @@ pub fn run(cli_args: CliArgs) {
             #[cfg(feature = "meetings")]
             meetings::install(app.handle());
 
+            let geom = window_state::resolve_initial_geometry(app.handle());
+            app.manage(window_state::MainWindowStateTracker::from_geometry(&geom));
+
             // Create main window programmatically so we can set data_directory
             // for portable mode (redirects WebView2 cache to portable Data dir)
             let mut win_builder =
                 tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("/".into()))
                     .title("Coco Voice")
-                    .inner_size(960.0, 640.0)
-                    .min_inner_size(680.0, 570.0)
+                    .inner_size(geom.width, geom.height)
+                    .min_inner_size(window_state::MIN_WIDTH, window_state::MIN_HEIGHT)
                     .resizable(true)
-                    .maximizable(false)
+                    .maximizable(true)
                     .visible(false);
+
+            if let Some((x, y)) = geom.position {
+                win_builder = win_builder.position(x, y);
+            }
 
             if let Some(data_dir) = portable::data_dir() {
                 win_builder = win_builder.data_directory(data_dir.join("webview"));
             }
 
-            win_builder.build()?;
+            let main_win = win_builder.build()?;
+            if geom.maximized {
+                let _ = main_win.maximize();
+            }
 
             let mut settings = get_settings(app.handle());
 
@@ -1585,34 +1596,37 @@ pub fn run(cli_args: CliArgs) {
 
             Ok(())
         })
-        .on_window_event(|window, event| match event {
-            tauri::WindowEvent::CloseRequested { api, .. } => {
-                api.prevent_close();
-                let _res = window.hide();
+        .on_window_event(|window, event| {
+            window_state::record_main_window_event(window.app_handle(), window, event);
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _res = window.hide();
 
-                #[cfg(target_os = "macos")]
-                {
-                    let settings = get_settings(window.app_handle());
-                    let tray_visible =
-                        settings.show_tray_icon && !window.app_handle().state::<CliArgs>().no_tray;
-                    if tray_visible {
-                        // Tray is available: hide the dock icon, app lives in the tray
-                        let res = window
-                            .app_handle()
-                            .set_activation_policy(tauri::ActivationPolicy::Accessory);
-                        if let Err(e) = res {
-                            log::error!("Failed to set activation policy: {}", e);
+                    #[cfg(target_os = "macos")]
+                    {
+                        let settings = get_settings(window.app_handle());
+                        let tray_visible = settings.show_tray_icon
+                            && !window.app_handle().state::<CliArgs>().no_tray;
+                        if tray_visible {
+                            // Tray is available: hide the dock icon, app lives in the tray
+                            let res = window
+                                .app_handle()
+                                .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                            if let Err(e) = res {
+                                log::error!("Failed to set activation policy: {}", e);
+                            }
                         }
+                        // No tray: keep the dock icon visible so the user can reopen
                     }
-                    // No tray: keep the dock icon visible so the user can reopen
                 }
+                tauri::WindowEvent::ThemeChanged(theme) => {
+                    log::info!("Theme changed to: {:?}", theme);
+                    // Re-apply the current tray state with the new theme's icon set
+                    utils::refresh_tray_icon(window.app_handle());
+                }
+                _ => {}
             }
-            tauri::WindowEvent::ThemeChanged(theme) => {
-                log::info!("Theme changed to: {:?}", theme);
-                // Re-apply the current tray state with the new theme's icon set
-                utils::refresh_tray_icon(window.app_handle());
-            }
-            _ => {}
         })
         .invoke_handler(invoke_handler)
         .build(tauri::generate_context!())
@@ -1624,6 +1638,7 @@ pub fn run(cli_args: CliArgs) {
             }
             // Teardown transcribe.cpp before exit
             tauri::RunEvent::Exit => {
+                window_state::flush_window_state(app);
                 #[cfg(feature = "meetings")]
                 meetings::stop_offer_poll();
                 if let Some(tm) = app.try_state::<Arc<TranscriptionManager>>() {
