@@ -25,6 +25,10 @@ import {
   type HomeHealthSnapshot,
 } from "./HomeHealthNotice";
 import { UpdateRollbackNotice } from "../whats-new/UpdateAndTraySurfaces";
+import {
+  AgentAccessActiveNotice,
+  useAgentAccessEnabled,
+} from "../meetings/AgentAccessActiveNotice";
 
 const DOT_FILLED = "●";
 const DOT_OPEN = "○";
@@ -259,6 +263,7 @@ export interface HomeViewSectionProps {
   meetings: MeetingListItem[];
   dictations: HomeDictationItem[];
   showMeetings?: boolean;
+  agentAccessEnabled?: boolean;
   health?: HomeHealthSnapshot | null;
   rolledBackFromVersion?: string | null;
   currentVersion?: string;
@@ -281,6 +286,7 @@ export const HomeViewSection: React.FC<HomeViewSectionProps> = ({
   meetings,
   dictations,
   showMeetings = true,
+  agentAccessEnabled = false,
   health = null,
   rolledBackFromVersion = null,
   currentVersion = "",
@@ -408,6 +414,7 @@ export const HomeViewSection: React.FC<HomeViewSectionProps> = ({
                 "Notes and a transcript, made on this Mac. Recording starts only when you press Start.",
               )}
             </p>
+            {agentAccessEnabled ? <AgentAccessActiveNotice /> : null}
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
               <button
                 type="button"
@@ -622,6 +629,8 @@ export const HomeView: React.FC<{
     };
   }, [i18n.language, settings?.show_whats_new_on_update, updateChecksEnabled]);
 
+  const agentAccessEnabled = useAgentAccessEnabled(showMeetings);
+
   const effectiveHealth: HomeHealthSnapshot | null = health
     ? {
         ...health,
@@ -665,6 +674,7 @@ export const HomeView: React.FC<{
       meetings={meetings}
       dictations={dictations}
       showMeetings={showMeetings}
+      agentAccessEnabled={agentAccessEnabled}
       health={effectiveHealth}
       rolledBackFromVersion={rolledBackFrom}
       currentVersion={appVersion}
