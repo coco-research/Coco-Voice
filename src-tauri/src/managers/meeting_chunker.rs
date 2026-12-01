@@ -1706,4 +1706,30 @@ mod tests {
             chunks[1].start_ms
         );
     }
+
+    #[test]
+    fn finish_while_silent_counts_subframe_pending_for_wav_offset() {
+        // Feed 2 full frames + 320 sub-frame silence samples (1_280 samples = 80 ms at 16 kHz),
+        // then finish (pause) and skip_paused(0) (resume) before speech.
+        // Without advancing `seen` by `pending.len()` in the silent finish() branch, the next
+        // chunk starts at 60 ms instead of matching the 80 ms WAV offset.
+        let mut chunker = ChannelChunker::new(CHANNEL_ME, Box::new(EnergySpeech));
+        let silence_samples = 2 * FRAME_SAMPLES + 320;
+        assert_eq!(silence_samples, 1_280);
+        let expected_offset_ms = (silence_samples as i64 * 1_000) / SAMPLE_RATE as i64;
+        assert_eq!(expected_offset_ms, 80);
+
+        assert!(chunker.push(&vec![0.0_f32; silence_samples]).is_empty());
+        assert!(chunker.finish().is_none());
+        chunker.skip_paused(0);
+
+        let mut speech_then_silence = vec![0.5_f32; SAMPLE_RATE as usize];
+        speech_then_silence.extend(vec![0.0_f32; SAMPLE_RATE as usize]);
+        let chunks = collect(&mut chunker, &speech_then_silence);
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(
+            chunks[0].start_ms, expected_offset_ms,
+            "post-resume chunk start_ms must match WAV offset ({expected_offset_ms} ms)"
+        );
+    }
 }
