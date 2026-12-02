@@ -1145,7 +1145,7 @@ macro_rules! collect_app_commands {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(cli_args: CliArgs) {
     if cli_args.mcp_ask_user {
-        std::process::exit(agent_ask::run_stdio(None));
+        std::process::exit(mcp::run_cli_with_tool_set(mcp::McpToolSet::AskUserOnly));
     }
     if matches!(cli_args.command, Some(crate::cli::CliCommand::Mcp)) {
         std::process::exit(mcp::run_cli());

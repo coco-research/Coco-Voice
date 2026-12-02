@@ -1061,4 +1061,260 @@ mod tests {
         assert_eq!(rows[1].target, "Product sync");
         assert_eq!(rows[1].kind.as_deref(), Some("notes"));
     }
+
+    #[test]
+    fn single_server_revocation_across_one_stdio_stream() {
+        struct FlipReader<F: FnMut()> {
+            lines: Vec<String>,
+            idx: usize,
+            pos: usize,
+            flip: Option<F>,
+        }
+        impl<F: FnMut()> io::Read for FlipReader<F> {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Ok(0)
+            }
+        }
+        impl<F: FnMut()> BufRead for FlipReader<F> {
+            fn fill_buf(&mut self) -> io::Result<&[u8]> {
+                if self.idx >= self.lines.len() {
+                    return Ok(&[]);
+                }
+                if self.idx == 1 && self.pos == 0 {
+                    if let Some(mut f) = self.flip.take() {
+                        f();
+                    }
+                }
+                Ok(&self.lines[self.idx].as_bytes()[self.pos..])
+            }
+            fn consume(&mut self, n: usize) {
+                self.pos += n;
+                if self.idx < self.lines.len() && self.pos >= self.lines[self.idx].len() {
+                    self.idx += 1;
+                    self.pos = 0;
+                }
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        seed_stores(p);
+        let sf = p.join("settings_store.json");
+        for (before, after, tool, err) in [
+            (
+                r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+                r#"{"settings":{"agent_access_enabled":false,"agent_access_past":true}}"#,
+                "list_meetings",
+                "refused: agent_access_disabled",
+            ),
+            (
+                r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+                r#"{"settings":{"agent_access_enabled":true,"agent_access_past":false}}"#,
+                "list_meetings",
+                "refused: past_access_disabled",
+            ),
+            (
+                r#"{"settings":{"agent_access_enabled":true,"agent_access_todos":true}}"#,
+                r#"{"settings":{"agent_access_enabled":true,"agent_access_todos":false}}"#,
+                "list_todos",
+                "refused: todos_access_disabled",
+            ),
+        ] {
+            fs::write(&sf, before).unwrap();
+            let req = |id| {
+                format!(
+                    "{}\n",
+                    json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":{}}})
+                )
+            };
+            let sf_flip = sf.clone();
+            let mut out = Vec::new();
+            serve_stdio_with_tool_set(
+                FlipReader {
+                    lines: vec![req(1), req(2)],
+                    idx: 0,
+                    pos: 0,
+                    flip: Some(move || fs::write(&sf_flip, after).unwrap()),
+                },
+                &mut out,
+                p,
+                McpToolSet::Full,
+            )
+            .unwrap();
+            let r = parse_lines(out);
+            assert_eq!(
+                (
+                    r.len(),
+                    r[0]["result"]["isError"].clone(),
+                    r[1]["result"]["isError"].clone(),
+                    r[1]["result"]["content"][0]["text"].clone()
+                ),
+                (2, json!(false), json!(true), json!(err))
+            );
+        }
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn wal_mode_ask_meetings_leaves_db_wal_and_shm_sha256_unchanged() {
+        use sha2::{Digest, Sha256};
+        let sha = |path: &Path| format!("{:x}", Sha256::digest(fs::read(path).unwrap()));
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        seed_stores(p);
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+        )
+        .unwrap();
+        let mc = Connection::open(p.join("meetings/meetings.db")).unwrap();
+        mc.execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; UPDATE meetings SET saved = 0 WHERE id = 1;").unwrap();
+        crate::meeting_ask_index::MeetingAskIndex::open(p)
+            .unwrap()
+            .sync()
+            .unwrap();
+        let ic = Connection::open(p.join("meetings/ask_index.db")).unwrap();
+        ic.execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; INSERT OR REPLACE INTO ask_folders VALUES (9999, 'wal-pin');").unwrap();
+        let (m_hold, i_hold) = (
+            Connection::open(p.join("meetings/meetings.db")).unwrap(),
+            Connection::open(p.join("meetings/ask_index.db")).unwrap(),
+        );
+        m_hold
+            .execute_batch("BEGIN DEFERRED; SELECT COUNT(*) FROM meetings;")
+            .unwrap();
+        i_hold
+            .execute_batch("BEGIN DEFERRED; SELECT COUNT(*) FROM ask_docs;")
+            .unwrap();
+        drop((mc, ic));
+        let tracked = [
+            "meetings/meetings.db",
+            "meetings/meetings.db-wal",
+            "meetings/meetings.db-shm",
+            "meetings/ask_index.db",
+            "meetings/ask_index.db-wal",
+            "meetings/ask_index.db-shm",
+        ];
+        let before: Vec<String> = tracked.iter().map(|rel| sha(&p.join(rel))).collect();
+        let res = call(
+            p,
+            1,
+            "tools/call",
+            json!({"name":"ask_meetings","arguments":{"question":"homepage"}}),
+        );
+        let body: Value =
+            serde_json::from_str(res["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(
+            (res["result"]["isError"] == json!(false))
+                && !body["citations"].as_array().unwrap().is_empty()
+        );
+        for (rel, prev) in tracked.iter().zip(before.iter()) {
+            assert_eq!(&sha(&p.join(rel)), prev, "{rel} changed");
+        }
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn list_todos_excludes_recording_meeting_until_ended() {
+        let (dir, now) = (tempfile::tempdir().unwrap(), chrono::Utc::now().timestamp());
+        let p = dir.path();
+        seed_stores(p);
+        let mc = Connection::open(p.join("meetings/meetings.db")).unwrap();
+        mc.execute("UPDATE meetings SET started_at = ?1, ended_at = CASE WHEN id = 1 THEN ?2 ELSE NULL END", rusqlite::params![now - 600, now - 300]).unwrap();
+        mc.execute_batch("INSERT INTO meeting_segments VALUES (11, 1, 1000, 4000, 'me', 'I will book the flight'), (21, 2, 1000, 4000, 'me', 'I will send the contract draft');").unwrap();
+        crate::meeting_todos::MeetingTodoStore::open(p)
+            .unwrap()
+            .sync()
+            .unwrap();
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_todos":true}}"#,
+        )
+        .unwrap();
+        let todo_mids = || {
+            let res = call(
+                p,
+                1,
+                "tools/call",
+                json!({"name":"list_todos","arguments":{}}),
+            );
+            let b: Value =
+                serde_json::from_str(res["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert_eq!(res["result"]["isError"], json!(false));
+            let mut ids: Vec<i64> = b["todos"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["meeting_id"].as_i64().unwrap())
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(todo_mids(), vec![1]);
+        mc.execute(
+            "UPDATE meetings SET status = 'ended', ended_at = ?1 WHERE id = 2",
+            rusqlite::params![now - 60],
+        )
+        .unwrap();
+        assert_eq!(todo_mids(), vec![1, 2]);
+    }
+
+    #[test]
+    fn data_dir_resolver_honours_platform_and_non_release_env_overrides() {
+        let (home, xdg, appdata) = (
+            Path::new("/fake/home"),
+            std::ffi::OsStr::new("/fake/xdg"),
+            std::ffi::OsStr::new("C:\\FakeAppData"),
+        );
+        let rel = resolve_data_dir_with(
+            None,
+            Some(APP_IDENTIFIER),
+            false,
+            Some("/tmp/evil"),
+            Some("com.evil.id"),
+            None,
+            Some(home),
+            Some(appdata),
+            None,
+        )
+        .unwrap();
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            rel,
+            home.join("Library/Application Support")
+                .join(APP_IDENTIFIER)
+        );
+        #[cfg(target_os = "windows")]
+        assert_eq!(rel, PathBuf::from(appdata).join(APP_IDENTIFIER));
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            assert_eq!(rel, home.join(".local/share").join(APP_IDENTIFIER));
+            let rel_xdg = resolve_data_dir_with(
+                None,
+                Some(APP_IDENTIFIER),
+                false,
+                Some("/tmp/evil"),
+                Some("com.evil.id"),
+                None,
+                Some(home),
+                None,
+                Some(xdg),
+            )
+            .unwrap();
+            assert_eq!(rel_xdg, PathBuf::from(xdg).join(APP_IDENTIFIER));
+        }
+        let _ = (xdg, appdata);
+        let dev = resolve_data_dir_with(
+            None,
+            Some("com.cocoresearch.cocovoice.dev"),
+            false,
+            Some("/tmp/dev-data"),
+            Some("com.cocoresearch.cocovoice.alt"),
+            None,
+            Some(home),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(dev, PathBuf::from("/tmp/dev-data"));
+    }
 }

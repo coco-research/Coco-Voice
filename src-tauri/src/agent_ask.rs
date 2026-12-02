@@ -1,49 +1,22 @@
-//! Local stdio MCP `ask_user` server and pill queue ("Agents can ask you").
-//! Off by default; when enabled, an agent asks a question, a second question
-//! queues cleanly behind it, and the user's spoken answer returns to the agent.
-// ponytail: ceiling = line-delimited stdio JSON-RPC + FIFO voice queue; upgrade path = live IPC bridge to overlay window.
+//! Pill queue and opt-in policy for MCP `ask_user` ("Agents can ask you").
+//! The stdio JSON-RPC server lives in `mcp.rs`; this module owns the
+//! in-memory question queue, pill state formatting, and policy loader.
+// ponytail: ceiling = FIFO voice queue + Unix socket bridge; upgrade path = rich structured prompts.
 
+use crate::agent_ask_bridge::{
+    effective_agents_can_ask, is_unicode_format_char, sanitize_agent_name,
+};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::VecDeque;
-use std::fs;
 use std::io::{self, BufRead, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-const APP_IDENTIFIER: &str = "com.cocoresearch.cocovoice";
-
-fn active_bundle_identifier() -> String {
-    if let Ok(id) = std::env::var("COCO_VOICE_APP_IDENTIFIER") {
-        let t = id.trim();
-        if !t.is_empty() {
-            return t.to_string();
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(contents) = exe.parent().and_then(|p| p.parent()) {
-            let plist = contents.join("Info.plist");
-            if let Ok(raw) = std::fs::read_to_string(&plist) {
-                if let Some(idx) = raw.find("<key>CFBundleIdentifier</key>") {
-                    let after = &raw[idx + "<key>CFBundleIdentifier</key>".len()..];
-                    if let (Some(s), Some(e)) = (after.find("<string>"), after.find("</string>")) {
-                        let val = after[s + 8..e].trim();
-                        if !val.is_empty() {
-                            return val.to_string();
-                        }
-                    }
-                }
-            }
-        }
-    }
-    APP_IDENTIFIER.to_string()
-}
-
-const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 pub(crate) const MAX_QUESTION_CHARS: usize = 200;
 
 pub fn sanitize_question(raw: &str) -> String {
     raw.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !c.is_control() && !is_unicode_format_char(*c))
         .take(MAX_QUESTION_CHARS)
         .collect::<String>()
         .trim()
@@ -57,18 +30,25 @@ pub struct AgentsCanAskPolicy {
 }
 
 impl AgentsCanAskPolicy {
+    /// Re-read `settings_store.json` via `O_NOFOLLOW` regular-file open after
+    /// verifying `data_dir` is a real owned directory.
     pub fn load(data_dir: &Path) -> Self {
-        let parsed = fs::read_to_string(data_dir.join("settings_store.json"))
+        let parsed = crate::mcp_store::load_settings_json(data_dir)
             .ok()
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+            .flatten();
         let settings = parsed
             .as_ref()
             .and_then(|v| v.get("settings"))
             .or(parsed.as_ref());
-        let enabled = settings
+        let current = settings
             .and_then(|s| s.get("agents_can_ask_enabled"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let legacy = settings
+            .and_then(|s| s.get("agent_ask_enabled"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let enabled = effective_agents_can_ask(current, legacy);
         let shortcut_hint = settings
             .and_then(|s| s.pointer("/bindings/transcribe/current_binding"))
             .and_then(Value::as_str)
@@ -131,16 +111,12 @@ impl AgentAskQueue {
         if clean_q.is_empty() {
             return Err("refused: empty_question");
         }
-        let clean_agent = if agent_name.trim().is_empty() {
-            "Agent"
-        } else {
-            agent_name.trim()
-        };
+        let clean_agent = sanitize_agent_name(agent_name);
         let id = self.next_id;
         self.next_id += 1;
         self.pending.push_back(AgentQuestion {
             id,
-            agent_name: clean_agent.to_string(),
+            agent_name: clean_agent,
             question: clean_q,
         });
         Ok(id)
@@ -172,7 +148,7 @@ impl AgentAskQueue {
                 question: front.question.clone(),
                 waiting_count: waiting,
                 label: format!(
-                    "? {} asks: \"{}\" · hold {} to answer",
+                    "? {} says it is asking: \"{}\" · hold {} to answer",
                     front.agent_name, front.question, key
                 ),
                 waiting_badge: badge,
@@ -183,7 +159,7 @@ impl AgentAskQueue {
                 agent_name: agent_name.clone(),
                 answer: answer.clone(),
                 waiting_count: 0,
-                label: format!("✓ Answer sent to {agent_name}"),
+                label: "✓ Answer sent".to_string(),
                 waiting_badge: None,
             };
         }
@@ -207,7 +183,7 @@ impl AgentAskQueue {
             agent_name: answered.agent_name.clone(),
             answer: clean.to_string(),
             waiting_count: waiting_after,
-            label: format!("✓ Answer sent to {}", answered.agent_name),
+            label: "✓ Answer sent".to_string(),
             waiting_badge: Self::waiting_badge(waiting_after),
         };
         self.last_sent = Some((answered.agent_name.clone(), clean.to_string()));
@@ -215,48 +191,9 @@ impl AgentAskQueue {
     }
 }
 
-pub fn resolve_data_dir(override_dir: Option<&Path>) -> Option<PathBuf> {
-    if let Some(dir) = override_dir {
-        return Some(dir.to_path_buf());
-    }
-    if let Ok(env_dir) = std::env::var("COCO_VOICE_DATA_DIR") {
-        if !env_dir.trim().is_empty() {
-            return Some(PathBuf::from(env_dir.trim()));
-        }
-    }
-    if let Some(dir) = crate::portable::data_dir() {
-        return Some(dir.clone());
-    }
-    std::env::var_os("HOME").map(|h| {
-        PathBuf::from(h)
-            .join("Library/Application Support")
-            .join(active_bundle_identifier())
-    })
-}
-
-pub fn run_stdio(override_dir: Option<&Path>) -> i32 {
-    let Some(data_dir) = resolve_data_dir(override_dir) else {
-        eprintln!("coco-voice ask_user mcp: could not resolve local data directory");
-        return 2;
-    };
-    let stdin = io::stdin();
-    let mut stdout = io::stdout().lock();
-    match serve_stdio_production(stdin.lock(), &mut stdout, &data_dir) {
-        Ok(()) => 0,
-        Err(err) => {
-            eprintln!("coco-voice ask_user mcp: {err}");
-            1
-        }
-    }
-}
-
-/// Production stdio server: never reads answers from any file on disk.
-/// Sends each question to the running Coco Voice app over its local Unix domain
-/// socket (`agent-ask.sock`) and fails closed when Coco Voice isn't running.
+/// Thin wrapper delegating `--mcp-ask-user` stdio serving to the unified `mcp.rs` loop.
 pub fn serve_stdio_production<R: BufRead, W: Write>(r: R, w: &mut W, dir: &Path) -> io::Result<()> {
-    serve_stdio_core(r, w, dir, |agent, q| {
-        crate::agent_ask_bridge::send_question_over_socket(dir, agent, q)
-    })
+    crate::mcp::serve_stdio_with_tool_set(r, w, dir, crate::mcp::McpToolSet::AskUserOnly)
 }
 
 #[cfg(test)]
@@ -266,32 +203,10 @@ where
     W: Write,
     F: FnMut(&str, &str) -> Result<String, &'static str>,
 {
-    serve_stdio_core(r, w, dir, voice_fn)
+    crate::mcp::serve_stdio_with_voice(r, w, dir, crate::mcp::McpToolSet::AskUserOnly, voice_fn)
 }
 
-fn serve_stdio_core<R, W, F, E>(r: R, w: &mut W, dir: &Path, mut voice_fn: F) -> io::Result<()>
-where
-    R: BufRead,
-    W: Write,
-    E: AsRef<str>,
-    F: FnMut(&str, &str) -> Result<String, E>,
-{
-    let mut client = String::from("Local Agent");
-    let mut queue = AgentAskQueue::new("fn");
-    for line in r.lines() {
-        let line = line?;
-        if !line.trim().is_empty() {
-            if let Some(reply) =
-                handle_json_line(line.trim(), dir, &mut client, &mut queue, &mut voice_fn)
-            {
-                writeln!(w, "{reply}")?;
-                w.flush()?;
-            }
-        }
-    }
-    Ok(())
-}
-
+#[cfg(test)]
 pub fn handle_json_line<F, E>(
     line: &str,
     data_dir: &Path,
@@ -303,142 +218,21 @@ where
     E: AsRef<str>,
     F: FnMut(&str, &str) -> Result<String, E>,
 {
-    let Ok(req) = serde_json::from_str::<Value>(line) else {
-        return Some(rpc_err(Value::Null, -32700, "parse_error").to_string());
-    };
-    let method = req.get("method").and_then(Value::as_str).unwrap_or("");
-    let id = req.get("id").cloned()?;
-    if method.starts_with("notifications/") {
-        return None;
-    }
-    let params = req.get("params").unwrap_or(&Value::Null);
-    let reply = match method {
-        "initialize" => {
-            if let Some(name) = params.pointer("/clientInfo/name").and_then(Value::as_str) {
-                let clean: String = name
-                    .chars()
-                    .filter(|c| c.is_ascii_graphic() || *c == ' ')
-                    .take(64)
-                    .collect();
-                if !clean.trim().is_empty() {
-                    *client = clean.trim().to_string();
-                }
-            }
-            rpc_ok(
-                id,
-                json!({
-                    "protocolVersion": MCP_PROTOCOL_VERSION,
-                    "capabilities": { "tools": {} },
-                    "serverInfo": { "name": "coco-voice", "version": env!("CARGO_PKG_VERSION") }
-                }),
-            )
-        }
-        "ping" => rpc_ok(id, json!({})),
-        "tools/list" => rpc_ok(id, json!({ "tools": [ask_user_tool_spec()] })),
-        "tools/call" => {
-            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").unwrap_or(&Value::Null);
-            rpc_ok(
-                id,
-                call_ask_user_tool(data_dir, client, queue, name, args, voice_fn),
-            )
-        }
-        _ => rpc_err(id, -32601, "method_not_found"),
-    };
-    Some(reply.to_string())
-}
-
-fn ask_user_tool_spec() -> Value {
-    json!({
-        "name": "ask_user",
-        "description": "Ask the user a question on the recording pill and return their spoken answer.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "question": { "type": "string" },
-                "agent_name": { "type": "string" },
-                "queued_follow_up": { "type": "string" }
-            },
-            "required": ["question"]
-        }
-    })
-}
-
-fn call_ask_user_tool<F, E>(
-    data_dir: &Path,
-    client: &str,
-    queue: &mut AgentAskQueue,
-    name: &str,
-    args: &Value,
-    voice_fn: &mut F,
-) -> Value
-where
-    E: AsRef<str>,
-    F: FnMut(&str, &str) -> Result<String, E>,
-{
-    let policy = AgentsCanAskPolicy::load(data_dir);
-    if !policy.enabled {
-        return tool_err("refused: agents_can_ask_disabled");
-    }
-    if name != "ask_user" {
-        return tool_err("refused: unknown_tool");
-    }
-    queue.shortcut_hint = policy.shortcut_hint;
-    let agent = args
-        .get("agent_name")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(client);
-    let question = args.get("question").and_then(Value::as_str).unwrap_or("");
-    if let Err(code) = queue.enqueue(agent, question) {
-        return tool_err(code);
-    }
-    if let Some(follow_up) = args
-        .get("queued_follow_up")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-    {
-        let _ = queue.enqueue(agent, follow_up);
-    }
-    let asking_pill = queue.pill_state();
-    let spoken = match voice_fn(agent, question.trim()) {
-        Ok(ans) => ans,
-        Err(code) => {
-            let _ = queue.pending.pop_front();
-            return tool_err(code.as_ref());
-        }
-    };
-    match queue.answer_current(&spoken) {
-        Ok((answered, sent_pill)) => {
-            let payload = json!({
-                "answer": spoken.trim(),
-                "agent": answered.agent_name,
-                "question": answered.question,
-                "asking_pill": asking_pill,
-                "sent_pill": sent_pill,
-                "next_pill": queue.pill_state(),
-            });
-            json!({ "content": [{ "type": "text", "text": payload.to_string() }], "isError": false })
-        }
-        Err(code) => tool_err(code),
-    }
-}
-
-fn tool_err(code: &str) -> Value {
-    json!({ "content": [{ "type": "text", "text": code }], "isError": true })
-}
-
-fn rpc_ok(id: Value, result: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "result": result })
-}
-
-fn rpc_err(id: Value, code: i64, message: &str) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+    crate::mcp::handle_json_line_with_voice(
+        line,
+        data_dir,
+        client,
+        queue,
+        crate::mcp::McpToolSet::AskUserOnly,
+        voice_fn,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use std::fs;
     use std::io::Cursor;
 
     #[test]
@@ -535,7 +329,7 @@ mod tests {
         assert_eq!(body["answer"], json!("feat/voice-ask-user"));
         assert_eq!(
             body["asking_pill"]["Asking"]["label"],
-            json!("? Local Editor asks: \"Which branch?\" · hold fn to answer")
+            json!("? Local Editor says it is asking: \"Which branch?\" · hold fn to answer")
         );
         assert_eq!(
             body["asking_pill"]["Asking"]["waiting_badge"],
@@ -543,11 +337,11 @@ mod tests {
         );
         assert_eq!(
             body["sent_pill"]["AnswerSent"]["label"],
-            json!("✓ Answer sent to Local Editor")
+            json!("✓ Answer sent")
         );
         assert_eq!(
             body["next_pill"]["Asking"]["label"],
-            json!("? Local Editor asks: \"Run tests now?\" · hold fn to answer")
+            json!("? Local Editor says it is asking: \"Run tests now?\" · hold fn to answer")
         );
 
         // Production path never reads voice_answers.json from disk and fails closed without a live bridge.
