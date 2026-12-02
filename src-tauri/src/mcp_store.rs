@@ -62,6 +62,7 @@ pub fn audit_read_kind(tool: &str, kind_hint: Option<&str>) -> &'static str {
             "ask_user" => return "ask_user",
             "ask_meetings" => return "ask_meetings",
             "todos" => return "todos",
+            "status" => return "status",
             "refused" => return "refused",
             _ => {}
         }
@@ -74,6 +75,7 @@ pub fn audit_read_kind(tool: &str, kind_hint: Option<&str>) -> &'static str {
         "ask_user" => "ask_user",
         "ask_meetings" => "ask_meetings",
         "list_todos" => "todos",
+        "agent_access_status" => "status",
         _ => "notes",
     }
 }
@@ -113,7 +115,8 @@ fn sanitize_audit_tool(raw: &str) -> String {
     let clean = sanitize_audit_tool_chars(raw);
     if matches!(
         clean.as_str(),
-        "live_meeting_transcript"
+        "agent_access_status"
+            | "live_meeting_transcript"
             | "list_meetings"
             | "get_meeting_transcript"
             | "get_meeting"
@@ -231,6 +234,34 @@ impl AgentAccessPolicy {
                 .collect(),
         }
     }
+}
+
+/// Reads the raw stored agent switches via symlink-safe `load_settings_json` without touching
+/// any meeting database (`Ok(None)` uses the `AgentAccessPolicy::load` defaults; `Err(())` fails closed).
+pub fn read_agent_access_status(data_dir: &Path) -> Value {
+    let (agent_access, past_meetings, live_meeting, todos) = match load_settings_json(data_dir) {
+        Ok(Some(root)) => {
+            let obj = root.get("settings").unwrap_or(&root);
+            let flag = |key: &str, def: bool| obj.get(key).and_then(Value::as_bool).unwrap_or(def);
+            (
+                flag("agent_access_enabled", false),
+                flag("agent_access_past", true),
+                flag("agent_access_live", true),
+                flag("agent_access_todos", false),
+            )
+        }
+        Ok(None) => (false, true, true, false),
+        Err(()) => (false, false, false, false),
+    };
+    let agents_can_ask = read_agents_can_ask_disk_override(data_dir).unwrap_or(false);
+    json!({
+        "agent_access": agent_access,
+        "past_meetings": past_meetings,
+        "live_meeting": live_meeting,
+        "todos": todos,
+        "agents_can_ask": agents_can_ask,
+        "where": crate::mcp::AGENT_ACCESS_WHERE,
+    })
 }
 
 fn open_ro_in_dir(
@@ -810,7 +841,7 @@ pub fn record_read_with_kind(
     let _lock = acquire_audit_lock(data_dir)?;
     ensure_audit_target_is_not_symlink(&path)?;
 
-    let mut rows = recent_reads(data_dir);
+    let mut rows = load_audit_rows(data_dir);
     let clean_tool = sanitize_audit_tool(tool);
     let resolved_kind = audit_read_kind(&clean_tool, kind).to_string();
     rows.insert(
@@ -863,7 +894,7 @@ pub fn record_read_with_kind(
     Ok(())
 }
 
-pub fn recent_reads(data_dir: &Path) -> Vec<AgentReadEntry> {
+pub(crate) fn load_audit_rows(data_dir: &Path) -> Vec<AgentReadEntry> {
     let Some(raw) = read_regular_file(&data_dir.join("agent_reads.jsonl")) else {
         return Vec::new();
     };
@@ -873,6 +904,18 @@ pub fn recent_reads(data_dir: &Path) -> Vec<AgentReadEntry> {
         .collect();
     rows.reverse();
     rows
+}
+
+pub fn recent_reads(data_dir: &Path) -> Vec<AgentReadEntry> {
+    load_audit_rows(data_dir)
+        .into_iter()
+        .filter(|r| {
+            !matches!(
+                audit_read_kind(&r.tool, r.kind.as_deref()),
+                "status" | "refused"
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1114,7 +1157,7 @@ mod tests {
             Some("notes"),
         )
         .unwrap();
-        let rows = recent_reads(p);
+        let rows = load_audit_rows(p);
         assert_eq!(
             (
                 rows.len(),
@@ -1124,7 +1167,66 @@ mod tests {
             ),
             (2, "get_meeting", "unknown_tool", Some("refused"))
         );
+        assert_eq!(recent_reads(p).len(), 1);
         assert!(fs::metadata(p.join("agent_reads.jsonl")).unwrap().len() < 4096);
+    }
+
+    #[test]
+    fn recent_reads_excludes_status_and_refused_while_audit_log_keeps_all_five_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        record_read_with_kind(p, "Local Editor", "agent_access_status", "", Some("status"))
+            .unwrap();
+        record_read_with_kind(
+            p,
+            "Local Editor",
+            "list_meetings",
+            "refused: unknown_tool",
+            Some("refused"),
+        )
+        .unwrap();
+        record_read_with_kind(
+            p,
+            "Local Editor",
+            "get_meeting",
+            "Product sync",
+            Some("notes"),
+        )
+        .unwrap();
+        record_read_with_kind(
+            p,
+            "Local Editor",
+            "live_meeting_transcript",
+            "Live design review",
+            Some("live"),
+        )
+        .unwrap();
+        record_read_with_kind(p, "Local Editor", "list_todos", "todos", Some("todos")).unwrap();
+
+        let reads = recent_reads(p);
+        let raw_lines: Vec<AgentReadEntry> = fs::read_to_string(p.join("agent_reads.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(raw_lines.len(), 5);
+        let stored_kinds: Vec<Option<&str>> = raw_lines.iter().map(|r| r.kind.as_deref()).collect();
+        assert_eq!(
+            stored_kinds,
+            vec![
+                Some("status"),
+                Some("refused"),
+                Some("notes"),
+                Some("live"),
+                Some("todos"),
+            ]
+        );
+        assert_eq!(reads.len(), 3);
+        let visible_kinds: Vec<Option<&str>> = reads.iter().map(|r| r.kind.as_deref()).collect();
+        assert_eq!(
+            visible_kinds,
+            vec![Some("todos"), Some("live"), Some("notes")]
+        );
     }
 
     #[test]
