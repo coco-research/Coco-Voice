@@ -351,7 +351,7 @@ fn ask_user_spec() -> Value {
         "description": "Ask the user a question on the recording pill and return their spoken answer.",
         "inputSchema": {
             "type": "object",
-            "properties": { "question": { "type": "string" }, "queued_follow_up": { "type": "string" } },
+            "properties": { "question": { "type": "string" } },
             "required": ["question"]
         }
     })
@@ -424,13 +424,6 @@ where
     }
     if let Some(err_code) = queue.enqueue(&agent, &clean_q).err() {
         return tool_err(err_code);
-    }
-    if let Some(follow) = args
-        .get("queued_follow_up")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-    {
-        let _ = queue.enqueue(&agent, &sanitize_and_truncate_question(follow));
     }
     let asking_pill = queue.pill_state();
     let spoken = match voice_fn(&agent, &clean_q) {
@@ -844,6 +837,7 @@ mod tests {
             .unwrap();
         assert_eq!(user_props["question"]["type"], json!("string"));
         assert!(!user_props.contains_key("agent_name"));
+        assert!(!user_props.contains_key("queued_follow_up"));
     }
 
     #[test]
@@ -1656,5 +1650,89 @@ mod tests {
         serve_stdio_with_tool_set(Cursor::new(big), &mut out, p, McpToolSet::AskUserOnly).unwrap();
         let rows = parse_lines(out);
         assert_eq!(rows[0]["error"]["code"], json!(-32600));
+    }
+
+    #[test]
+    fn ask_user_ignores_queued_follow_up_and_keeps_queue_empty_across_calls() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let p = dir.path();
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agents_can_ask_enabled":true}}"#,
+        )
+        .unwrap();
+        let mut client = String::from("Local Editor");
+        let mut queue = AgentAskQueue::new("fn");
+        let mut voice =
+            |_agent: &str, q: &str| -> Result<String, &'static str> { Ok(format!("reply:{q}")) };
+
+        let first = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ask_user",
+                "arguments": {
+                    "question": "Which branch?",
+                    "queued_follow_up": "Run tests now?"
+                }
+            }
+        })
+        .to_string();
+        let first_reply: Value = serde_json::from_str(
+            &handle_json_line_with_voice(
+                &first,
+                p,
+                &mut client,
+                &mut queue,
+                McpToolSet::Full,
+                &mut voice,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(first_reply["result"]["isError"], json!(false));
+        let first_body: Value = serde_json::from_str(
+            first_reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(first_body["question"], json!("Which branch?"));
+        assert_eq!(first_body["answer"], json!("reply:Which branch?"));
+        assert!(queue.pending.is_empty());
+
+        let second = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "ask_user",
+                "arguments": { "question": "Deploy now?" }
+            }
+        })
+        .to_string();
+        let second_reply: Value = serde_json::from_str(
+            &handle_json_line_with_voice(
+                &second,
+                p,
+                &mut client,
+                &mut queue,
+                McpToolSet::Full,
+                &mut voice,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(second_reply["result"]["isError"], json!(false));
+        let second_body: Value = serde_json::from_str(
+            second_reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(second_body["question"], json!("Deploy now?"));
+        assert_eq!(second_body["answer"], json!("reply:Deploy now?"));
+        assert!(queue.pending.is_empty());
     }
 }
