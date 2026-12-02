@@ -6,6 +6,13 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.24.0](https://github.com/coco-research/Coco-Voice/compare/v0.23.0...v0.24.0) (2026-12-02)
+
+
+### Added
+
+* **mcp:** add read_ask_meetings live re-check and sanitized agent-ask bridge revocation ([#432](https://github.com/coco-research/Coco-Voice/issues/432)) ([ebe1e66](https://github.com/coco-research/Coco-Voice/commit/ebe1e66a8a53311ea4b6b8689f97a11afcef17d1))
+
 ## [0.23.0](https://github.com/coco-research/Coco-Voice/compare/v0.22.2...v0.23.0) (2026-12-02)
 
 
