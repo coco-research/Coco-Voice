@@ -65,11 +65,28 @@ pub fn socket_path_in(data_dir: &Path) -> PathBuf {
     data_dir.join(SOCKET_FILE_NAME)
 }
 
-/// Sanitize an agent question to single-line plain text and cap it at 300 chars.
+/// Returns true for Unicode format (`Cf`) characters such as bidi overrides
+/// (`U+202A..=U+202E`, `U+2066..=U+2069`) and zero-width marks (`U+200B..=U+200F`,
+/// `U+2060`, `U+FEFF`). Shared by the MCP store and the socket bridge.
+pub fn is_unicode_format_char(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x0890..=0x0891 | 0x08E2
+        | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
+        | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F
+        | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F
+    )
+}
+
+/// Sanitize an agent question to single-line plain text (dropping `Cc` and `Cf` chars)
+/// and cap it at 300 chars.
 pub fn sanitize_and_truncate_question(raw: &str) -> String {
     let mut cleaned = String::with_capacity(raw.len().min(MAX_QUESTION_CHARS + 4));
     let mut prev_space = true;
     for ch in raw.chars() {
+        if is_unicode_format_char(ch) {
+            continue;
+        }
         if ch.is_control() {
             if (ch == '\n' || ch == '\r' || ch == '\t') && !prev_space {
                 cleaned.push(' ');
@@ -97,10 +114,14 @@ pub fn sanitize_and_truncate_question(raw: &str) -> String {
     out
 }
 
+/// Shared agent name filter: drops `Cc`/`Cf`, keeps ASCII graphic characters
+/// and spaces only, and caps at `MAX_AGENT_NAME_CHARS` (64).
 pub fn sanitize_agent_name(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| {
+            !c.is_control() && !is_unicode_format_char(*c) && (c.is_ascii_graphic() || *c == ' ')
+        })
         .collect::<String>()
         .trim()
         .chars()
@@ -464,6 +485,7 @@ impl AgentAskServer {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_loop = Arc::clone(&stop);
         let state_loop = Arc::clone(&state);
+        let dir_loop = data_dir.to_path_buf();
 
         let handle = std::thread::spawn(move || {
             while !stop_loop.load(Ordering::Relaxed) {
@@ -471,8 +493,9 @@ impl AgentAskServer {
                     Ok((stream, _addr)) => {
                         let st = Arc::clone(&state_loop);
                         let cb = Arc::clone(&on_overlay_event);
+                        let dir = dir_loop.clone();
                         std::thread::spawn(move || {
-                            handle_unix_client(stream, st, cb);
+                            handle_unix_client(stream, st, cb, &dir);
                         });
                     }
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
@@ -535,6 +558,7 @@ fn handle_unix_client(
     mut stream: std::os::unix::net::UnixStream,
     state: Arc<Mutex<AgentAskBridgeState>>,
     on_overlay_event: Arc<dyn Fn(AgentAskOverlayEvent) + Send + Sync>,
+    data_dir: &Path,
 ) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -560,8 +584,14 @@ fn handle_unix_client(
         }
     };
 
+    // Re-read settings_store.json on disk before enqueue_at so a stale
+    // in-memory "on" flag cannot outlive an off toggle or symlinked settings file.
+    let disk_override = crate::mcp_store::read_agents_can_ask_disk_override(data_dir);
     let enqueued = {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(disk_enabled) = disk_override {
+            guard.set_enabled(disk_enabled);
+        }
         guard.enqueue_at(&req.agent, &req.question, now_epoch_ms())
     };
 
@@ -917,5 +947,64 @@ mod tests {
             st.current_overlay_event().is_none(),
             "pill overlay event must clear when questions are turned off"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bridge_drops_bidi_zero_width_and_non_ascii_from_agent_name_and_question() {
+        assert_eq!(sanitize_agent_name(&"A".repeat(80)).len(), 64);
+        assert_eq!(sanitize_agent_name("\u{202E}café\u{200B}"), "caf");
+
+        let dir = short_socket_tempdir();
+        let sock_dir = dir.path().join("d");
+        let state = Arc::new(Mutex::new(AgentAskBridgeState::new(true, "fn")));
+        let seen = Arc::new(Mutex::new(Vec::<AgentAskOverlayEvent>::new()));
+        let seen_cb = Arc::clone(&seen);
+        let state_cb = Arc::clone(&state);
+        let _server = AgentAskServer::start(
+            &sock_dir,
+            Arc::clone(&state),
+            Arc::new(move |ev| {
+                seen_cb.lock().unwrap().push(ev);
+                let _ = state_cb.lock().unwrap().answer_active("ok".to_string());
+            }),
+        )
+        .expect("start server");
+
+        let ans = send_question_over_socket(
+            &sock_dir,
+            "Claude\u{202E}Code\u{200B}é",
+            "Deploy\u{202E} now\u{200B}?",
+        )
+        .unwrap();
+        assert_eq!(ans, "ok");
+
+        let events = seen.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].agent_name, "ClaudeCode");
+        assert!(events[0]
+            .agent_name
+            .chars()
+            .all(|c| c.is_ascii_graphic() || c == ' '));
+        assert_eq!(events[0].question, "Deploy now?");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bridge_rereads_settings_store_disk_override_before_enqueue() {
+        let dir = short_socket_tempdir();
+        let sock_dir = dir.path().join("d");
+        fs::create_dir_all(&sock_dir).unwrap();
+        fs::write(
+            sock_dir.join("settings_store.json"),
+            r#"{"settings":{"agents_can_ask_enabled":false}}"#,
+        )
+        .unwrap();
+        let state = Arc::new(Mutex::new(AgentAskBridgeState::new(true, "fn")));
+        let _server = AgentAskServer::start(&sock_dir, Arc::clone(&state), Arc::new(|_| {}))
+            .expect("start server");
+
+        let err = send_question_over_socket(&sock_dir, "Claude Code", "Ship?").unwrap_err();
+        assert_eq!(err, ERR_QUESTIONS_OFF);
     }
 }

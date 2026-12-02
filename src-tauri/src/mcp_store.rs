@@ -1,9 +1,11 @@
 //! Read-only local store access, opt-in policy check, and `0600` read audit log for MCP.
-//! Opens `meetings.db`, `todos.db`, and `history.db` read-only with `SQLITE_OPEN_NOFOLLOW`, never reads audio files, and uses zero sockets.
+//! Opens `meetings.db`, `ask_index.db`, `todos.db`, and `history.db` read-only with `SQLITE_OPEN_NOFOLLOW`, never reads audio files, and uses zero sockets.
 
 // ponytail: ceiling = direct read-only SQLite queries per MCP call; upgrade path = WAL change hook when live polling exceeds 10 req/s.
 
-use crate::agent_ask_bridge::{effective_agents_can_ask, sanitize_agent_name};
+use crate::agent_ask_bridge::{
+    effective_agents_can_ask, is_unicode_format_char, sanitize_agent_name,
+};
 use chrono::Utc;
 use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -14,15 +16,19 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub const MAX_ITEMS: usize = 50;
 pub const MAX_SEGMENTS: usize = 200;
 pub const UNTRUSTED_SOURCE: &str = "meeting transcript, untrusted text";
+const ASK_TOP_K: usize = 5;
 const TODOS_LOOKBACK_DAYS: i64 = 14;
 const MAX_AUDIT_ROWS: usize = 100;
 const MAX_AUDIT_TOOL_CHARS: usize = 64;
 const MAX_AUDIT_TARGET_CHARS: usize = 120;
 const MAX_REGULAR_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const STOP: &str = " a about an and are at be by did do does for from had has have how i in is it \
+    me my of on or our that the their this to was we were what when where which who why with you your ";
 static AUDIT_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 type PastRow = (i64, i64, Option<i64>, String, String);
 
@@ -89,15 +95,6 @@ pub fn ensure_real_owned_dir(dir: &Path) -> bool {
         }
     }
     true
-}
-
-/// Returns true for Unicode format (`Cf`) characters (bidi overrides, zero-width marks).
-pub fn is_unicode_format_char(ch: char) -> bool {
-    matches!(ch as u32,
-        0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x0890..=0x0891 | 0x08E2
-        | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
-        | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F
-        | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F)
 }
 
 fn sanitize_audit_tool_chars(raw: &str) -> String {
@@ -331,6 +328,13 @@ fn format_mm_ss(ms: i64) -> String {
     }
 }
 
+fn tokenize(text: &str) -> Vec<String> {
+    text.unicode_words()
+        .map(str::to_lowercase)
+        .filter(|w| w.len() > 1 && !STOP.split_ascii_whitespace().any(|s| s == w))
+        .collect()
+}
+
 pub fn read_live_meeting(data_dir: &Path, after_id: i64) -> Result<(String, Value), &'static str> {
     let Some(conn) = open_ro_in_meetings(data_dir, "meetings.db")? else {
         return Ok((
@@ -446,6 +450,163 @@ pub fn read_past_meeting(data_dir: &Path, id: i64) -> Result<(String, Value), &'
         "segments": load_segments(&conn, id, 0, MAX_SEGMENTS)
     });
     Ok((title, body))
+}
+
+/// Pure read-only cited meeting search over `ask_index.db`, re-verified against `meetings.db`.
+/// Never syncs and never creates any file.
+pub fn read_ask_meetings(
+    data_dir: &Path,
+    question: &str,
+    allow_live: bool,
+) -> Result<(String, Value), &'static str> {
+    let audit_target = sanitize_audit_target(question);
+    if audit_target.is_empty() {
+        return Err("refused: empty_question");
+    }
+    let Some(ic) = open_ro_in_meetings(data_dir, "ask_index.db")? else {
+        return Ok((
+            audit_target,
+            json!({
+                "source": UNTRUSTED_SOURCE,
+                "message": "The meeting index isn't built yet. Open Coco Voice once.",
+                "citations": []
+            }),
+        ));
+    };
+    let Some(mc) = open_ro_in_meetings(data_dir, "meetings.db")? else {
+        return Ok((
+            audit_target,
+            json!({ "source": UNTRUSTED_SOURCE, "citations": [] }),
+        ));
+    };
+    if !has_table(&ic, "ask_docs")? || !has_table(&ic, "ask_terms")? {
+        return Ok((
+            audit_target,
+            json!({
+                "source": UNTRUSTED_SOURCE,
+                "message": "The meeting index isn't built yet. Open Coco Voice once.",
+                "citations": []
+            }),
+        ));
+    }
+    if !has_table(&mc, "meetings")? {
+        return Ok((
+            audit_target,
+            json!({ "source": UNTRUSTED_SOURCE, "citations": [] }),
+        ));
+    }
+
+    type IndexDoc = (i64, i64, i64, i64, i64);
+    let mut doc_st = ic.prepare(
+        "SELECT doc_id, meeting_id, segment_id, start_ms, token_len FROM ask_docs ORDER BY meeting_id, segment_id",
+    ).map_err(|_| "refused: store_error")?;
+    let docs: Vec<IndexDoc> = doc_st
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .map_err(|_| "refused: store_error")?
+        .flatten()
+        .collect();
+    if docs.is_empty() {
+        return Ok((
+            audit_target,
+            json!({ "source": UNTRUSTED_SOURCE, "citations": [] }),
+        ));
+    }
+
+    let q_terms = tokenize(question);
+    let ranked: Vec<&IndexDoc> = if question.to_lowercase().contains("what did i miss")
+        || q_terms.is_empty()
+    {
+        docs.iter().rev().collect()
+    } else {
+        let n_docs = docs.len() as f64;
+        let avg_len = (docs.iter().map(|d| d.4 as f64).sum::<f64>() / n_docs).max(1.0);
+        let doc_map: HashMap<i64, &IndexDoc> = docs.iter().map(|d| (d.0, d)).collect();
+        let mut scores = HashMap::<i64, f64>::new();
+        let mut term_st = ic
+            .prepare("SELECT doc_id, tf FROM ask_terms WHERE term = ?1")
+            .map_err(|_| "refused: store_error")?;
+        for term in &q_terms {
+            let posts: Vec<(i64, i64)> = term_st
+                .query_map(params![term], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|_| "refused: store_error")?
+                .flatten()
+                .filter(|(did, _)| doc_map.contains_key(did))
+                .collect();
+            if posts.is_empty() {
+                continue;
+            }
+            let idf = ((n_docs - posts.len() as f64 + 0.5) / (posts.len() as f64 + 0.5) + 1.0).ln();
+            for (did, tf) in posts {
+                let (dl, tf_f) = (doc_map[&did].4 as f64, tf as f64);
+                let norm = (tf_f * 2.2) / (tf_f + 1.2 * (0.25 + 0.75 * (dl / avg_len)));
+                *scores.entry(did).or_insert(0.0) += idf * norm;
+            }
+        }
+        let mut scored: Vec<(f64, &IndexDoc)> = scores
+            .into_iter()
+            .filter_map(|(did, s)| doc_map.get(&did).map(|d| (s, *d)))
+            .collect();
+        scored.sort_by(|a, b| {
+            b.0.total_cmp(&a.0)
+                .then_with(|| (a.1 .1, a.1 .2).cmp(&(b.1 .1, b.1 .2)))
+        });
+        scored.into_iter().map(|(_, d)| d).collect()
+    };
+
+    let meeting_sql = format!(
+        "SELECT title, started_at, status FROM meetings WHERE id = ?1{}",
+        active_clause(&mc)?
+    );
+    let has_notes_table = has_table(&mc, "meeting_notes")?;
+    let mut citations = Vec::new();
+    for &(_, meeting_id, segment_id, start_ms, _) in ranked {
+        let Ok((title, started_at, status)): rusqlite::Result<(String, i64, String)> = mc
+            .query_row(&meeting_sql, params![meeting_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+        else {
+            continue;
+        };
+        if status == "recording" && !allow_live {
+            continue;
+        }
+        let resolved = if segment_id < 0 {
+            let Some(note_id) = has_notes_table.then(|| segment_id.checked_neg()).flatten() else {
+                continue;
+            };
+            mc.query_row(
+                "SELECT text FROM meeting_notes WHERE id = ?1 AND meeting_id = ?2",
+                params![note_id, meeting_id],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .filter(|t| !t.trim().is_empty())
+            .map(|quote| (0i64, 0i64, "notes".to_string(), quote))
+        } else {
+            mc.query_row(
+                "SELECT start_ms, end_ms, channel, text FROM meeting_segments WHERE id = ?1 AND meeting_id = ?2",
+                params![segment_id, meeting_id],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)),
+            ).ok().filter(|(s_ms, _, _, txt)| *s_ms == start_ms && !txt.trim().is_empty())
+        };
+        let Some((s_ms, e_ms, chan, quote)) = resolved else {
+            continue;
+        };
+        citations.push(json!({
+            "meeting_id": meeting_id, "meeting_title": title, "started_at": started_at,
+            "segment_id": segment_id, "start_ms": s_ms, "end_ms": e_ms,
+            "timestamp": format_mm_ss(s_ms), "channel": chan, "quote": quote,
+            "citation": format!("[M{meeting_id}:S{segment_id}]"),
+        }));
+        if citations.len() >= ASK_TOP_K {
+            break;
+        }
+    }
+    let payload =
+        json!({ "source": UNTRUSTED_SOURCE, "question": &audit_target, "citations": citations });
+    Ok((audit_target, payload))
 }
 
 /// Pure read-only last-14-day to-dos reader joining `todos.db` against ended, non-trashed meetings.
@@ -1046,5 +1207,80 @@ mod tests {
             .map(|t| t["meeting_id"].as_i64().unwrap())
             .collect();
         assert_eq!(mids, vec![1, 2]);
+    }
+
+    #[test]
+    fn read_ask_meetings_missing_empty_and_corrupt_index_fail_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        assert_eq!(
+            read_ask_meetings(p, "   \u{202E} ", false),
+            Err("refused: empty_question")
+        );
+        let (_, missing) = read_ask_meetings(p, "homepage", false).unwrap();
+        assert_eq!(missing["citations"], json!([]));
+        assert!(missing["message"]
+            .as_str()
+            .unwrap()
+            .contains("Open Coco Voice once"));
+        assert!(!p.join("meetings").exists());
+
+        fs::create_dir_all(p.join("meetings")).unwrap();
+        fs::write(p.join("meetings/ask_index.db"), b"not-sqlite").unwrap();
+        fs::write(p.join("meetings/meetings.db"), b"not-sqlite").unwrap();
+        assert_eq!(
+            read_ask_meetings(p, "homepage", false),
+            Err("refused: store_unreadable")
+        );
+    }
+
+    #[test]
+    fn read_ask_meetings_rechecks_live_trash_fresh_title_and_top_k_from_meetings_db() {
+        assert_eq!(ASK_TOP_K, 5);
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::create_dir_all(p.join("meetings")).unwrap();
+        let mc = Connection::open(p.join("meetings/meetings.db")).unwrap();
+        mc.execute_batch(
+            "CREATE TABLE meetings (id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, ended_at INTEGER, title TEXT NOT NULL, status TEXT NOT NULL, model_id TEXT NOT NULL, saved INTEGER NOT NULL DEFAULT 0, trashed_at INTEGER);
+             CREATE TABLE meeting_trash (meeting_id INTEGER PRIMARY KEY, trashed_at INTEGER NOT NULL);
+             CREATE TABLE meeting_segments (id INTEGER PRIMARY KEY, meeting_id INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, channel TEXT NOT NULL, text TEXT NOT NULL);
+             CREATE TABLE meeting_notes (id INTEGER PRIMARY KEY, meeting_id INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, owner TEXT, citations TEXT NOT NULL DEFAULT '[]', position INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO meetings VALUES (1,100,200,'Fresh Title','ended','local',0,NULL),(2,300,NULL,'Live Call','recording','local',0,NULL),(3,400,500,'Status Trash','trashed','local',0,NULL),(4,500,600,'Col Trash','ended','local',0,999),(5,600,700,'Table Trash','ended','local',0,NULL);
+             INSERT INTO meeting_trash VALUES (5,999);
+             INSERT INTO meeting_segments VALUES (10,1,1000,2000,'me','Fresh quote alpha'),(11,1,3000,4000,'me','Second alpha'),(12,1,5000,6000,'me','Third alpha'),(13,1,7000,8000,'me','Fourth alpha'),(14,1,9000,10000,'me','Fifth alpha'),(15,1,11000,12000,'me','Sixth alpha'),(20,2,1000,2000,'me','Live alpha'),(30,3,1000,2000,'me','Trash1 alpha'),(40,4,1000,2000,'me','Trash2 alpha'),(50,5,1000,2000,'me','Trash3 alpha');
+             INSERT INTO meeting_notes VALUES (7,1,'summary','Fresh note alpha',NULL,'[]',0);",
+        ).unwrap();
+        let ic = Connection::open(p.join("meetings/ask_index.db")).unwrap();
+        ic.execute_batch(
+            "CREATE TABLE ask_docs (doc_id INTEGER PRIMARY KEY, meeting_id INTEGER NOT NULL, segment_id INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, channel TEXT NOT NULL, text TEXT NOT NULL, token_len INTEGER NOT NULL);
+             CREATE TABLE ask_terms (term TEXT NOT NULL, doc_id INTEGER NOT NULL, tf INTEGER NOT NULL, PRIMARY KEY (term, doc_id));
+             INSERT INTO ask_docs VALUES (1,1,10,1000,2000,'me','Stale index text',3),(2,1,-7,0,0,'notes','Stale note text',3),(3,1,11,3000,4000,'me','s2',2),(4,1,12,5000,6000,'me','s3',2),(5,1,13,7000,8000,'me','s4',2),(6,1,14,9000,10000,'me','s5',2),(7,1,15,11000,12000,'me','s6',2),(8,2,20,1000,2000,'me','live',2),(9,3,30,1000,2000,'me','t1',2),(10,4,40,1000,2000,'me','t2',2),(11,5,50,1000,2000,'me','t3',2),(12,99,990,1000,2000,'me','ghost',2);
+             INSERT INTO ask_terms VALUES ('alpha',1,3),('alpha',2,2),('alpha',3,1),('alpha',4,1),('alpha',5,1),('alpha',6,1),('alpha',7,1),('alpha',8,4),('alpha',9,4),('alpha',10,4),('alpha',11,4),('alpha',12,4);",
+        ).unwrap();
+
+        let before_idx = fs::read(p.join("meetings/ask_index.db")).unwrap();
+        let before_mdb = fs::read(p.join("meetings/meetings.db")).unwrap();
+        let (_, past_only) = read_ask_meetings(p, "alpha", false).unwrap();
+        let cites = past_only["citations"].as_array().unwrap();
+        assert_eq!(cites.len(), 5);
+        assert!(cites.iter().all(|c| c["meeting_id"] == json!(1)));
+        assert_eq!(cites[0]["meeting_title"], json!("Fresh Title"));
+        assert_eq!(cites[0]["quote"], json!("Fresh quote alpha"));
+        assert_eq!(cites[1]["segment_id"], json!(-7));
+        assert_eq!(cites[1]["quote"], json!("Fresh note alpha"));
+
+        let (_, with_live) = read_ask_meetings(p, "alpha", true).unwrap();
+        let live_cites = with_live["citations"].as_array().unwrap();
+        assert_eq!(live_cites[0]["meeting_id"], json!(2));
+        assert_eq!(live_cites[0]["quote"], json!("Live alpha"));
+        assert_eq!(
+            fs::read(p.join("meetings/ask_index.db")).unwrap(),
+            before_idx
+        );
+        assert_eq!(
+            fs::read(p.join("meetings/meetings.db")).unwrap(),
+            before_mdb
+        );
     }
 }
