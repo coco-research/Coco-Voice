@@ -759,6 +759,7 @@
       "title": "Los agentes pueden preguntarte",
       "label": "Permitir que agentes locales te pregunten por voz",
       "description": "Al activarlo, los agentes locales en este Mac pueden mostrar una pregunta breve en la píldora para que respondas con tu voz.",
+      "descriptionWithMeetings": "Al activarlo, los agentes locales en este Mac pueden mostrar una pregunta breve en la píldora para que respondas con tu voz. Para que también puedan leer tus reuniones, activa Reuniones → Acceso para agentes.",
       "offByDefault": "Desactivado por defecto · Permanece en este Mac",
       "connectLabel": "Comando stdio local para tu agente",
       "copyCommand": "Copiar"
@@ -935,6 +936,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",

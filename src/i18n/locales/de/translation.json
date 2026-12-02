@@ -759,6 +759,7 @@
       "title": "Agenten können dich fragen",
       "label": "Lokalen Agenten erlauben, Fragen per Sprache zu stellen",
       "description": "Wenn aktiviert, können lokale Coding-Agenten auf diesem Mac eine kurze Frage in der Pille anzeigen, die Sie per Sprache beantworten.",
+      "descriptionWithMeetings": "Wenn aktiviert, können lokale Coding-Agenten auf diesem Mac eine kurze Frage in der Pille anzeigen, die Sie per Sprache beantworten. Damit sie auch Ihre Meetings lesen können, aktivieren Sie Meetings → Agentenzugriff.",
       "offByDefault": "Standardmäßig aus · Bleibt auf diesem Mac",
       "connectLabel": "Lokaler stdio-Befehl für Ihren Agenten",
       "copyCommand": "Kopieren"
@@ -935,6 +936,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",

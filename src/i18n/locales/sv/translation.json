@@ -759,6 +759,7 @@
       "title": "Agenter kan fråga dig",
       "label": "Låt lokala agenter ställa en fråga med rösten",
       "description": "När på kan lokala agenter på denna Mac visa en kort fråga i pillret så att du kan svara med rösten.",
+      "descriptionWithMeetings": "När på kan lokala agenter på denna Mac visa en kort fråga i pillret så att du kan svara med rösten. För att låta dem läsa dina möten också, slå på Möten → Agentåtkomst.",
       "offByDefault": "Av som standard · Stannar på denna Mac",
       "connectLabel": "Lokalt stdio-kommando för din agent",
       "copyCommand": "Kopiera"
@@ -935,6 +936,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",

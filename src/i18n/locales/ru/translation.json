@@ -759,6 +759,7 @@
       "title": "Агенты могут спрашивать вас",
       "label": "Разрешить локальным агентам задавать вопросы голосом",
       "description": "Если включить, локальные агенты на этом Mac смогут показывать короткий вопрос в пилюле для голосового ответа.",
+      "descriptionWithMeetings": "Если включить, локальные агенты на этом Mac смогут показывать короткий вопрос в пилюле для голосового ответа. Чтобы разрешить им читать и ваши встречи, включите Встречи → Доступ агента.",
       "offByDefault": "По умолчанию выкл. · Остаётся на этом Mac",
       "connectLabel": "Локальная команда stdio для вашего агента",
       "copyCommand": "Копировать"
@@ -935,6 +936,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",

@@ -759,6 +759,7 @@
       "title": "סוכנים יכולים לשאול אותך",
       "label": "אפשר לסוכנים מקומיים לשאול אותך בקול",
       "description": "כשהאפשרות פעילה, סוכנים מקומיים ב-Mac זה יכולים להציג שאלה קצרה בכמוסה כדי שתענה בקול.",
+      "descriptionWithMeetings": "כשהאפשרות פעילה, סוכנים מקומיים ב-Mac זה יכולים להציג שאלה קצרה בכמוסה כדי שתענה בקול. כדי לאפשר להם לקרוא גם את הפגישות שלך, הפעל פגישות ← גישת סוכן.",
       "offByDefault": "כבוי כברירת מחדל · נשאר ב-Mac זה",
       "connectLabel": "פקודת stdio מקומית לסוכן שלך",
       "copyCommand": "העתק"
@@ -935,6 +936,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
