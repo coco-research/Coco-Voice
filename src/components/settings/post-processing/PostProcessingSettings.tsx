@@ -18,6 +18,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { Alert } from "../../ui/Alert";
 import {
   Dropdown,
+  PageContainer,
   SettingContainer,
   SettingsGroup,
   Textarea,
@@ -808,7 +809,7 @@ export const PostProcessingSettings: React.FC = () => {
     getSetting("iterative_correction_enabled") || false;
 
   return (
-    <div className="max-w-3xl w-full mx-auto space-y-6">
+    <PageContainer className="space-y-6">
       <CleanupBanner />
 
       <SettingsGroup title={t("sidebar.postProcessing")}>
@@ -845,7 +846,7 @@ export const PostProcessingSettings: React.FC = () => {
           <PostProcessingSettingsPrompts />
         </SettingsGroup>
       </div>
-    </div>
+    </PageContainer>
   );
 };
 
@@ -1114,7 +1115,7 @@ export const WordsAndCleanupV022: React.FC<{
   };
 
   return (
-    <div data-route-domain="voice" className="max-w-4xl w-full mx-auto">
+    <PageContainer data-route-domain="voice">
       {/* Scene 06 (p-words): Two-column Words and clean-up */}
       <div
         data-testid="words-and-cleanup-v022"
@@ -1580,6 +1581,6 @@ export const WordsAndCleanupV022: React.FC<{
           <PostProcessingSettings />
         </section>
       </div>
-    </div>
+    </PageContainer>
   );
 };

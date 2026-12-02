@@ -10,6 +10,7 @@ import {
   formatDurationMinutes,
   formatMeetingDateAndDuration,
 } from "./MeetingsList";
+import { PageContainer } from "../ui";
 
 const DOT_FILLED = "●";
 const DOT_OPEN = "○";
@@ -190,9 +191,9 @@ export const FoldersAndTemplatesSection: React.FC<
   };
 
   return (
-    <div
+    <PageContainer
       data-testid="frame-11-folders-templates"
-      className="max-w-3xl w-full mx-auto space-y-4"
+      className="space-y-4"
     >
       <div>
         <p className={EYEBROW}>{t("meetings.sidebar")}</p>
@@ -554,7 +555,7 @@ export const FoldersAndTemplatesSection: React.FC<
           </section>
         </div>
       ) : null}
-    </div>
+    </PageContainer>
   );
 };
 
