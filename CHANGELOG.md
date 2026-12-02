@@ -6,6 +6,14 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.25.1](https://github.com/coco-research/Coco-Voice/compare/v0.25.0...v0.25.1) (2026-12-02)
+
+
+### Fixed
+
+* **mcp:** drop unused queued_follow_up from ask_user so replies stay aligned with questions ([#439](https://github.com/coco-research/Coco-Voice/issues/439)) ([714427f](https://github.com/coco-research/Coco-Voice/commit/714427ffbec241726c1347d0b1adabde596ce15c))
+* **meetings:** bring back the Agent access page so agents can read meetings ([#441](https://github.com/coco-research/Coco-Voice/issues/441)) ([a91810f](https://github.com/coco-research/Coco-Voice/commit/a91810f403446f4316180549d43ca833d001fc94))
+
 ## [0.25.0](https://github.com/coco-research/Coco-Voice/compare/v0.24.0...v0.25.0) (2026-12-02)
 
 
