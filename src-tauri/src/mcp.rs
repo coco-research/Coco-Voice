@@ -120,6 +120,36 @@ pub fn resolve_data_dir(override_dir: Option<&Path>) -> Option<PathBuf> {
 }
 
 pub const MEETINGS_NOT_IN_BUILD_MSG: &str = "Meetings aren't in this build.";
+pub const AGENT_ACCESS_WHERE: &str = "Meetings → Agent access";
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SwitchRefusal {
+    AgentAccess,
+    LiveAccess,
+    PastAccess,
+    TodosAccess,
+    AgentsCanAsk,
+}
+
+pub(crate) const fn switch_refusal(which: SwitchRefusal) -> &'static str {
+    match which {
+        SwitchRefusal::AgentAccess => {
+            "refused: agent_access_disabled. Agent access is off. Turn it on in Coco Voice: Meetings → Agent access."
+        }
+        SwitchRefusal::LiveAccess => {
+            "refused: live_access_disabled. Reading the meeting happening now is off. Turn on \"The meeting happening now\" in Meetings → Agent access."
+        }
+        SwitchRefusal::PastAccess => {
+            "refused: past_access_disabled. Reading past meetings is off. Turn on \"Past meetings\" in Meetings → Agent access."
+        }
+        SwitchRefusal::TodosAccess => {
+            "refused: todos_access_disabled. Reading to-dos is off. Turn on \"To-dos\" in Meetings → Agent access."
+        }
+        SwitchRefusal::AgentsCanAsk => {
+            "refused: agents_can_ask_disabled. Agents can ask you is off. Turn it on in Coco Voice: Settings → More settings."
+        }
+    }
+}
 
 pub fn default_cli_tool_set() -> McpToolSet {
     #[cfg(feature = "meetings")]
@@ -132,7 +162,7 @@ pub fn default_cli_tool_set() -> McpToolSet {
     }
 }
 
-/// Entry point for `coco-voice mcp` (all 6 tools in meetings builds; `ask_user` otherwise).
+/// Entry point for `coco-voice mcp` (all 7 tools in meetings builds; `ask_user` otherwise).
 pub fn run_cli() -> i32 {
     run_cli_with_tool_set(default_cli_tool_set())
 }
@@ -392,6 +422,11 @@ fn tool_specs_for(tool_set: McpToolSet) -> Vec<Value> {
                 None,
             ),
             ask_user_spec(),
+            readonly_spec(
+                "agent_access_status",
+                "Read the current agent access switches.",
+                None,
+            ),
         ],
     }
 }
@@ -408,7 +443,7 @@ where
     F: FnMut(&str, &str) -> Result<String, E>,
 {
     if !read_agents_can_ask_disk_override(data_dir).unwrap_or(false) {
-        return tool_err("refused: agents_can_ask_disabled");
+        return tool_err(switch_refusal(SwitchRefusal::AgentsCanAsk));
     }
     queue.shortcut_hint = AgentsCanAskPolicy::load(data_dir).shortcut_hint;
     let agent = sanitize_agent_name(client);
@@ -463,7 +498,8 @@ where
     }
     if tool_set == McpToolSet::AskUserOnly && name != "ask_user" {
         let audit_tool = match name {
-            "live_meeting_transcript"
+            "agent_access_status"
+            | "live_meeting_transcript"
             | "list_meetings"
             | "get_meeting"
             | "ask_meetings"
@@ -485,24 +521,33 @@ where
     if name == "ask_user" {
         // ask_user is gated solely by agents_can_ask_enabled, independent of agent_access_enabled.
         if !read_agents_can_ask_disk_override(data_dir).unwrap_or(false) {
-            return tool_err("refused: agents_can_ask_disabled");
+            return tool_err(switch_refusal(SwitchRefusal::AgentsCanAsk));
         }
         return run_ask_user_tool(data_dir, client, queue, args, voice_fn);
     }
+    if name == "agent_access_status" {
+        let payload = read_agent_access_status(data_dir);
+        if let Err(err) = record_read_with_kind(data_dir, client, name, "", Some("status")) {
+            log::warn!("mcp: failed to record audit entry for '{name}': {err}");
+            return tool_err("refused: audit_log_failed");
+        }
+        let text = serialize_bounded_payload(payload);
+        return json!({ "content": [{ "type": "text", "text": text }], "isError": false });
+    }
     let policy = AgentAccessPolicy::load(data_dir);
     if !policy.enabled {
-        return tool_err("refused: agent_access_disabled");
+        return tool_err(switch_refusal(SwitchRefusal::AgentAccess));
     }
     let int_arg = |k: &str| args.get(k).and_then(Value::as_i64);
     let str_arg = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     let res: Result<(String, &'static str, Value), &'static str> = match name {
-        "live_meeting_transcript" if !policy.live => Err("refused: live_access_disabled"),
+        "live_meeting_transcript" if !policy.live => Err(switch_refusal(SwitchRefusal::LiveAccess)),
         "live_meeting_transcript" => {
             read_live_meeting(data_dir, int_arg("after_segment_id").unwrap_or(0))
                 .map(|(target, payload)| (target, "live", payload))
         }
         "list_meetings" | "get_meeting" | "ask_meetings" if !policy.past => {
-            Err("refused: past_access_disabled")
+            Err(switch_refusal(SwitchRefusal::PastAccess))
         }
         "list_meetings" => read_past_list(data_dir, str_arg("query"))
             .map(|(target, payload)| (target, "list", payload)),
@@ -517,7 +562,7 @@ where
             }),
         "ask_meetings" => read_ask_meetings(data_dir, str_arg("question"), policy.live)
             .map(|(target, payload)| (target, "ask_meetings", payload)),
-        "list_todos" if !policy.todos => Err("refused: todos_access_disabled"),
+        "list_todos" if !policy.todos => Err(switch_refusal(SwitchRefusal::TodosAccess)),
         "list_todos" => read_todos(data_dir).map(|(target, payload)| (target, "todos", payload)),
         _ => Err("refused: unknown_tool"),
     };
@@ -693,7 +738,7 @@ mod tests {
             .collect();
         assert_eq!(
             names.join(","),
-            "live_meeting_transcript,list_meetings,get_meeting,ask_meetings,list_todos,ask_user"
+            "live_meeting_transcript,list_meetings,get_meeting,ask_meetings,list_todos,ask_user,agent_access_status"
         );
         assert!(names
             .iter()
@@ -703,7 +748,11 @@ mod tests {
             .iter()
             .all(|k| !prod.contains(k)));
         for tool in &names {
-            assert!(is_err(tool, json!({"meeting_id": 1})), "{tool}");
+            if *tool == "agent_access_status" {
+                assert!(!is_err(tool, json!({})), "{tool}");
+            } else {
+                assert!(is_err(tool, json!({"meeting_id": 1})), "{tool}");
+            }
         }
         assert!(recent_reads(p).is_empty());
 
@@ -832,6 +881,12 @@ mod tests {
             .as_object()
             .unwrap()
             .is_empty());
+        let status_spec = by_name("agent_access_status");
+        assert_eq!(status_spec["annotations"], json!({ "readOnlyHint": true }));
+        assert!(status_spec["inputSchema"]["properties"]
+            .as_object()
+            .unwrap()
+            .is_empty());
         let user_props = by_name("ask_user")["inputSchema"]["properties"]
             .as_object()
             .unwrap();
@@ -890,28 +945,35 @@ mod tests {
         );
         assert_eq!(replies[4]["result"]["isError"], json!(false));
         let reads = recent_reads(p);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].tool.as_str(), "ask_user");
+        let audit = load_audit_rows(p);
         assert_eq!(
             (
-                reads[0].tool.as_str(),
-                reads[1].tool.as_str(),
-                reads[2].tool.as_str()
+                audit[0].tool.as_str(),
+                audit[1].tool.as_str(),
+                audit[2].tool.as_str()
             ),
             ("ask_user", "unknown_tool", "list_meetings")
         );
 
         let ask = |id, n, a: Value| call(p, id, "tools/call", json!({"name": n, "arguments": a}));
-        assert_eq!(
-            ask(6, "ask_meetings", json!({"question":"What?"}))["result"]["content"][0]["text"],
-            json!("refused: agent_access_disabled")
+        assert!(
+            ask(6, "ask_meetings", json!({"question":"What?"}))["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("refused: agent_access_disabled")
         );
         fs::write(
             p.join("settings_store.json"),
             r#"{"settings":{"agent_access_enabled":true}}"#,
         )
         .unwrap();
-        assert_eq!(
-            ask(7, "list_todos", json!({}))["result"]["content"][0]["text"],
-            json!("refused: todos_access_disabled")
+        assert!(
+            ask(7, "list_todos", json!({}))["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("refused: todos_access_disabled")
         );
         assert_eq!(
             ask(8, "ask_meetings", json!({"question":"What?"}))["result"]["isError"],
@@ -1140,10 +1202,13 @@ mod tests {
                     r.len(),
                     r[0]["result"]["isError"].clone(),
                     r[1]["result"]["isError"].clone(),
-                    r[1]["result"]["content"][0]["text"].clone()
                 ),
-                (2, json!(false), json!(true), json!(err))
+                (2, json!(false), json!(true))
             );
+            assert!(r[1]["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with(err));
         }
     }
 
@@ -1526,13 +1591,14 @@ mod tests {
             audit_len < 4096,
             "agent_reads.jsonl must stay < 4 KiB, got {audit_len} bytes"
         );
-        let rows = recent_reads(p);
+        let rows = load_audit_rows(p);
         assert_eq!(rows.len(), 6);
         for row in &rows[..5] {
             assert_eq!(row.tool, "unknown_tool");
             assert!(!row.tool.contains('\u{202E}') && !row.target.contains('\u{202E}'));
         }
         assert_eq!(rows[5].target, "Product sync");
+        assert_eq!(recent_reads(p).len(), 1);
     }
 
     #[test]
@@ -1734,5 +1800,299 @@ mod tests {
         assert_eq!(second_body["question"], json!("Deploy now?"));
         assert_eq!(second_body["answer"], json!("reply:Deploy now?"));
         assert!(queue.pending.is_empty());
+    }
+
+    #[test]
+    fn every_switch_refusal_path_starts_with_code_and_matches_en_translation_labels() {
+        let en_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/i18n/locales/en/translation.json");
+        let en: Value = serde_json::from_str(&fs::read_to_string(&en_path).unwrap()).unwrap();
+        let label = |ptr: &str| {
+            en.pointer(ptr)
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| panic!("missing en translation key {ptr}"))
+        };
+        let meetings_nav = label("/meetings/sidebar");
+        let agent_access_nav = label("/sidebar/agentAccess");
+        let live_label = label("/meetings/agent/liveMeetingLabel");
+        let past_label = label("/meetings/agent/pastMeetingsLabel");
+        let todos_label = label("/meetings/agent/todosLabel");
+        let agents_can_ask_label = label("/settings/agentsCanAsk/title");
+        let settings_nav = label("/sidebar/settings");
+        let more_settings_heading = label("/v022/settings/moreSettingsHeading");
+
+        let agent_screen = format!("{meetings_nav} → {agent_access_nav}");
+        let more_settings_screen = format!("{settings_nav} → {more_settings_heading}");
+        assert_eq!(AGENT_ACCESS_WHERE, agent_screen);
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        let sf = p.join("settings_store.json");
+        let err_txt = |tool_set: McpToolSet, tool: &str, args: Value| -> String {
+            let replies = run_stream(
+                p,
+                tool_set,
+                &[json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": { "name": tool, "arguments": args }
+                })],
+            );
+            assert_eq!(replies[0]["result"]["isError"], json!(true), "{tool}");
+            replies[0]["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+
+        // 1. Master switch off -> agent_access_disabled across every meeting tool.
+        fs::write(
+            &sf,
+            r#"{"settings":{"agent_access_enabled":false,"agents_can_ask_enabled":false}}"#,
+        )
+        .unwrap();
+        for (tool, args) in [
+            ("live_meeting_transcript", json!({})),
+            ("list_meetings", json!({})),
+            ("get_meeting", json!({"meeting_id": 1})),
+            ("ask_meetings", json!({"question": "roadmap"})),
+            ("list_todos", json!({})),
+        ] {
+            let msg = err_txt(McpToolSet::Full, tool, args);
+            assert!(msg.starts_with("refused: agent_access_disabled."), "{msg}");
+            assert!(msg.contains(agent_access_nav) && msg.contains(&agent_screen));
+            assert_eq!(
+                msg,
+                "refused: agent_access_disabled. Agent access is off. Turn it on in Coco Voice: Meetings → Agent access."
+            );
+        }
+
+        // 2. Agents can ask off -> agents_can_ask_disabled across Full, AskUserOnly, and run_ask_user_tool.
+        for ts in [McpToolSet::Full, McpToolSet::AskUserOnly] {
+            let msg = err_txt(ts, "ask_user", json!({"question": "Proceed?"}));
+            assert!(
+                msg.starts_with("refused: agents_can_ask_disabled."),
+                "{msg}"
+            );
+            assert!(msg.contains(agents_can_ask_label) && msg.contains(&more_settings_screen));
+            assert_eq!(
+                msg,
+                "refused: agents_can_ask_disabled. Agents can ask you is off. Turn it on in Coco Voice: Settings → More settings."
+            );
+        }
+        let mut q = AgentAskQueue::new("fn");
+        let direct = run_ask_user_tool(
+            p,
+            "Local Agent",
+            &mut q,
+            &json!({"question": "Proceed?"}),
+            &mut |_, _| Ok::<_, &'static str>("yes".to_string()),
+        );
+        assert_eq!(direct["isError"], json!(true));
+        assert_eq!(
+            direct["content"][0]["text"],
+            json!(switch_refusal(SwitchRefusal::AgentsCanAsk))
+        );
+
+        // 3. Master on, individual scopes off -> live, past (all 3 tools), and todos refusals.
+        fs::write(
+            &sf,
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_live":false,"agent_access_past":false,"agent_access_todos":false}}"#,
+        )
+        .unwrap();
+
+        let live_msg = err_txt(McpToolSet::Full, "live_meeting_transcript", json!({}));
+        assert!(live_msg.starts_with("refused: live_access_disabled."));
+        assert!(
+            live_msg.contains(&format!("\"{live_label}\"")) && live_msg.contains(&agent_screen)
+        );
+        assert_eq!(
+            live_msg,
+            "refused: live_access_disabled. Reading the meeting happening now is off. Turn on \"The meeting happening now\" in Meetings → Agent access."
+        );
+
+        for (tool, args) in [
+            ("list_meetings", json!({})),
+            ("get_meeting", json!({"meeting_id": 1})),
+            ("ask_meetings", json!({"question": "roadmap"})),
+        ] {
+            let past_msg = err_txt(McpToolSet::Full, tool, args);
+            assert!(past_msg.starts_with("refused: past_access_disabled."));
+            assert!(
+                past_msg.contains(&format!("\"{past_label}\"")) && past_msg.contains(&agent_screen)
+            );
+            assert_eq!(
+                past_msg,
+                "refused: past_access_disabled. Reading past meetings is off. Turn on \"Past meetings\" in Meetings → Agent access."
+            );
+        }
+
+        let todos_msg = err_txt(McpToolSet::Full, "list_todos", json!({}));
+        assert!(todos_msg.starts_with("refused: todos_access_disabled."));
+        assert!(
+            todos_msg.contains(&format!("\"{todos_label}\"")) && todos_msg.contains(&agent_screen)
+        );
+        assert_eq!(
+            todos_msg,
+            "refused: todos_access_disabled. Reading to-dos is off. Turn on \"To-dos\" in Meetings → Agent access."
+        );
+    }
+
+    #[test]
+    fn agent_access_status_is_full_only_ungated_reads_no_db_audits_and_reloads_live() {
+        let full_names: Vec<String> = tool_specs_for(McpToolSet::Full)
+            .into_iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect();
+        assert!(full_names.iter().any(|n| n == "agent_access_status"));
+        let ask_only_names: Vec<String> = tool_specs_for(McpToolSet::AskUserOnly)
+            .into_iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(ask_only_names, vec!["ask_user".to_string()]);
+
+        // Default with no settings_store.json: AgentAccessPolicy::load raw defaults, no DB created.
+        let def_dir = tempfile::tempdir().unwrap();
+        let dp = def_dir.path();
+        let def_res = call(
+            dp,
+            1,
+            "tools/call",
+            json!({"name": "agent_access_status", "arguments": {}}),
+        );
+        assert_eq!(def_res["result"]["isError"], json!(false));
+        let def_body: Value =
+            serde_json::from_str(def_res["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(
+            def_body,
+            json!({
+                "agent_access": false,
+                "past_meetings": true,
+                "live_meeting": true,
+                "todos": false,
+                "agents_can_ask": false,
+                "where": "Meetings → Agent access",
+            })
+        );
+        assert!(!dp.join("meetings").exists());
+        assert!(!dp.join("history.db").exists());
+
+        // Everything explicitly off: returns all false, creates/opens no DB, writes status audit row.
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        let ask_only_call = run_stream(
+            p,
+            McpToolSet::AskUserOnly,
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": "agent_access_status", "arguments": {} }
+            })],
+        );
+        assert_eq!(ask_only_call[0]["result"]["isError"], json!(true));
+        assert_eq!(
+            ask_only_call[0]["result"]["content"][0]["text"],
+            json!("refused: unknown_tool")
+        );
+
+        let off_dir = tempfile::tempdir().unwrap();
+        let op = off_dir.path();
+        let sf = op.join("settings_store.json");
+        fs::write(
+            &sf,
+            r#"{"settings":{"agent_access_enabled":false,"agent_access_past":false,"agent_access_live":false,"agent_access_todos":false,"agents_can_ask_enabled":false}}"#,
+        )
+        .unwrap();
+        let off_res = call(
+            op,
+            2,
+            "tools/call",
+            json!({"name": "agent_access_status", "arguments": {}}),
+        );
+        assert_eq!(off_res["result"]["isError"], json!(false));
+        let off_body: Value =
+            serde_json::from_str(off_res["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(
+            off_body,
+            json!({
+                "agent_access": false,
+                "past_meetings": false,
+                "live_meeting": false,
+                "todos": false,
+                "agents_can_ask": false,
+                "where": "Meetings → Agent access",
+            })
+        );
+        let entries: Vec<String> = fs::read_dir(op)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            !entries
+                .iter()
+                .any(|n| n == "meetings" || n.ends_with(".db")),
+            "unexpected DB/dir created: {entries:?}"
+        );
+        assert!(recent_reads(op).is_empty());
+        let stored = load_audit_rows(op);
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].tool, "agent_access_status");
+        assert_eq!(stored[0].target, "");
+        assert_eq!(stored[0].kind.as_deref(), Some("status"));
+
+        // Changing settings_store.json between two calls updates the response at once without opening meetings.db.
+        fs::create_dir_all(op.join("meetings")).unwrap();
+        fs::write(op.join("meetings/meetings.db"), b"corrupt-unopened-sqlite").unwrap();
+        fs::write(
+            &sf,
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true,"agent_access_live":false,"agent_access_todos":true,"agents_can_ask_enabled":true}}"#,
+        )
+        .unwrap();
+        let on_res = call(
+            op,
+            3,
+            "tools/call",
+            json!({"name": "agent_access_status", "arguments": {}}),
+        );
+        assert_eq!(on_res["result"]["isError"], json!(false));
+        let on_body: Value =
+            serde_json::from_str(on_res["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            on_body,
+            json!({
+                "agent_access": true,
+                "past_meetings": true,
+                "live_meeting": false,
+                "todos": true,
+                "agents_can_ask": true,
+                "where": "Meetings → Agent access",
+            })
+        );
+        assert_eq!(load_audit_rows(op).len(), 2);
+        assert!(recent_reads(op).is_empty());
+
+        #[cfg(unix)]
+        {
+            let victim = op.join("victim_status.txt");
+            fs::write(&victim, "untouched").unwrap();
+            fs::remove_file(op.join("agent_reads.jsonl")).unwrap();
+            std::os::unix::fs::symlink(&victim, op.join("agent_reads.jsonl")).unwrap();
+            let fail_res = call(
+                op,
+                4,
+                "tools/call",
+                json!({"name": "agent_access_status", "arguments": {}}),
+            );
+            assert_eq!(fail_res["result"]["isError"], json!(true));
+            assert_eq!(
+                fail_res["result"]["content"][0]["text"],
+                json!("refused: audit_log_failed")
+            );
+            assert_eq!(fs::read_to_string(&victim).unwrap(), "untouched");
+        }
     }
 }

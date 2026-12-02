@@ -290,10 +290,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(reply_off["result"]["isError"], json!(true));
-        assert_eq!(
-            reply_off["result"]["content"][0]["text"],
-            json!("refused: agents_can_ask_disabled")
-        );
+        assert!(reply_off["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("refused: agents_can_ask_disabled"));
 
         fs::write(
             p.join("settings_store.json"),
