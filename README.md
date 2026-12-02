@@ -6,7 +6,7 @@
     <img
       src="assets/branding/banner-dark.png"
       width="100%"
-      alt="Coco Voice v0.25.0 by Coco Research — private on-device dictation and meeting notes that type straight into the app you have open."
+      alt="Coco Voice v0.25.0 by Coco Research — on-device dictation and meeting notes that type straight into the app you have open."
     />
   </picture>
 </p>
@@ -15,7 +15,7 @@
 <h1 align="center">Coco Voice</h1>
 
 <p align="center">
-  Private on-device dictation and meeting notes for macOS, Windows x64, and Linux x64.
+  On-device dictation and meeting notes for macOS, Windows x64, and Linux x64.
 </p>
 
 <p align="center">
