@@ -173,7 +173,7 @@ fn read_regular_file(path: &Path) -> Option<String> {
     }
 }
 
-fn load_settings_json(data_dir: &Path) -> Result<Option<Value>, ()> {
+pub(crate) fn load_settings_json(data_dir: &Path) -> Result<Option<Value>, ()> {
     if !ensure_real_owned_dir(data_dir) {
         return Err(());
     }
