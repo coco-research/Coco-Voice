@@ -6,6 +6,13 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.25.2](https://github.com/coco-research/Coco-Voice/compare/v0.25.1...v0.25.2) (2026-12-02)
+
+
+### Fixed
+
+* **mcp:** name the switch and screen in every refusal and add agent_access_status ([#443](https://github.com/coco-research/Coco-Voice/issues/443)) ([0cbd772](https://github.com/coco-research/Coco-Voice/commit/0cbd772695633070cef8e85fb05b08fb853e5d14))
+
 ## [0.25.1](https://github.com/coco-research/Coco-Voice/compare/v0.25.0...v0.25.1) (2026-12-02)
 
 
