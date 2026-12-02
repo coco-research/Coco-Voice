@@ -6,6 +6,13 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.25.0](https://github.com/coco-research/Coco-Voice/compare/v0.24.0...v0.25.0) (2026-12-02)
+
+
+### Added
+
+* **mcp:** unify stdio MCP server tool sets, ask_meetings/list_todos dispatch, and audit policy ([#433](https://github.com/coco-research/Coco-Voice/issues/433)) ([e79896c](https://github.com/coco-research/Coco-Voice/commit/e79896c2aaa3b0c43c3c64926d3b4eae86d7ff5f))
+
 ## [0.24.0](https://github.com/coco-research/Coco-Voice/compare/v0.23.0...v0.24.0) (2026-12-02)
 
 
