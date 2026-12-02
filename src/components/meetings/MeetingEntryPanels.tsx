@@ -104,7 +104,11 @@ export const ConsentDialog: React.FC<{
 
   if (!open) return null;
 
-  const announcement = t("meetings.consent.announcement");
+  const announcement = t(
+    agentAccessEnabled
+      ? "meetings.consent.announcementAgentOn"
+      : "meetings.consent.announcement",
+  );
   const handleCopy = () => {
     if (onCopyAnnouncement) {
       onCopyAnnouncement(announcement);

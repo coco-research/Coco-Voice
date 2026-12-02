@@ -26,6 +26,7 @@
     ],
     "planB1": [
       "meetings.consent.announcement",
+      "meetings.consent.announcementAgentOn",
       "meetings.consent.cancel",
       "meetings.consent.cannotStart",
       "meetings.consent.copyAnnouncement",
