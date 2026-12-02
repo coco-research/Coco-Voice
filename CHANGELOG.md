@@ -6,6 +6,13 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.23.0](https://github.com/coco-research/Coco-Voice/compare/v0.22.2...v0.23.0) (2026-12-02)
+
+
+### Added
+
+* **mcp:** fail-closed SQLite probes, audit sanitization, disk override, and read_todos ([#418](https://github.com/coco-research/Coco-Voice/issues/418)) ([c6c8c34](https://github.com/coco-research/Coco-Voice/commit/c6c8c3464cf97e45ab226a61783c848e3ed0690a))
+
 ## [0.22.2](https://github.com/coco-research/Coco-Voice/compare/v0.22.1...v0.22.2) (2026-12-01)
 
 
