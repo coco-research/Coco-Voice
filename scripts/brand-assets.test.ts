@@ -203,7 +203,64 @@ test("README light/dark picture banner, 1280x640 social preview, and cross-OS IN
   };
   const majorMinor = pkg.version.split(".").slice(0, 2).join(".");
   expect(readme.includes(majorMinor)).toBe(true);
+  expect(readme.includes(pkg.version)).toBe(true);
   expect(readme.toLowerCase().includes("parrot")).toBe(false);
+
+  const rpConfig = JSON.parse(
+    readFileSync(join(root, "release-please-config.json"), "utf8"),
+  ) as {
+    packages: Record<
+      string,
+      { "extra-files"?: Array<string | { type?: string; path?: string }> }
+    >;
+  };
+  const extraFiles = rpConfig.packages["."]?.["extra-files"] ?? [];
+  expect(
+    extraFiles.some(
+      (entry) =>
+        entry === "README.md" ||
+        (typeof entry === "object" &&
+          entry.type === "generic" &&
+          entry.path === "README.md"),
+    ),
+  ).toBe(true);
+
+  const semverPattern = /(?<![\d.])\d+\.\d+\.\d+(?![\d.])/g;
+  const singleSemverPattern = /(?<![\d.])\d+\.\d+\.\d+(?![\d.])/;
+  let inReleaseBlock = false;
+  let markedVersionLines = 0;
+  const simulatedBumpedLines: string[] = [];
+  for (const line of readme.split("\n")) {
+    if (line.includes("x-release-please-start-version")) {
+      inReleaseBlock = true;
+      simulatedBumpedLines.push(line);
+      continue;
+    }
+    if (line.includes("x-release-please-end")) {
+      inReleaseBlock = false;
+      simulatedBumpedLines.push(line);
+      continue;
+    }
+    const lineVersions = line.match(semverPattern) ?? [];
+    expect(new Set(lineVersions).size).toBeLessThanOrEqual(1);
+    const marked = inReleaseBlock || line.includes("x-release-please-version");
+    if (marked && lineVersions.length > 0) {
+      expect(lineVersions.length).toBeLessThanOrEqual(1);
+    }
+    if (line.includes(pkg.version)) {
+      expect(marked).toBe(true);
+      markedVersionLines += 1;
+    }
+    simulatedBumpedLines.push(
+      marked ? line.replace(singleSemverPattern, "99.99.99") : line,
+    );
+  }
+  expect(markedVersionLines).toBeGreaterThanOrEqual(1);
+  expect(simulatedBumpedLines.join("\n").includes(pkg.version)).toBe(false);
+  for (const line of simulatedBumpedLines) {
+    const bumpedVersions = line.match(semverPattern) ?? [];
+    expect(new Set(bumpedVersions).size).toBeLessThanOrEqual(1);
+  }
 
   const install = readFileSync(join(root, "INSTALL.md"), "utf8");
   expect(install.includes("Get-FileHash")).toBe(true);

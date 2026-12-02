@@ -6,6 +6,39 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.22.2](https://github.com/coco-research/Coco-Voice/compare/v0.22.1...v0.22.2) (2026-12-01)
+
+
+### Fixed
+
+* **mcp:** harden private dir/RO sqlite opens, add todos access scope, log bridge startup errors ([#414](https://github.com/coco-research/Coco-Voice/issues/414)) ([d0ce48c](https://github.com/coco-research/Coco-Voice/commit/d0ce48c6142b02dc05b2e12ca3c45491f3bd25f9))
+
+## [0.22.1](https://github.com/coco-research/Coco-Voice/compare/v0.22.0...v0.22.1) (2026-12-01)
+
+
+### Fixed
+
+* **docs:** keep at most one semver per release-please README line ([#423](https://github.com/coco-research/Coco-Voice/issues/423)) ([60df73f](https://github.com/coco-research/Coco-Voice/commit/60df73fd002690ec9a3631ea99f19b235bcb79bb))
+
+## [0.22.0](https://github.com/coco-research/Coco-Voice/compare/v0.21.0...v0.22.0) (2026-12-01)
+
+
+### Added
+
+* **models:** add MiniCPM5-2B catalog row, family template, and scoped anti-loop penalty ([#412](https://github.com/coco-research/Coco-Voice/issues/412)) ([1480847](https://github.com/coco-research/Coco-Voice/commit/1480847ec4746ed64aec8968324f3a52f2253610))
+
+
+### Fixed
+
+* **docs:** update README release versions to 0.21.0 and wire release-please generic updater ([#411](https://github.com/coco-research/Coco-Voice/issues/411)) ([306a3ec](https://github.com/coco-research/Coco-Voice/commit/306a3ec66d7456ed99dfa7ae9e98b3d917743825))
+
+## [0.21.0](https://github.com/coco-research/Coco-Voice/compare/v0.20.14...v0.21.0) (2026-12-01)
+
+
+### Added
+
+* **models:** add Qwen3-4B-Instruct-2507 as default local model ([#407](https://github.com/coco-research/Coco-Voice/issues/407)) ([b86564c](https://github.com/coco-research/Coco-Voice/commit/b86564c85d6bc20a4b0525739d6cf145f3107a17))
+
 ## [0.20.14](https://github.com/coco-research/Coco-Voice/compare/v0.20.13...v0.20.14) (2026-12-01)
 
 

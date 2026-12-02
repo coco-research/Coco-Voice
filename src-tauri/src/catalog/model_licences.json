@@ -457,6 +457,12 @@
       "format": "ONNX",
       "converter": "istupakov/onnx-asr"
     },
+    "openbmb/MiniCPM5-2B-GGUF": {
+      "licence": "Apache-2.0",
+      "publisher": "openbmb/MiniCPM5-2B-GGUF",
+      "revision": "8ad02b786ab81e33d465e1c80562640c55ab2877",
+      "url": "https://huggingface.co/openbmb/MiniCPM5-2B-GGUF/tree/8ad02b786ab81e33d465e1c80562640c55ab2877"
+    },
     "parakeet-tdt-0.6b-v3": {
       "licence": "CC-BY-4.0",
       "publisher": "nvidia/parakeet-tdt-0.6b-v3",
