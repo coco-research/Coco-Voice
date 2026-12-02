@@ -759,6 +759,7 @@
       "title": "Agents can ask you",
       "label": "Let local agents ask you a question by voice",
       "description": "When enabled, local coding agents on this Mac can show a short question in the pill so you can answer by voice.",
+      "descriptionWithMeetings": "When enabled, local coding agents on this Mac can show a short question in the pill so you can answer by voice. To let them read your meetings too, turn on Meetings → Agent access.",
       "offByDefault": "Off by default · Stays on this Mac",
       "connectLabel": "Local stdio command for your agent",
       "copyCommand": "Copy"

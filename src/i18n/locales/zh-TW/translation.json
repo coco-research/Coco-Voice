@@ -759,6 +759,7 @@
       "title": "代理可向您提問",
       "label": "允許本機代理透過語音向您提問",
       "description": "開啟後，此 Mac 上的本機代理可在膠囊中顯示簡短問題，供您以語音回答。",
+      "descriptionWithMeetings": "開啟後，此 Mac 上的本機代理可在膠囊中顯示簡短問題，供您以語音回答。若要允許它們讀取您的會議內容，請開啟「會議 → 代理程式存取」。",
       "offByDefault": "預設關閉 · 僅留在此 Mac",
       "connectLabel": "供代理使用的本機 stdio 命令",
       "copyCommand": "複製"

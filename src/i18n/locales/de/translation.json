@@ -759,6 +759,7 @@
       "title": "Agenten können dich fragen",
       "label": "Lokalen Agenten erlauben, Fragen per Sprache zu stellen",
       "description": "Wenn aktiviert, können lokale Coding-Agenten auf diesem Mac eine kurze Frage in der Pille anzeigen, die Sie per Sprache beantworten.",
+      "descriptionWithMeetings": "Wenn aktiviert, können lokale Coding-Agenten auf diesem Mac eine kurze Frage in der Pille anzeigen, die Sie per Sprache beantworten. Damit sie auch Ihre Meetings lesen können, aktivieren Sie Meetings → Agentenzugriff.",
       "offByDefault": "Standardmäßig aus · Bleibt auf diesem Mac",
       "connectLabel": "Lokaler stdio-Befehl für Ihren Agenten",
       "copyCommand": "Kopieren"

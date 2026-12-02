@@ -759,6 +759,7 @@
       "title": "Tác nhân có thể hỏi bạn",
       "label": "Cho phép tác nhân cục bộ hỏi bạn bằng giọng nói",
       "description": "Khi bật, các tác nhân cục bộ trên máy Mac này có thể hiện câu hỏi ngắn để bạn trả lời bằng giọng nói.",
+      "descriptionWithMeetings": "Khi bật, các tác nhân cục bộ trên máy Mac này có thể hiện câu hỏi ngắn để bạn trả lời bằng giọng nói. Để cho phép chúng đọc cả cuộc họp của bạn, hãy bật Cuộc họp → Quyền truy cập tác nhân.",
       "offByDefault": "Mặc định tắt · Chỉ lưu trên máy Mac này",
       "connectLabel": "Lệnh stdio cục bộ cho tác nhân của bạn",
       "copyCommand": "Sao chép"

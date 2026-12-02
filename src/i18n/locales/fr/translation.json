@@ -759,6 +759,7 @@
       "title": "Les agents peuvent vous demander",
       "label": "Autoriser les agents locaux à vous poser une question à la voix",
       "description": "Activé, les agents locaux sur ce Mac peuvent afficher une courte question dans la pilule pour que vous répondiez à la voix.",
+      "descriptionWithMeetings": "Activé, les agents locaux sur ce Mac peuvent afficher une courte question dans la pilule pour que vous répondiez à la voix. Pour leur permettre aussi de lire vos réunions, activez Réunions → Accès agent.",
       "offByDefault": "Désactivé par défaut · Reste sur ce Mac",
       "connectLabel": "Commande stdio locale pour votre agent",
       "copyCommand": "Copier"

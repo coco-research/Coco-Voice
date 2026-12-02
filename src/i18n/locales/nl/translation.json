@@ -759,6 +759,7 @@
       "title": "Agents kunnen het je vragen",
       "label": "Lokale agents toestaan een vraag per spraak te stellen",
       "description": "Indien ingeschakeld kunnen lokale agents op deze Mac een korte vraag in de pil tonen waarop je met spraak antwoordt.",
+      "descriptionWithMeetings": "Indien ingeschakeld kunnen lokale agents op deze Mac een korte vraag in de pil tonen waarop je met spraak antwoordt. Om ze ook je vergaderingen te laten lezen, schakel je Vergaderingen → Agenttoegang in.",
       "offByDefault": "Standaard uit · Blijft op deze Mac",
       "connectLabel": "Lokaal stdio-commando voor je agent",
       "copyCommand": "Kopiëren"

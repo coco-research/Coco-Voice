@@ -759,6 +759,7 @@
       "title": "Agenti se vás mohou ptát",
       "label": "Povolit místním agentům ptát se hlasem",
       "description": "Po zapnutí mohou místní agenti na tomto Macu zobrazit krátkou otázku v pilulce a vy odpovíte hlasem.",
+      "descriptionWithMeetings": "Po zapnutí mohou místní agenti na tomto Macu zobrazit krátkou otázku v pilulce a vy odpovíte hlasem. Chcete-li jim umožnit číst i vaše schůzky, zapněte Schůzky → Přístup agenta.",
       "offByDefault": "Ve výchozím nastavení vypnuto · Zůstává na tomto Macu",
       "connectLabel": "Místní příkaz stdio pro vašeho agenta",
       "copyCommand": "Kopírovat"

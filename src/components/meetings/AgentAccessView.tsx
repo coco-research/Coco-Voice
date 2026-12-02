@@ -431,85 +431,89 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
         {t("meetings.agent.subtitle")}
       </p>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch">
         <section
           data-testid="agent-scope-card"
           aria-disabled={!enabled}
-          className={`rounded-[14px] border border-mid-gray/25 bg-background p-3.5 space-y-1.5 transition-opacity ${
-            enabled ? "" : "opacity-50 pointer-events-none"
-          }`}
+          className="rounded-[14px] border border-mid-gray/25 bg-background p-3.5 space-y-1.5"
         >
           <h3 className="px-2 pt-0.5 text-[14px] font-semibold text-text">
             {t("meetings.agent.canReadHeading")}
           </h3>
-          <div data-testid="agent-switch-live" aria-disabled={!enabled}>
-            <ToggleSwitch
-              checked={enabled && allowLiveMeeting}
-              disabled={!enabled}
-              onChange={onToggleLiveMeeting}
-              label={t("meetings.agent.liveMeetingLabel")}
-              description={t(
-                "meetings.agent.liveMeetingDescription",
-                "Live transcript, updated every few seconds",
-              )}
-              descriptionMode="inline"
-              grouped={true}
-            />
-            {saveErrorSlot === "live" && saveErrorText ? (
-              <p
-                role="alert"
-                data-testid="agent-save-error"
-                className="px-3 text-[12px] text-red-500"
-              >
-                {saveErrorText}
-              </p>
-            ) : null}
-          </div>
-          <div data-testid="agent-switch-past" aria-disabled={!enabled}>
-            <ToggleSwitch
-              checked={enabled && allowPastMeetings}
-              disabled={!enabled}
-              onChange={onTogglePastMeetings}
-              label={t("meetings.agent.pastMeetingsLabel")}
-              description={t(
-                "meetings.agent.pastMeetingsDescription",
-                "Notes and transcripts",
-              )}
-              descriptionMode="inline"
-              grouped={true}
-            />
-            {saveErrorSlot === "past" && saveErrorText ? (
-              <p
-                role="alert"
-                data-testid="agent-save-error"
-                className="px-3 text-[12px] text-red-500"
-              >
-                {saveErrorText}
-              </p>
-            ) : null}
-          </div>
-          <div data-testid="agent-switch-todos" aria-disabled={!enabled}>
-            <ToggleSwitch
-              checked={enabled && allowTodos}
-              disabled={!enabled}
-              onChange={onToggleTodos}
-              label={t("meetings.agent.todosLabel", "To-dos")}
-              description={t(
-                "meetings.agent.todosDescription",
-                "From your last 14 days of meetings",
-              )}
-              descriptionMode="inline"
-              grouped={true}
-            />
-            {saveErrorSlot === "todos" && saveErrorText ? (
-              <p
-                role="alert"
-                data-testid="agent-save-error"
-                className="px-3 text-[12px] text-red-500"
-              >
-                {saveErrorText}
-              </p>
-            ) : null}
+          <div
+            className={`space-y-1.5 transition-opacity ${
+              enabled ? "" : "opacity-50 pointer-events-none"
+            }`}
+          >
+            <div data-testid="agent-switch-live" aria-disabled={!enabled}>
+              <ToggleSwitch
+                checked={enabled && allowLiveMeeting}
+                disabled={!enabled}
+                onChange={onToggleLiveMeeting}
+                label={t("meetings.agent.liveMeetingLabel")}
+                description={t(
+                  "meetings.agent.liveMeetingDescription",
+                  "Live transcript, updated every few seconds",
+                )}
+                descriptionMode="inline"
+                grouped={true}
+              />
+              {saveErrorSlot === "live" && saveErrorText ? (
+                <p
+                  role="alert"
+                  data-testid="agent-save-error"
+                  className="px-3 text-[12px] text-red-500"
+                >
+                  {saveErrorText}
+                </p>
+              ) : null}
+            </div>
+            <div data-testid="agent-switch-past" aria-disabled={!enabled}>
+              <ToggleSwitch
+                checked={enabled && allowPastMeetings}
+                disabled={!enabled}
+                onChange={onTogglePastMeetings}
+                label={t("meetings.agent.pastMeetingsLabel")}
+                description={t(
+                  "meetings.agent.pastMeetingsDescription",
+                  "Notes and transcripts",
+                )}
+                descriptionMode="inline"
+                grouped={true}
+              />
+              {saveErrorSlot === "past" && saveErrorText ? (
+                <p
+                  role="alert"
+                  data-testid="agent-save-error"
+                  className="px-3 text-[12px] text-red-500"
+                >
+                  {saveErrorText}
+                </p>
+              ) : null}
+            </div>
+            <div data-testid="agent-switch-todos" aria-disabled={!enabled}>
+              <ToggleSwitch
+                checked={enabled && allowTodos}
+                disabled={!enabled}
+                onChange={onToggleTodos}
+                label={t("meetings.agent.todosLabel", "To-dos")}
+                description={t(
+                  "meetings.agent.todosDescription",
+                  "From your last 14 days of meetings",
+                )}
+                descriptionMode="inline"
+                grouped={true}
+              />
+              {saveErrorSlot === "todos" && saveErrorText ? (
+                <p
+                  role="alert"
+                  data-testid="agent-save-error"
+                  className="px-3 text-[12px] text-red-500"
+                >
+                  {saveErrorText}
+                </p>
+              ) : null}
+            </div>
           </div>
           <div className="flex items-center justify-between px-3 py-2 border-t border-mid-gray/15">
             <span className="text-[13px] font-medium text-text">
@@ -713,10 +717,16 @@ export const AgentAccessView: React.FC<AgentAccessViewProps> = ({
           t("meetings.agent.saveError", "Couldn't save. Try again."),
         );
       } else if (slot === "master") {
+        // The page's own switch already shows the saved state from the command's reply.
         void useSettingsStore
           .getState()
           .refreshSettings()
-          .catch(() => {});
+          .catch((error) => {
+            console.error(
+              "Failed to refresh settings after saving agent access switch:",
+              error,
+            );
+          });
       }
     },
     [applySnapshot, enabled, live, past, reads, t, todos],

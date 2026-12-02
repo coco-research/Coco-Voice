@@ -759,6 +759,7 @@
       "title": "에이전트 질문 허용",
       "label": "로컬 에이전트가 음성으로 질문하도록 허용",
       "description": "켜면 이 Mac의 로컬 에이전트가 알약 창에 짧은 질문을 띄워 음성으로 답할 수 있습니다.",
+      "descriptionWithMeetings": "켜면 이 Mac의 로컬 에이전트가 알약 창에 짧은 질문을 띄워 음성으로 답할 수 있습니다. 회의 내용도 읽을 수 있게 하려면 회의 → 에이전트 접근을 켜세요.",
       "offByDefault": "기본값 꺼짐 · 이 Mac에만 유지",
       "connectLabel": "에이전트용 로컬 stdio 명령",
       "copyCommand": "복사"

@@ -759,6 +759,7 @@
       "title": "代理可向您提问",
       "label": "允许本地代理通过语音向您提问",
       "description": "开启后，此 Mac 上的本地代理可在胶囊中显示简短问题，供您用语音回答。",
+      "descriptionWithMeetings": "开启后，此 Mac 上的本地代理可在胶囊中显示简短问题，供您用语音回答。如需允许它们读取您的会议内容，请开启“会议 → 智能体访问”。",
       "offByDefault": "默认关闭 · 仅留在此 Mac",
       "connectLabel": "供代理使用的本地 stdio 命令",
       "copyCommand": "复制"

@@ -63,7 +63,7 @@ pub fn data_dir() -> Option<&'static PathBuf> {
 }
 
 /// Portable-aware replacement for `app.path().app_data_dir()`.
-pub fn app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, tauri::Error> {
+pub fn app_data_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, tauri::Error> {
     if let Some(dir) = data_dir() {
         Ok(dir.clone())
     } else {
@@ -113,7 +113,10 @@ pub(crate) fn make_private(_dir: &Path) -> std::io::Result<()> {
 
 /// Resolve a relative path against the app data directory (portable-aware).
 /// Replaces `app.path().resolve(path, BaseDirectory::AppData)`.
-pub fn resolve_app_data(app: &tauri::AppHandle, relative: &str) -> Result<PathBuf, tauri::Error> {
+pub fn resolve_app_data<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    relative: &str,
+) -> Result<PathBuf, tauri::Error> {
     Ok(app_data_dir(app)?.join(relative))
 }
 
