@@ -8,6 +8,7 @@ import {
   type MeetingStatus,
 } from "../../bindings.meetings";
 import { useSettings } from "../../hooks/useSettings";
+import { useAgentAccessEnabled } from "./AgentAccessActiveNotice";
 import { MeetingsToggle } from "../settings/MeetingsToggle";
 import { OfferCard } from "./OfferCard";
 import { ConsentDialog as ApprovedConsentDialog } from "./MeetingEntryPanels";
@@ -62,6 +63,7 @@ export function sidebarVisible(settings: unknown): boolean {
 // remembered: every open starts with it unchecked.
 function ConsentDialogPanel({ onClose }: { onClose: () => void }) {
   const [starting, setStarting] = useState(false);
+  const agentAccessEnabled = useAgentAccessEnabled(true);
 
   const start = async () => {
     setStarting(true);
@@ -85,6 +87,7 @@ function ConsentDialogPanel({ onClose }: { onClose: () => void }) {
       open={true}
       starting={starting}
       errorMessage={null}
+      agentAccessEnabled={agentAccessEnabled}
       onConfirmStart={() => void start()}
       onCancel={() => void cancel()}
     />

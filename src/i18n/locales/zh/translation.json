@@ -872,11 +872,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "已将回答发送给 {{agent}}",
+      "answerSentTo": "已发送回答",
       "manyMoreWaiting": "还有 {{count}} 个问题等待回答",
       "meetingWaitingBadge": "? {{count}} 个等待中",
       "oneMoreWaiting": "还有 1 个问题等待回答",
-      "promptLine": "{{agent}} 提问：“{{question}}” · 按住 {{key}} 回答"
+      "promptLine": "{{agent}} 表示正在询问：“{{question}}” · 按住 {{key}} 回答"
     },
     "meetingPill": {
       "recordingTime": "录制中 {{time}}",
@@ -1219,7 +1219,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "subtitle": "允许这台 Mac 上的 AI 智能体（Claude Code、Cursor、Codex）在您工作时读取您的会议。默认关闭，直到您手动开启。开启后，您连接的 AI 智能体可以读取您的会议转写和笔记。您的智能体可能会按照其服务条款将内容发送到自己的云服务。Coco Voice 本身不发送任何内容。",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1231,7 +1231,7 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "disabledSwitchesHint": "关闭智能体访问时，这些开关会显示为灰色且无法更改。",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "已复制",
@@ -1245,7 +1245,14 @@
       "saveError": "保存失败，请重试。",
       "whenDate": "{{month}} {{day}} ({{weekday}}) {{time}}",
       "whenToday": "今天 {{time}}",
-      "whenYesterday": "昨天 {{time}}"
+      "whenYesterday": "昨天 {{time}}",
+      "todosLabel": "待办事项",
+      "todosDescription": "来自您最近 14 天的会议",
+      "readAskUser": "{{agent}} 向您提了一个问题 · {{when}}",
+      "readAskMeetings": "{{agent}} 在您的会议中搜索了“{{query}}” · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} 搜索了您的会议 · {{when}}",
+      "readTodos": "{{agent}} 读取了您的待办事项 · {{when}}",
+      "activeBeforeCaptureNotice": "智能体访问已开启：在转写进行时，您的 AI 智能体可以读取本次会议。"
     },
     "upcoming": {
       "title": "Coming up",

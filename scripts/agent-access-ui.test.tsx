@@ -1,9 +1,12 @@
 import { describe, expect, mock, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import i18next from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import en from "../src/i18n/locales/en/translation.json";
+import { AgentAccessActiveNotice } from "../src/components/meetings/AgentAccessActiveNotice";
 
 const i18n = i18next.createInstance();
 await i18n
@@ -32,21 +35,18 @@ const {
   Sidebar: RoutesSidebar,
 } = await import("../src/components/layout/shellRoutes");
 
-type NavSectionId = (typeof NAV_SHELL_ROUTES)[number]["id"] | "debug";
-type RouteSectionId = (typeof ROUTE_SHELL_ROUTES)[number]["id"] | "debug";
-
 const wrap = (node: React.ReactNode) =>
   renderToStaticMarkup(<I18nextProvider i18n={i18n}>{node}</I18nextProvider>);
 
-describe("T-mx0: Agent access page is hidden and unreachable in 0.20.2", () => {
-  test("neither route table includes meetings-agent", () => {
+describe("Agent access page is restored with V1-V4 copy and default-off guards", () => {
+  test("both route tables include meetings-agent", () => {
     const navIds = NAV_SHELL_ROUTES.map((r) => r.id as string);
     const routeIds = ROUTE_SHELL_ROUTES.map((r) => r.id as string);
-    expect(navIds).not.toContain("meetings-agent");
-    expect(routeIds).not.toContain("meetings-agent");
+    expect(navIds).toContain("meetings-agent");
+    expect(routeIds).toContain("meetings-agent");
   });
 
-  test("rendered sidebars show no Agent access button or meetings-agent nav id", () => {
+  test("rendered sidebars show the Agent access button and meetings-agent nav id", () => {
     const mainSidebarHtml = wrap(
       <MainSidebar
         activeSection="home"
@@ -54,51 +54,39 @@ describe("T-mx0: Agent access page is hidden and unreachable in 0.20.2", () => {
         showMeetings={true}
       />,
     );
-    expect(mainSidebarHtml).not.toContain('data-nav-id="meetings-agent"');
-    expect(mainSidebarHtml).not.toContain(en.sidebar.agentAccess);
+    expect(mainSidebarHtml).toContain('data-nav-id="meetings-agent"');
+    expect(mainSidebarHtml).toContain(en.sidebar.agentAccess);
 
     const routesSidebarHtml = wrap(
       <RoutesSidebar activeSection="home" onSectionChange={() => {}} />,
     );
-    expect(routesSidebarHtml).not.toContain('data-nav-id="meetings-agent"');
-    expect(routesSidebarHtml).not.toContain(en.sidebar.agentAccess);
+    expect(routesSidebarHtml).toContain('data-nav-id="meetings-agent"');
+    expect(routesSidebarHtml).toContain(en.sidebar.agentAccess);
   });
 
-  test("no route id renders page-5-agent-access in the shell", () => {
+  test("meetings-agent renders page-5-agent-access default-off with V1-V4 wording", () => {
     const g = globalThis as { window?: unknown };
     const prev = Object.getOwnPropertyDescriptor(globalThis, "window");
     g.window = { __TAURI_OS_PLUGIN_INTERNALS__: { os_type: "macos" } };
     try {
-      const routeIds: RouteSectionId[] = [
-        ...ROUTE_SHELL_ROUTES.map((r) => r.id),
-        "debug",
-      ];
-      for (const id of routeIds) {
-        const html = wrap(renderShellSection(id, null));
-        expect(html, `renderShellSection(${id})`).not.toContain(
-          'data-testid="page-5-agent-access"',
-        );
-      }
-
-      const navIds: NavSectionId[] = [
-        ...NAV_SHELL_ROUTES.map((r) => r.id),
-        "debug",
-      ];
-      for (const id of navIds) {
-        const html = wrap(
-          <ShellContent
-            section={id}
-            meetingsUi={null}
-            showMeetings={true}
-            onNavigate={() => {}}
-            about={null}
-            debug={null}
-          />,
-        );
-        expect(html, `ShellContent(${id})`).not.toContain(
-          'data-testid="page-5-agent-access"',
-        );
-      }
+      const html = wrap(renderShellSection("meetings-agent", null));
+      expect(html).toContain('data-testid="page-5-agent-access"');
+      expect(html).toContain(
+        "Your agent may send them to its own cloud service",
+      );
+      expect(html).not.toContain("Nothing leaves this Mac through Coco Voice.");
+      expect(html).toContain(
+        'data-testid="agent-switch-todos" aria-disabled="true"',
+      );
+      const switches = html.match(/<input[^>]*type="checkbox"[^>]*>/g) ?? [];
+      expect(switches[0]).not.toContain("checked");
+      expect(
+        wrap(<AgentAccessActiveNotice />).replaceAll("&#x27;", "'"),
+      ).toContain("your AI agent can read this meeting as it's transcribed.");
+      const docPath = join(import.meta.dir, "..", "docs/agent-access.md");
+      expect(readFileSync(docPath, "utf8")).toContain(
+        "Check your organisation's rules before letting an AI agent read work meetings.",
+      );
     } finally {
       if (prev) Object.defineProperty(globalThis, "window", prev);
       else delete g.window;

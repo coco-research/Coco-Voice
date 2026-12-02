@@ -133,7 +133,14 @@ export interface MeetingTodoItem {
   said_by_me?: boolean;
 }
 
-export type AgentReadKind = "notes" | "transcript" | "live" | "list";
+export type AgentReadKind =
+  | "notes"
+  | "transcript"
+  | "live"
+  | "list"
+  | "ask_user"
+  | "ask_meetings"
+  | "todos";
 
 export interface AgentReadAuditEntry {
   id: string;
@@ -147,6 +154,7 @@ export interface AgentAccessSnapshot {
   enabled: boolean;
   allow_live_meeting: boolean;
   allow_past_meetings: boolean;
+  allow_todos: boolean;
   recent_reads: AgentReadAuditEntry[];
 }
 
@@ -382,10 +390,12 @@ export const commands = {
   setAgentAccessScope: (
     allowLiveMeeting: boolean,
     allowPastMeetings: boolean,
+    allowTodos?: boolean,
   ) =>
     callCmd<AgentAccessSnapshot>("set_agent_access_scope", {
       allowLiveMeeting,
       allowPastMeetings,
+      allowTodos,
     }),
   getMeetingCustomWords: () => callCmd<string[]>("get_meeting_custom_words"),
   setMeetingCustomWords: (words: string[]) =>

@@ -872,11 +872,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Відповідь надіслано {{agent}}",
+      "answerSentTo": "Відповідь надіслано",
       "manyMoreWaiting": "Очікує ще {{count}} запитань",
       "meetingWaitingBadge": "? {{count}} очікують",
       "oneMoreWaiting": "Очікує ще 1 запитання",
-      "promptLine": "{{agent}} запитує: «{{question}}» · утримуйте {{key}} для відповіді"
+      "promptLine": "{{agent}} повідомляє, що запитує: «{{question}}» · утримуйте {{key}} для відповіді"
     },
     "meetingPill": {
       "recordingTime": "Запис {{time}}",
@@ -1219,7 +1219,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "subtitle": "Дозвольте ШІ-агенту на цьому Mac (Claude Code, Cursor, Codex) читати ваші зустрічі під час роботи. Вимкнено, доки ви не ввімкнете. Коли це ввімкнено, підключені вами ШІ-агенти можуть читати розшифровки та нотатки ваших зустрічей. Ваш агент може надсилати їх до власного хмарного сервісу на умовах цього сервісу. Сам Coco Voice нічого не надсилає.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1231,7 +1231,7 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "disabledSwitchesHint": "Коли Доступ агента вимкнено, ці перемикачі відображаються неактивними і їх не можна змінити.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Скопійовано",
@@ -1245,7 +1245,14 @@
       "saveError": "Не вдалося зберегти. Спробуйте ще раз.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Сьогодні {{time}}",
-      "whenYesterday": "Учора {{time}}"
+      "whenYesterday": "Учора {{time}}",
+      "todosLabel": "Завдання",
+      "todosDescription": "Із ваших зустрічей за останні 14 днів",
+      "readAskUser": "{{agent}} поставив вам запитання · {{when}}",
+      "readAskMeetings": "{{agent}} шукав у ваших зустрічах «{{query}}» · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} шукав у ваших зустрічах · {{when}}",
+      "readTodos": "{{agent}} прочитав ваші завдання · {{when}}",
+      "activeBeforeCaptureNotice": "Доступ агента ввімкнено: ваш ШІ-агент може читати цю зустріч під час розшифрування."
     },
     "upcoming": {
       "title": "Coming up",

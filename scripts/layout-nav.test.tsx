@@ -37,7 +37,7 @@ describe("Sidebar & shell navigation (V-L1)", () => {
       ...html.matchAll(/data-nav-id="[^"]+"[^>]*><span[^>]*>([^<]+)<\/span>/g),
     ].map((m) => m[1]);
     expect(labels.join("|")).toBe(
-      "Home|Record a meeting|Meeting history|Ask your meetings|Folders and templates|Dictation history|Per-app profiles|Words and clean-up|Models|Settings|About",
+      "Home|Record a meeting|Meeting history|Ask your meetings|Folders and templates|Agent access|Dictation history|Per-app profiles|Words and clean-up|Models|Settings|About",
     );
     const pos = [
       'id="home"',

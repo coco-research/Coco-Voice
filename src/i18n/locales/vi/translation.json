@@ -872,11 +872,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Đã gửi câu trả lời tới {{agent}}",
+      "answerSentTo": "Đã gửi câu trả lời",
       "manyMoreWaiting": "Còn {{count}} câu hỏi đang chờ",
       "meetingWaitingBadge": "? {{count}} đang chờ",
       "oneMoreWaiting": "Còn 1 câu hỏi đang chờ",
-      "promptLine": "{{agent}} hỏi: \"{{question}}\" · giữ {{key}} để trả lời"
+      "promptLine": "{{agent}} báo đang hỏi: \"{{question}}\" · giữ {{key}} để trả lời"
     },
     "meetingPill": {
       "recordingTime": "Đang ghi {{time}}",
@@ -1219,7 +1219,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "subtitle": "Cho phép một tác nhân AI trên máy Mac này (Claude Code, Cursor, Codex) đọc các cuộc họp của bạn khi bạn làm việc. Mặc định tắt cho đến khi bạn bật. Khi bật, các tác nhân AI bạn kết nối có thể đọc bản ghi lời và ghi chú cuộc họp của bạn. Tác nhân của bạn có thể gửi chúng tới dịch vụ đám mây riêng của nó theo điều khoản của dịch vụ đó. Bản thân Coco Voice không gửi bất kỳ dữ liệu nào.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1231,7 +1231,7 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "disabledSwitchesHint": "Khi Quyền truy cập tác nhân tắt, các công tắc này bị làm mờ và không thể thay đổi.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Đã sao chép",
@@ -1245,7 +1245,14 @@
       "saveError": "Không thể lưu. Hãy thử lại.",
       "whenDate": "{{weekday}}, {{day}} {{month}} {{time}}",
       "whenToday": "Hôm nay {{time}}",
-      "whenYesterday": "Hôm qua {{time}}"
+      "whenYesterday": "Hôm qua {{time}}",
+      "todosLabel": "Việc cần làm",
+      "todosDescription": "Từ các cuộc họp trong 14 ngày gần đây của bạn",
+      "readAskUser": "{{agent}} đã hỏi bạn một câu hỏi · {{when}}",
+      "readAskMeetings": "{{agent}} đã tìm \"{{query}}\" trong các cuộc họp của bạn · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} đã tìm kiếm trong các cuộc họp của bạn · {{when}}",
+      "readTodos": "{{agent}} đã đọc danh sách việc cần làm của bạn · {{when}}",
+      "activeBeforeCaptureNotice": "Quyền truy cập tác nhân đang bật: tác nhân AI của bạn có thể đọc cuộc họp này trong khi đang chép lời."
     },
     "upcoming": {
       "title": "Coming up",

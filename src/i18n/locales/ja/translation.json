@@ -872,11 +872,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "{{agent}} に回答を送信しました",
+      "answerSentTo": "回答を送信しました",
       "manyMoreWaiting": "他に {{count}} 件の質問が待機中",
       "meetingWaitingBadge": "? {{count}} 件待機中",
       "oneMoreWaiting": "他に 1 件の質問が待機中",
-      "promptLine": "{{agent}} からの質問：「{{question}}」 · {{key}} を長押しして回答"
+      "promptLine": "{{agent}} からの質問表示：「{{question}}」 · {{key}} を長押しして回答"
     },
     "meetingPill": {
       "recordingTime": "録音中 {{time}}",
@@ -1219,7 +1219,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "subtitle": "この Mac 上の AI エージェント（Claude Code、Cursor、Codex）が作業中に会議を読み取れるようにします。オンにするまで無効です。オンにすると、接続した AI エージェントが会議の文字起こしとメモを読み取れるようになります。エージェントは独自のクラウドサービスに送信する場合があり、そのサービスの規約が適用されます。Coco Voice 自体は何も送信しません。",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1231,7 +1231,7 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "disabledSwitchesHint": "エージェント連携がオフの間、これらのスイッチはグレー表示され変更できません。",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "コピーしました",
@@ -1245,7 +1245,14 @@
       "saveError": "保存できませんでした。もう一度お試しください。",
       "whenDate": "{{month}} {{day}} ({{weekday}}) {{time}}",
       "whenToday": "今日 {{time}}",
-      "whenYesterday": "昨日 {{time}}"
+      "whenYesterday": "昨日 {{time}}",
+      "todosLabel": "To-Do",
+      "todosDescription": "直近 14 日間の会議から",
+      "readAskUser": "{{agent}} があなたに質問しました · {{when}}",
+      "readAskMeetings": "{{agent}} が会議から「{{query}}」を検索しました · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} が会議を検索しました · {{when}}",
+      "readTodos": "{{agent}} が To-Do を読み取りました · {{when}}",
+      "activeBeforeCaptureNotice": "エージェント連携がオンです：文字起こし中に AI エージェントがこの会議を読み取れます。"
     },
     "upcoming": {
       "title": "Coming up",

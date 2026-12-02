@@ -872,11 +872,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Resposta enviada para {{agent}}",
+      "answerSentTo": "Resposta enviada",
       "manyMoreWaiting": "Mais {{count}} perguntas aguardando",
       "meetingWaitingBadge": "? {{count}} aguardando",
       "oneMoreWaiting": "Mais 1 pergunta aguardando",
-      "promptLine": "{{agent}} pergunta: \"{{question}}\" · segure {{key}} para responder"
+      "promptLine": "{{agent}} diz estar perguntando: \"{{question}}\" · segure {{key}} para responder"
     },
     "meetingPill": {
       "recordingTime": "Gravando {{time}}",
@@ -1219,7 +1219,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "subtitle": "Permita que um agente de IA neste Mac (Claude Code, Cursor, Codex) leia suas reuniões enquanto você trabalha. Desativado até você ativar. Quando isso está ativado, os agentes de IA conectados podem ler as transcrições e notas das suas reuniões. Seu agente pode enviá-las ao próprio serviço na nuvem, sob os termos desse serviço. O Coco Voice em si não envia nada.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1231,7 +1231,7 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "disabledSwitchesHint": "Quando o Acesso do agente está desativado, estas chaves ficam esmaecidas e não podem ser alteradas.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Copiado",
@@ -1245,7 +1245,14 @@
       "saveError": "Não foi possível salvar. Tente novamente.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Hoje {{time}}",
-      "whenYesterday": "Ontem {{time}}"
+      "whenYesterday": "Ontem {{time}}",
+      "todosLabel": "Tarefas",
+      "todosDescription": "Das suas reuniões dos últimos 14 dias",
+      "readAskUser": "{{agent}} fez uma pergunta a você · {{when}}",
+      "readAskMeetings": "{{agent}} pesquisou \"{{query}}\" nas suas reuniões · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} pesquisou nas suas reuniões · {{when}}",
+      "readTodos": "{{agent}} leu suas tarefas · {{when}}",
+      "activeBeforeCaptureNotice": "O acesso do agente está ativado: seu agente de IA pode ler esta reunião enquanto ela é transcrita."
     },
     "upcoming": {
       "title": "Coming up",

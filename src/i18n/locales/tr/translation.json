@@ -872,11 +872,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Yanıt {{agent}} aracına gönderildi",
+      "answerSentTo": "Yanıt gönderildi",
       "manyMoreWaiting": "{{count}} soru daha bekliyor",
       "meetingWaitingBadge": "? {{count}} bekliyor",
       "oneMoreWaiting": "1 soru daha bekliyor",
-      "promptLine": "{{agent}} soruyor: \"{{question}}\" · yanıtlamak için {{key}} tuşunu basılı tutun"
+      "promptLine": "{{agent}} sorduğunu bildiriyor: \"{{question}}\" · yanıtlamak için {{key}} tuşunu basılı tutun"
     },
     "meetingPill": {
       "recordingTime": "Kaydediliyor {{time}}",
@@ -1219,7 +1219,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "subtitle": "Bu Mac'teki bir yapay zekâ aracısının (Claude Code, Cursor, Codex) siz çalışırken toplantılarınızı okumasına izin verin. Siz açana kadar kapalıdır. Bu açıkken bağladığınız yapay zekâ aracıları toplantı dökümlerinizi ve notlarınızı okuyabilir. Aracınız bunları o hizmetin koşulları altında kendi bulut hizmetine gönderebilir. Coco Voice tek başına hiçbir şey göndermez.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1231,7 +1231,7 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "disabledSwitchesHint": "Aracı erişimi kapalıyken bu anahtarlar soluk görünür ve değiştirilemez.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Kopyalandı",
@@ -1245,7 +1245,14 @@
       "saveError": "Kaydedilemedi. Tekrar deneyin.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Bugün {{time}}",
-      "whenYesterday": "Dün {{time}}"
+      "whenYesterday": "Dün {{time}}",
+      "todosLabel": "Yapılacaklar",
+      "todosDescription": "Son 14 gündeki toplantılarınızdan",
+      "readAskUser": "{{agent}} size bir soru sordu · {{when}}",
+      "readAskMeetings": "{{agent}} toplantılarınızda \"{{query}}\" aramasını yaptı · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} toplantılarınızda arama yaptı · {{when}}",
+      "readTodos": "{{agent}} yapılacaklarınızı okudu · {{when}}",
+      "activeBeforeCaptureNotice": "Aracı erişimi açık: yapay zekâ aracınız bu toplantıyı yazıya dökülürken okuyabilir."
     },
     "upcoming": {
       "title": "Coming up",

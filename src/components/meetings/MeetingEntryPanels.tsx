@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { MeetingOffer, MeetingState } from "../../bindings.meetings";
+import { AgentAccessActiveNotice } from "./AgentAccessActiveNotice";
 
 const DOT_FILLED = "●";
 const DOT_OPEN = "○";
@@ -85,6 +86,7 @@ export const ConsentDialog: React.FC<{
   open: boolean;
   starting?: boolean;
   errorMessage?: string | null;
+  agentAccessEnabled?: boolean;
   onConfirmStart: () => void;
   onCancel: () => void;
   onCopyAnnouncement?: (text: string) => void;
@@ -92,6 +94,7 @@ export const ConsentDialog: React.FC<{
   open,
   starting = false,
   errorMessage = null,
+  agentAccessEnabled = false,
   onConfirmStart,
   onCancel,
   onCopyAnnouncement,
@@ -150,6 +153,7 @@ export const ConsentDialog: React.FC<{
             {t("meetings.consent.optionalTag", "optional")}
           </span>
         </label>
+        {agentAccessEnabled ? <AgentAccessActiveNotice /> : null}
         {errorMessage ? (
           <p role="alert" className="text-[12px] text-red-600">
             {errorMessage}

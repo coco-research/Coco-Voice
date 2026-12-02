@@ -881,11 +881,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Antwoord verzonden naar {{agent}}",
+      "answerSentTo": "Antwoord verzonden",
       "manyMoreWaiting": "Nog {{count}} vragen wachten",
       "meetingWaitingBadge": "? {{count}} wachtend",
       "oneMoreWaiting": "Nog 1 vraag wacht",
-      "promptLine": "{{agent}} vraagt: \"{{question}}\" · houd {{key}} ingedrukt om te antwoorden"
+      "promptLine": "{{agent}} geeft aan te vragen: \"{{question}}\" · houd {{key}} ingedrukt om te antwoorden"
     },
     "meetingPill": {
       "recordingTime": "Opname {{time}}",
@@ -1219,7 +1219,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "subtitle": "Laat een AI-agent op deze Mac (Claude Code, Cursor, Codex) je vergaderingen lezen terwijl je werkt. Uit totdat je dit aanzet. Wanneer dit aan staat, kunnen gekoppelde AI-agenten je vergadertranscripten en notities lezen. Je agent kan ze naar zijn eigen clouddienst sturen, onder de voorwaarden van die dienst. Coco Voice zelf verstuurt niets.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1231,7 +1231,7 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "disabledSwitchesHint": "Wanneer Agenttoegang uit staat, worden deze schakelaars grijs weergegeven en kunnen ze niet worden gewijzigd.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Gekopieerd",
@@ -1245,7 +1245,14 @@
       "saveError": "Opslaan mislukt. Probeer het opnieuw.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Vandaag {{time}}",
-      "whenYesterday": "Gisteren {{time}}"
+      "whenYesterday": "Gisteren {{time}}",
+      "todosLabel": "Taken",
+      "todosDescription": "Uit je vergaderingen van de afgelopen 14 dagen",
+      "readAskUser": "{{agent}} stelde je een vraag · {{when}}",
+      "readAskMeetings": "{{agent}} zocht in je vergaderingen naar \"{{query}}\" · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} zocht in je vergaderingen · {{when}}",
+      "readTodos": "{{agent}} las je taken · {{when}}",
+      "activeBeforeCaptureNotice": "Agenttoegang staat aan: je AI-agent kan deze vergadering lezen terwijl die wordt getranscribeerd."
     },
     "upcoming": {
       "title": "Coming up",
