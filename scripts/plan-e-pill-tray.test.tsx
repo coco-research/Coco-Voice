@@ -118,7 +118,7 @@ describe("Plan E Pill States, Meeting Pill, Hands-Free, Agent Ask & Security Gua
       />,
     ).replaceAll("&quot;", '"');
     expect(html34a).toContain(
-      'Claude Code asks: "Which branch?" · hold fn to answer',
+      'Claude Code says it is asking: "Which branch?" · hold fn to answer',
     );
     expect(html34a).not.toContain("more question");
 
@@ -129,7 +129,8 @@ describe("Plan E Pill States, Meeting Pill, Hands-Free, Agent Ask & Security Gua
         answerSentTo="Claude Code"
       />,
     );
-    expect(html34b).toContain("Answer sent to Claude Code");
+    expect(html34b).toContain("Answer sent");
+    expect(html34b).not.toContain("Answer sent to Claude Code");
 
     const html34cOne = wrap(
       <AgentAskPillView

@@ -7,6 +7,7 @@ import {
   type Result,
 } from "../../bindings.meetings";
 import { useTranslation } from "react-i18next";
+import { useAgentAccessEnabled } from "./AgentAccessActiveNotice";
 import { ConsentDialog, formatMeetingClock } from "./MeetingEntryPanels";
 import { MeetingsList } from "./MeetingsList";
 import { runOptimisticCommand } from "./optimisticCommand";
@@ -178,6 +179,7 @@ export const AddAudioControl: React.FC<{
 }> = ({ onConfirmAppendAudio }) => {
   const { t } = useTranslation();
   const [consentOpen, setConsentOpen] = useState(false);
+  const agentAccessEnabled = useAgentAccessEnabled(true, consentOpen);
 
   return (
     <section
@@ -209,6 +211,7 @@ export const AddAudioControl: React.FC<{
       </div>
       <ConsentDialog
         open={consentOpen}
+        agentAccessEnabled={agentAccessEnabled}
         onConfirmStart={() => {
           setConsentOpen(false);
           onConfirmAppendAudio();
