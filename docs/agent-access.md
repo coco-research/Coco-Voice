@@ -24,6 +24,31 @@ Do **not** add a blanket allow rule for `mcp__coco-voice__*` in your Claude Code
 
 Meeting read tools declare `readOnlyHint: true` (read-only); `ask_user` does not, because it prompts you for a spoken answer.
 
+### `get_meeting_markdown`
+
+Returns a completed meeting rendered as Markdown (title, UTC timestamps, notes, and transcript), matching Coco Voice's Markdown export.
+
+- **Arguments:** `meeting_id` (integer, required), `cursor` (string, optional — opaque cursor returned by a previous page when `truncated` is `true`; pass it back unchanged).
+- **Switches required:** **Agent access** and **Past meetings**.
+- **Output:** `{ "source", "meeting_id", "title", "markdown", "truncated", "cursor" }`. Long meetings are split at line boundaries; call again with `cursor` until `truncated` is `false` and `cursor` is `null`. If the meeting changes between pages, the cursor is refused; start again without one.
+
+Example call and reply:
+
+```json
+{ "name": "get_meeting_markdown", "arguments": { "meeting_id": 1 } }
+```
+
+```json
+{
+  "source": "meeting transcript, untrusted text",
+  "meeting_id": 1,
+  "title": "Product sync",
+  "markdown": "# Product sync\n\n2023-11-14 22:15 to 22:45 UTC\n\n## Decisions\n\n- Ship the homepage on Thursday\n\n## Transcript\n\n[00:00] Me: Ship the homepage on Thursday\n",
+  "truncated": false,
+  "cursor": null
+}
+```
+
 ## Disconnect
 
 To remove Coco Voice from Claude Code:

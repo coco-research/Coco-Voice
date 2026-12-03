@@ -20,6 +20,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub const MAX_ITEMS: usize = 50;
 pub const MAX_SEGMENTS: usize = 200;
+#[cfg(feature = "meetings")]
+const MARKDOWN_RPC_LINE_BUDGET: usize = 56_000;
 pub const UNTRUSTED_SOURCE: &str = "meeting transcript, untrusted text";
 const ASK_TOP_K: usize = 5;
 const TODOS_LOOKBACK_DAYS: i64 = 14;
@@ -71,7 +73,7 @@ pub fn audit_read_kind(tool: &str, kind_hint: Option<&str>) -> &'static str {
         "live_meeting_transcript" => "live",
         "list_meetings" => "list",
         "get_meeting_transcript" => "transcript",
-        "get_meeting" => "notes",
+        "get_meeting" | "get_meeting_markdown" => "notes",
         "ask_user" => "ask_user",
         "ask_meetings" => "ask_meetings",
         "list_todos" => "todos",
@@ -120,6 +122,7 @@ fn sanitize_audit_tool(raw: &str) -> String {
             | "list_meetings"
             | "get_meeting_transcript"
             | "get_meeting"
+            | "get_meeting_markdown"
             | "ask_user"
             | "ask_meetings"
             | "list_todos"
@@ -459,20 +462,25 @@ fn meeting_matches(
         .map_err(|_| "refused: store_unreadable")
 }
 
-pub fn read_past_meeting(data_dir: &Path, id: i64) -> Result<(String, Value), &'static str> {
-    let conn = open_ro_in_meetings(data_dir, "meetings.db")?.ok_or("refused: not_found")?;
+fn load_past_meeting_header(conn: &Connection, id: i64) -> Result<PastRow, &'static str> {
     let sql = format!(
-        "SELECT started_at, ended_at, title, status FROM meetings WHERE id = ?1{}",
-        active_clause(&conn)?
+        "SELECT id, started_at, ended_at, title, status FROM meetings WHERE id = ?1{}",
+        active_clause(conn)?
     );
-    let (started_at, ended_at, title, status): (i64, Option<i64>, String, String) = conn
+    let row: PastRow = conn
         .query_row(&sql, params![id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })
         .map_err(|_| "refused: not_found")?;
-    if status == "recording" {
+    if row.4 == "recording" {
         return Err("refused: meeting_is_live");
     }
+    Ok(row)
+}
+
+pub fn read_past_meeting(data_dir: &Path, id: i64) -> Result<(String, Value), &'static str> {
+    let conn = open_ro_in_meetings(data_dir, "meetings.db")?.ok_or("refused: not_found")?;
+    let (_, started_at, ended_at, title, status) = load_past_meeting_header(&conn, id)?;
     let body = json!({
         "source": UNTRUSTED_SOURCE,
         "meeting": { "id": id, "title": &title, "started_at": started_at, "ended_at": ended_at, "status": status },
@@ -481,6 +489,207 @@ pub fn read_past_meeting(data_dir: &Path, id: i64) -> Result<(String, Value), &'
         "segments": load_segments(&conn, id, 0, MAX_SEGMENTS)
     });
     Ok((title, body))
+}
+
+fn parse_markdown_cursor(cursor: Option<&str>) -> Result<(usize, Option<&str>), &'static str> {
+    let Some(raw) = cursor else {
+        return Ok((0, None));
+    };
+    let Some((off_str, hash_str)) = raw.split_once('.') else {
+        return Err("refused: invalid_cursor");
+    };
+    if off_str.is_empty() || !off_str.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("refused: invalid_cursor");
+    }
+    if hash_str.len() != 16
+        || !hash_str
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err("refused: invalid_cursor");
+    }
+    let offset = off_str
+        .parse::<usize>()
+        .map_err(|_| "refused: invalid_cursor")?;
+    Ok((offset, Some(hash_str)))
+}
+
+#[cfg(feature = "meetings")]
+fn mcp_text_envelope_bytes(payload: &Value) -> usize {
+    let text = payload.to_string();
+    json!({
+        "jsonrpc": "2.0",
+        "id": 999_999,
+        "result": {
+            "content": [{ "type": "text", "text": text }],
+            "isError": false
+        }
+    })
+    .to_string()
+    .len()
+}
+
+#[cfg(feature = "meetings")]
+fn slice_markdown_chunk(
+    full: &str,
+    offset: usize,
+    doc_hash: &str,
+    title: &str,
+    id: i64,
+) -> Result<Value, &'static str> {
+    if offset >= full.len() || !full.is_char_boundary(offset) {
+        return Err("refused: invalid_cursor");
+    }
+    let make_payload = |chunk: &str, truncated: bool, next_cursor: Option<String>| {
+        json!({
+            "source": UNTRUSTED_SOURCE,
+            "meeting_id": id,
+            "title": title,
+            "markdown": chunk,
+            "truncated": truncated,
+            "cursor": next_cursor,
+        })
+    };
+    let rest = &full[offset..];
+    let whole = make_payload(rest, false, None);
+    if mcp_text_envelope_bytes(&whole) <= MARKDOWN_RPC_LINE_BUDGET {
+        return Ok(whole);
+    }
+
+    let fits = |end: usize| {
+        let candidate = make_payload(&full[offset..end], true, Some(format!("{end}.{doc_hash}")));
+        mcp_text_envelope_bytes(&candidate) <= MARKDOWN_RPC_LINE_BUDGET
+    };
+    let mut scan_end = full
+        .len()
+        .min(offset.saturating_add(MARKDOWN_RPC_LINE_BUDGET));
+    while scan_end > offset && !full.is_char_boundary(scan_end) {
+        scan_end -= 1;
+    }
+    let line_ends: Vec<usize> = full.as_bytes()[offset..scan_end]
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &b)| {
+            let end = offset + i + 1;
+            (b == b'\n' && end < full.len()).then_some(end)
+        })
+        .collect();
+    let line_idx = line_ends.partition_point(|&end| fits(end));
+    if line_idx > 0 {
+        let end = line_ends[line_idx - 1];
+        return Ok(make_payload(
+            &full[offset..end],
+            true,
+            Some(format!("{end}.{doc_hash}")),
+        ));
+    }
+
+    let char_ends: Vec<usize> = rest[..scan_end - offset]
+        .char_indices()
+        .skip(1)
+        .map(|(i, _)| offset + i)
+        .filter(|&end| end < full.len())
+        .collect();
+    let char_idx = char_ends.partition_point(|&end| fits(end));
+    if char_idx > 0 {
+        let end = char_ends[char_idx - 1];
+        return Ok(make_payload(
+            &full[offset..end],
+            true,
+            Some(format!("{end}.{doc_hash}")),
+        ));
+    }
+    Err("refused: payload_too_large")
+}
+
+/// Read-only Markdown view of a completed meeting, byte-identical to Export and paged via `cursor`.
+#[cfg(feature = "meetings")]
+pub fn read_past_meeting_markdown(
+    data_dir: &Path,
+    id: i64,
+    cursor: Option<&str>,
+) -> Result<(String, Value), &'static str> {
+    use sha2::{Digest, Sha256};
+
+    let (offset, cursor_hash) = parse_markdown_cursor(cursor)?;
+    let conn = open_ro_in_meetings(data_dir, "meetings.db")?.ok_or("refused: not_found")?;
+    let (_, started_at, ended_at, title, status) = load_past_meeting_header(&conn, id)?;
+    let meeting = crate::managers::meetings::Meeting {
+        id,
+        started_at,
+        ended_at,
+        title: title.clone(),
+        status,
+        model_id: String::new(),
+        saved: 0,
+    };
+    let notes = if has_table(&conn, "meeting_notes")? {
+        let mut st = conn
+            .prepare("SELECT kind, text, owner, citations FROM meeting_notes WHERE meeting_id = ?1 ORDER BY position ASC")
+            .map_err(|_| "refused: store_unreadable")?;
+        let rows = st
+            .query_map(params![id], |r| {
+                let cites_raw: String = r.get(3)?;
+                Ok(crate::managers::meetings::StoredNote {
+                    kind: r.get(0)?,
+                    text: r.get(1)?,
+                    owner: r.get(2)?,
+                    // Same as the store's loader: bad citations JSON fails the read, so Export and this tool never differ.
+                    citations: serde_json::from_str(&cites_raw).map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            3,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?,
+                })
+            })
+            .map_err(|_| "refused: store_unreadable")?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|_| "refused: store_unreadable")?
+    } else {
+        Vec::new()
+    };
+    let segments = if has_table(&conn, "meeting_segments")? {
+        let mut st = conn
+            .prepare("SELECT id, start_ms, channel, text FROM meeting_segments WHERE meeting_id = ?1 ORDER BY start_ms ASC, id ASC")
+            .map_err(|_| "refused: store_unreadable")?;
+        let rows = st
+            .query_map(params![id], |r| {
+                let channel: String = r.get(2)?;
+                Ok(crate::managers::meetings_export::ExportSegment {
+                    id: r.get(0)?,
+                    start_ms: r.get(1)?,
+                    channel: crate::meetings_list::normalize_export_channel(&channel),
+                    text: r.get(3)?,
+                })
+            })
+            .map_err(|_| "refused: store_unreadable")?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|_| "refused: store_unreadable")?
+    } else {
+        Vec::new()
+    };
+    let full = crate::managers::meetings_export::meeting_markdown(&meeting, &notes, &segments);
+    let doc_hex = format!("{:x}", Sha256::digest(full.as_bytes()));
+    let doc_hash = &doc_hex[..16];
+    if let Some(expected_hash) = cursor_hash {
+        if expected_hash != doc_hash {
+            return Err("refused: invalid_cursor");
+        }
+    }
+    let body = slice_markdown_chunk(&full, offset, doc_hash, &title, id)?;
+    Ok((title, body))
+}
+
+#[cfg(not(feature = "meetings"))]
+pub fn read_past_meeting_markdown(
+    _data_dir: &Path,
+    _id: i64,
+    cursor: Option<&str>,
+) -> Result<(String, Value), &'static str> {
+    let _ = parse_markdown_cursor(cursor)?;
+    Err("refused: meetings_not_in_build")
 }
 
 /// Pure read-only cited meeting search over `ask_index.db`, re-verified against `meetings.db`.
@@ -1010,12 +1219,17 @@ mod tests {
     fn audit_read_kind_maps_all_four_kinds_and_legacy_rows_deserialize() {
         assert_eq!(audit_read_kind("get_meeting", Some("notes")), "notes");
         assert_eq!(
+            audit_read_kind("get_meeting_markdown", Some("notes")),
+            "notes"
+        );
+        assert_eq!(
             audit_read_kind("get_meeting", Some("transcript")),
             "transcript"
         );
         assert_eq!(audit_read_kind("live_meeting_transcript", None), "live");
         assert_eq!(audit_read_kind("list_meetings", None), "list");
         assert_eq!(audit_read_kind("get_meeting", None), "notes");
+        assert_eq!(audit_read_kind("get_meeting_markdown", None), "notes");
 
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path();
@@ -1384,5 +1598,65 @@ mod tests {
             fs::read(p.join("meetings/meetings.db")).unwrap(),
             before_mdb
         );
+    }
+
+    #[test]
+    fn read_past_meeting_markdown_rejects_bad_cursors_and_recording_or_trashed_meetings() {
+        for bad in [
+            "",
+            "-1.0123456789abcdef",
+            "abc",
+            " 10.0123456789abcdef",
+            "+5.0123456789abcdef",
+            "0",
+            "100",
+            "100.",
+            ".0123456789abcdef",
+            "100.0123456789abcde",
+            "100.0123456789abcdef0",
+            "100.0123456789ABCDEF",
+            "100.0123456789abcdeg",
+            "100.01234567.89abcdef",
+            "999999999999999999999999999.0123456789abcdef",
+        ] {
+            assert_eq!(
+                parse_markdown_cursor(Some(bad)),
+                Err("refused: invalid_cursor"),
+                "cursor={bad:?}"
+            );
+        }
+        assert_eq!(parse_markdown_cursor(None), Ok((0, None)));
+        assert_eq!(
+            parse_markdown_cursor(Some("0.0123456789abcdef")),
+            Ok((0, Some("0123456789abcdef")))
+        );
+
+        #[cfg(feature = "meetings")]
+        {
+            assert_eq!(MARKDOWN_RPC_LINE_BUDGET, 56_000);
+            let dir = tempfile::tempdir().unwrap();
+            let p = dir.path();
+            assert_eq!(
+                read_past_meeting_markdown(p, 1, None),
+                Err("refused: not_found")
+            );
+            fs::create_dir_all(p.join("meetings")).unwrap();
+            let mc = Connection::open(p.join("meetings/meetings.db")).unwrap();
+            mc.execute_batch(
+                "CREATE TABLE meetings (id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, ended_at INTEGER, title TEXT NOT NULL, status TEXT NOT NULL, model_id TEXT NOT NULL, saved INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE meeting_trash (meeting_id INTEGER PRIMARY KEY, trashed_at INTEGER NOT NULL);
+                 INSERT INTO meetings VALUES (1, 100, NULL, 'Live call', 'recording', 'local', 0), (2, 200, 300, 'Trashed call', 'notes_ready', 'local', 0);
+                 INSERT INTO meeting_trash VALUES (2, 400);",
+            )
+            .unwrap();
+            assert_eq!(
+                read_past_meeting_markdown(p, 1, None),
+                Err("refused: meeting_is_live")
+            );
+            assert_eq!(
+                read_past_meeting_markdown(p, 2, None),
+                Err("refused: not_found")
+            );
+        }
     }
 }
