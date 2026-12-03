@@ -361,12 +361,15 @@ where
     Some(reply.to_string())
 }
 
-fn readonly_spec(name: &str, desc: &str, arg: Option<(&str, &str, bool)>) -> Value {
-    let (props, req) = match arg {
-        Some((k, ty, true)) => (json!({ k: { "type": ty } }), json!([k])),
-        Some((k, ty, false)) => (json!({ k: { "type": ty } }), json!([])),
-        None => (json!({}), json!([])),
-    };
+fn readonly_spec(name: &str, desc: &str, args: &[(&str, &str, bool)]) -> Value {
+    let mut props = serde_json::Map::new();
+    let mut req = Vec::new();
+    for &(k, ty, required) in args {
+        props.insert(k.to_string(), json!({ "type": ty }));
+        if required {
+            req.push(json!(k));
+        }
+    }
     json!({
         "name": name,
         "description": desc,
@@ -419,29 +422,34 @@ fn tool_specs_for(tool_set: McpToolSet) -> Vec<Value> {
             readonly_spec(
                 "live_meeting_transcript",
                 "Read live segments.",
-                Some(("after_segment_id", "integer", false)),
+                &[("after_segment_id", "integer", false)],
             ),
             list_meetings_spec(),
             readonly_spec(
                 "get_meeting",
                 "Read meeting notes and transcript.",
-                Some(("meeting_id", "integer", true)),
+                &[("meeting_id", "integer", true)],
+            ),
+            readonly_spec(
+                "get_meeting_markdown",
+                "Read a completed meeting formatted as Markdown, paged with cursor when large.",
+                &[("meeting_id", "integer", true), ("cursor", "string", false)],
             ),
             readonly_spec(
                 "ask_meetings",
                 "Search past meetings and return cited transcript quotes.",
-                Some(("question", "string", true)),
+                &[("question", "string", true)],
             ),
             readonly_spec(
                 "list_todos",
                 "List open spoken to-dos from the last 14 days of meetings.",
-                None,
+                &[],
             ),
             ask_user_spec(),
             readonly_spec(
                 "agent_access_status",
                 "Read the current agent access switches.",
-                None,
+                &[],
             ),
         ],
     }
@@ -518,6 +526,7 @@ where
             | "live_meeting_transcript"
             | "list_meetings"
             | "get_meeting"
+            | "get_meeting_markdown"
             | "ask_meetings"
             | "list_todos" => name,
             _ => "unknown_tool",
@@ -562,7 +571,9 @@ where
             read_live_meeting(data_dir, int_arg("after_segment_id").unwrap_or(0))
                 .map(|(target, payload)| (target, "live", payload))
         }
-        "list_meetings" | "get_meeting" | "ask_meetings" if !policy.past => {
+        "list_meetings" | "get_meeting" | "get_meeting_markdown" | "ask_meetings"
+            if !policy.past =>
+        {
             Err(switch_refusal(SwitchRefusal::PastAccess))
         }
         "list_meetings" => {
@@ -577,6 +588,21 @@ where
                 let kind = if has_notes { "notes" } else { "transcript" };
                 (target, kind, payload)
             }),
+        "get_meeting_markdown" => {
+            let cursor = match args.get("cursor") {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(s)) => Ok(Some(s.as_str())),
+                Some(_) => Err("refused: invalid_cursor"),
+            };
+            int_arg("meeting_id")
+                .ok_or("refused: invalid_meeting_id")
+                .and_then(|id| {
+                    cursor.and_then(|c| {
+                        read_past_meeting_markdown(data_dir, id, c)
+                            .map(|(target, payload)| (target, "notes", payload))
+                    })
+                })
+        }
         "ask_meetings" => read_ask_meetings(data_dir, str_arg("question"), policy.live)
             .map(|(target, payload)| (target, "ask_meetings", payload)),
         "list_todos" if !policy.todos => Err(switch_refusal(SwitchRefusal::TodosAccess)),
@@ -755,7 +781,7 @@ mod tests {
             .collect();
         assert_eq!(
             names.join(","),
-            "live_meeting_transcript,list_meetings,get_meeting,ask_meetings,list_todos,ask_user,agent_access_status"
+            "live_meeting_transcript,list_meetings,get_meeting,get_meeting_markdown,ask_meetings,list_todos,ask_user,agent_access_status"
         );
         assert!(names
             .iter()
@@ -892,6 +918,13 @@ mod tests {
         assert_eq!(get_props["meeting_id"]["type"], json!("integer"));
         assert_eq!(get_spec["inputSchema"]["required"], json!(["meeting_id"]));
         assert!(!get_props.contains_key("k"));
+
+        let md_spec = by_name("get_meeting_markdown");
+        assert_eq!(md_spec["annotations"], json!({ "readOnlyHint": true }));
+        let md_props = md_spec["inputSchema"]["properties"].as_object().unwrap();
+        assert_eq!(md_props["meeting_id"]["type"], json!("integer"));
+        assert_eq!(md_props["cursor"]["type"], json!("string"));
+        assert_eq!(md_spec["inputSchema"]["required"], json!(["meeting_id"]));
 
         let ask_spec = by_name("ask_meetings");
         assert_eq!(
@@ -1878,6 +1911,7 @@ mod tests {
             ("live_meeting_transcript", json!({})),
             ("list_meetings", json!({})),
             ("get_meeting", json!({"meeting_id": 1})),
+            ("get_meeting_markdown", json!({"meeting_id": 1})),
             ("ask_meetings", json!({"question": "roadmap"})),
             ("list_todos", json!({})),
         ] {
@@ -1937,6 +1971,7 @@ mod tests {
         for (tool, args) in [
             ("list_meetings", json!({})),
             ("get_meeting", json!({"meeting_id": 1})),
+            ("get_meeting_markdown", json!({"meeting_id": 1})),
             ("ask_meetings", json!({"question": "roadmap"})),
         ] {
             let past_msg = err_txt(McpToolSet::Full, tool, args);
@@ -2919,6 +2954,512 @@ mod tests {
                 .chars()
                 .count(),
             1_000
+        );
+    }
+
+    #[test]
+    fn get_meeting_markdown_gates_omit_in_ask_only_and_bad_cursors_open_zero_db() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::create_dir_all(p.join("meetings")).unwrap();
+        let db = p.join("meetings/meetings.db");
+        fs::write(&db, b"corrupt-unopened-sqlite").unwrap();
+
+        let ask_list = run_stream(
+            p,
+            McpToolSet::AskUserOnly,
+            &[
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}),
+                json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_meeting_markdown","arguments":{"meeting_id":1}}}),
+            ],
+        );
+        let ask_names: Vec<&str> = ask_list[0]["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert!(!ask_names.contains(&"get_meeting_markdown"));
+        assert_eq!(ask_list[1]["result"]["isError"], json!(true));
+        assert_eq!(
+            ask_list[1]["result"]["content"][0]["text"],
+            json!("refused: unknown_tool")
+        );
+
+        let sf = p.join("settings_store.json");
+        fs::write(&sf, r#"{"settings":{"agent_access_enabled":false}}"#).unwrap();
+        let off = call(
+            p,
+            3,
+            "tools/call",
+            json!({"name": "get_meeting_markdown", "arguments": {"meeting_id": 1}}),
+        );
+        assert_eq!(off["result"]["isError"], json!(true));
+        assert_eq!(
+            off["result"]["content"][0]["text"],
+            json!(switch_refusal(SwitchRefusal::AgentAccess))
+        );
+
+        fs::write(
+            &sf,
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":false}}"#,
+        )
+        .unwrap();
+        let past_off = call(
+            p,
+            4,
+            "tools/call",
+            json!({"name": "get_meeting_markdown", "arguments": {"meeting_id": 1}}),
+        );
+        assert_eq!(past_off["result"]["isError"], json!(true));
+        assert_eq!(
+            past_off["result"]["content"][0]["text"],
+            json!(switch_refusal(SwitchRefusal::PastAccess))
+        );
+
+        fs::write(
+            &sf,
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+        )
+        .unwrap();
+        for bad_cursor in [
+            json!(42),
+            json!("-1.0123456789abcdef"),
+            json!("100"),
+            json!("100.0123456789ABCDEF"),
+            json!("abc"),
+            json!(""),
+        ] {
+            let res = call(
+                p,
+                5,
+                "tools/call",
+                json!({"name": "get_meeting_markdown", "arguments": {"meeting_id": 1, "cursor": bad_cursor}}),
+            );
+            assert_eq!(res["result"]["isError"], json!(true));
+            assert_eq!(
+                res["result"]["content"][0]["text"],
+                json!("refused: invalid_cursor")
+            );
+        }
+        assert_eq!(fs::read(&db).unwrap(), b"corrupt-unopened-sqlite");
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn get_meeting_markdown_matches_export_from_store_bytes_and_audits_notes() {
+        use crate::managers::meetings::{MeetingChannel, MeetingsStore, StoredNote};
+        use crate::meetings_list::export_from_store;
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        let store = MeetingsStore::open(p).unwrap();
+        let id = store
+            .start_meeting("Q4 Release Sync", "whisper-small")
+            .unwrap();
+        {
+            let conn = Connection::open(store.db_path()).unwrap();
+            conn.execute(
+                "UPDATE meetings SET started_at = ?1, ended_at = ?2, status = 'notes_ready' WHERE id = ?3",
+                rusqlite::params![1_700_000_100_i64, 1_700_001_900_i64, id],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO meeting_speaker_names (meeting_id, speaker_label, custom_name) VALUES (?1, 'S1', 'Priya Rao')",
+                rusqlite::params![id],
+            )
+            .unwrap();
+        }
+        store
+            .save_notes(
+                id,
+                &[
+                    StoredNote {
+                        kind: "summary".to_string(),
+                        text: "Aligned on release scope.".to_string(),
+                        owner: None,
+                        citations: vec![1],
+                    },
+                    StoredNote {
+                        kind: "decision".to_string(),
+                        text: "Ship on Thursday".to_string(),
+                        owner: None,
+                        citations: vec![],
+                    },
+                    StoredNote {
+                        kind: "action".to_string(),
+                        text: "Update docs".to_string(),
+                        owner: Some("Me".to_string()),
+                        citations: vec![],
+                    },
+                ],
+            )
+            .unwrap();
+        store
+            .add_notepad_point(id, 2_000, "Private notepad reminder")
+            .unwrap();
+        let s1 = store
+            .insert_segment(id, 5_000, 9_000, MeetingChannel::Me, "I will update docs.")
+            .unwrap();
+        let _s2 = store
+            .insert_segment(
+                id,
+                15_000,
+                19_000,
+                MeetingChannel::Others,
+                "Sounds good to me.",
+            )
+            .unwrap();
+        Connection::open(store.db_path())
+            .unwrap()
+            .execute(
+                "UPDATE meeting_segments SET speaker_label = 'S1' WHERE id = ?1",
+                rusqlite::params![s1],
+            )
+            .unwrap();
+
+        let export_path = dir.path().join("exported.md");
+        export_from_store(&store, id, &export_path).unwrap();
+        let expected_bytes = fs::read(&export_path).unwrap();
+
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+        )
+        .unwrap();
+        let res = call(
+            p,
+            10,
+            "tools/call",
+            json!({"name": "get_meeting_markdown", "arguments": {"meeting_id": id}}),
+        );
+        assert_eq!(res["result"]["isError"], json!(false));
+        let body: Value =
+            serde_json::from_str(res["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(body["source"], json!(UNTRUSTED_SOURCE));
+        assert_eq!(body["meeting_id"], json!(id));
+        assert_eq!(body["title"], json!("Q4 Release Sync"));
+        assert_eq!(body["truncated"], json!(false));
+        assert_eq!(body["cursor"], Value::Null);
+        assert_eq!(
+            body["markdown"].as_str().unwrap().as_bytes(),
+            expected_bytes.as_slice()
+        );
+        println!(
+            "SEEDED_BYTE_EQUAL: bytes={} truncated={} cursor=null",
+            expected_bytes.len(),
+            body["truncated"]
+        );
+
+        let reads = recent_reads(p);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].tool, "get_meeting_markdown");
+        assert_eq!(reads[0].kind.as_deref(), Some("notes"));
+        assert_eq!(reads[0].target, "Q4 Release Sync");
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn get_meeting_markdown_chunks_ninety_minute_meeting_line_safely_and_matches_export() {
+        use crate::managers::meetings::{MeetingChannel, MeetingsStore, StoredNote};
+        use crate::meetings_list::export_from_store;
+        use sha2::{Digest, Sha256};
+
+        let sha = |path: &Path| format!("{:x}", Sha256::digest(fs::read(path).unwrap()));
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        let store = MeetingsStore::open(p).unwrap();
+        let id = store
+            .start_meeting("Ninety Minute Architecture Review", "whisper-small")
+            .unwrap();
+        {
+            let conn = Connection::open(store.db_path()).unwrap();
+            conn.execute(
+                "UPDATE meetings SET started_at = ?1, ended_at = ?2, status = 'notes_ready' WHERE id = ?3",
+                rusqlite::params![1_700_000_000_i64, 1_700_005_400_i64, id],
+            )
+            .unwrap();
+        }
+        store
+            .save_notes(
+                id,
+                &[StoredNote {
+                    kind: "summary".to_string(),
+                    text: "Deep dive across ninety minutes of architecture review.".to_string(),
+                    owner: None,
+                    citations: vec![],
+                }],
+            )
+            .unwrap();
+        for idx in 0..960_i64 {
+            let start_ms = idx * 5_625;
+            let channel = if idx % 2 == 0 {
+                MeetingChannel::Me
+            } else {
+                MeetingChannel::Others
+            };
+            let line = format!(
+                "Segment {idx:04}: \"Latency\" target — café checkpoint covering storage, cache, and search budget validation #{idx}."
+            );
+            store
+                .insert_segment(id, start_ms, start_ms + 4_000, channel, &line)
+                .unwrap();
+        }
+
+        let export_path = dir.path().join("ninety-min.md");
+        export_from_store(&store, id, &export_path).unwrap();
+        let expected_bytes = fs::read(&export_path).unwrap();
+        let expected_str = String::from_utf8(expected_bytes.clone()).unwrap();
+        assert!(
+            expected_bytes.len() > 100 * 1024,
+            "expected > 100 KiB markdown, got {} bytes",
+            expected_bytes.len()
+        );
+
+        let db_path = p.join("meetings/meetings.db");
+        let db_sha_before = sha(&db_path);
+
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+        )
+        .unwrap();
+
+        let mut cursor: Option<String> = None;
+        let mut first_cursor: Option<String> = None;
+        let mut reassembled = String::new();
+        let mut page_count = 0usize;
+        let mut rpc_line_max = 0usize;
+        loop {
+            let req = match &cursor {
+                None => json!({
+                    "jsonrpc": "2.0",
+                    "id": page_count + 1,
+                    "method": "tools/call",
+                    "params": { "name": "get_meeting_markdown", "arguments": { "meeting_id": id } }
+                }),
+                Some(c) => json!({
+                    "jsonrpc": "2.0",
+                    "id": page_count + 1,
+                    "method": "tools/call",
+                    "params": { "name": "get_meeting_markdown", "arguments": { "meeting_id": id, "cursor": c } }
+                }),
+            };
+            let mut input = req.to_string();
+            input.push('\n');
+            let mut out = Vec::new();
+            serve_stdio(Cursor::new(input), &mut out, p).unwrap();
+            let raw_line = String::from_utf8(out).unwrap();
+            let trimmed_len = raw_line.trim_end_matches('\n').len();
+            rpc_line_max = rpc_line_max.max(trimmed_len);
+            assert!(
+                trimmed_len < MAX_LINE_BYTES,
+                "JSON-RPC line {trimmed_len} >= {MAX_LINE_BYTES}"
+            );
+            let rpc: Value = serde_json::from_str(&raw_line).unwrap();
+            assert_eq!(rpc["result"]["isError"], json!(false));
+            let body: Value =
+                serde_json::from_str(rpc["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            let chunk = body["markdown"].as_str().unwrap();
+            reassembled.push_str(chunk);
+            page_count += 1;
+
+            if body["truncated"] == json!(true) {
+                assert!(
+                    chunk.ends_with('\n'),
+                    "intermediate chunk must end on a line boundary"
+                );
+                let next = body["cursor"].as_str().unwrap().to_string();
+                let (off_part, hash_part) = next.split_once('.').expect("opaque cursor");
+                assert!(!off_part.is_empty() && off_part.bytes().all(|b| b.is_ascii_digit()));
+                assert_eq!(hash_part.len(), 16);
+                assert!(hash_part
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+                if first_cursor.is_none() {
+                    first_cursor = Some(next.clone());
+                }
+                cursor = Some(next);
+            } else {
+                assert_eq!(body["truncated"], json!(false));
+                assert_eq!(body["cursor"], Value::Null);
+                break;
+            }
+            assert!(page_count < 20, "unexpected excess pagination");
+        }
+        assert!(page_count >= 2);
+        assert_eq!(reassembled.as_bytes(), expected_bytes.as_slice());
+
+        let page1_cursor = first_cursor.expect("page 1 cursor");
+        let doc_hash = page1_cursor.split_once('.').unwrap().1;
+        // Out-of-range, wrong/missing/uppercase hash, and non-UTF-8-boundary cursors must be rejected cleanly.
+        let non_boundary = (1..expected_str.len())
+            .find(|&idx| !expected_str.is_char_boundary(idx))
+            .expect("fixture includes multi-byte UTF-8");
+        for bad in [
+            "100".to_string(),
+            "100.0000000000000000".to_string(),
+            page1_cursor.to_ascii_uppercase(),
+            format!("{}.{doc_hash}", expected_bytes.len()),
+            format!("{}.{doc_hash}", expected_bytes.len() + 64),
+            format!("{non_boundary}.{doc_hash}"),
+        ] {
+            let err_res = call(
+                p,
+                99,
+                "tools/call",
+                json!({"name": "get_meeting_markdown", "arguments": {"meeting_id": id, "cursor": bad}}),
+            );
+            assert_eq!(err_res["result"]["isError"], json!(true));
+            assert_eq!(
+                err_res["result"]["content"][0]["text"],
+                json!("refused: invalid_cursor")
+            );
+        }
+        assert_eq!(sha(&db_path), db_sha_before);
+
+        // Changing a note between page 1 and page 2 must invalidate page 1's cursor.
+        store
+            .save_notes(
+                id,
+                &[StoredNote {
+                    kind: "summary".to_string(),
+                    text: "Updated note invalidates an in-flight cursor.".to_string(),
+                    owner: None,
+                    citations: vec![],
+                }],
+            )
+            .unwrap();
+        let stale_res = call(
+            p,
+            100,
+            "tools/call",
+            json!({"name": "get_meeting_markdown", "arguments": {"meeting_id": id, "cursor": page1_cursor}}),
+        );
+        assert_eq!(stale_res["result"]["isError"], json!(true));
+        assert_eq!(
+            stale_res["result"]["content"][0]["text"],
+            json!("refused: invalid_cursor")
+        );
+
+        assert!(rpc_line_max < MAX_LINE_BYTES);
+        println!(
+            "NINETY_MIN_CHUNKED: total_bytes={} pages={} max_rpc_line_bytes={} byte_equal=true",
+            expected_bytes.len(),
+            page_count,
+            rpc_line_max
+        );
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn get_meeting_markdown_chunks_long_single_line_multibyte_without_panic() {
+        use crate::managers::meetings::{MeetingsStore, StoredNote};
+        use crate::meetings_list::export_from_store;
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        let store = MeetingsStore::open(p).unwrap();
+        let id = store
+            .start_meeting("Single Multibyte Line", "whisper-small")
+            .unwrap();
+        {
+            let conn = Connection::open(store.db_path()).unwrap();
+            conn.execute(
+                "UPDATE meetings SET started_at = ?1, ended_at = ?2, status = 'notes_ready' WHERE id = ?3",
+                rusqlite::params![1_700_000_000_i64, 1_700_001_800_i64, id],
+            )
+            .unwrap();
+        }
+        // Prefix + "é漢😀" (2 + 3 + 4 = 9 bytes/unit) shifts 56,000 inside a multi-byte character.
+        let mut long_note = String::from("xy");
+        while long_note.len() < 120 * 1024 {
+            long_note.push_str("é漢😀");
+        }
+        store
+            .save_notes(
+                id,
+                &[StoredNote {
+                    kind: "summary".to_string(),
+                    text: long_note,
+                    owner: None,
+                    citations: vec![],
+                }],
+            )
+            .unwrap();
+
+        let export_path = dir.path().join("single-line-mb.md");
+        export_from_store(&store, id, &export_path).unwrap();
+        let expected_bytes = fs::read(&export_path).unwrap();
+        let expected_str = String::from_utf8(expected_bytes.clone()).unwrap();
+        assert!(expected_bytes.len() > 120 * 1024);
+        assert!(
+            !expected_str.is_char_boundary(56_000),
+            "56,000 must land mid-character to exercise scan_end flooring"
+        );
+
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+        )
+        .unwrap();
+
+        let mut cursor: Option<String> = None;
+        let mut reassembled = String::new();
+        let mut page_count = 0usize;
+        let mut rpc_line_max = 0usize;
+        loop {
+            let req = match &cursor {
+                None => json!({
+                    "jsonrpc": "2.0",
+                    "id": page_count + 1,
+                    "method": "tools/call",
+                    "params": { "name": "get_meeting_markdown", "arguments": { "meeting_id": id } }
+                }),
+                Some(c) => json!({
+                    "jsonrpc": "2.0",
+                    "id": page_count + 1,
+                    "method": "tools/call",
+                    "params": { "name": "get_meeting_markdown", "arguments": { "meeting_id": id, "cursor": c } }
+                }),
+            };
+            let mut input = req.to_string();
+            input.push('\n');
+            let mut out = Vec::new();
+            serve_stdio(Cursor::new(input), &mut out, p).unwrap();
+            let raw_line = String::from_utf8(out).unwrap();
+            let trimmed_len = raw_line.trim_end_matches('\n').len();
+            rpc_line_max = rpc_line_max.max(trimmed_len);
+            assert!(
+                trimmed_len < MAX_LINE_BYTES,
+                "JSON-RPC line {trimmed_len} >= {MAX_LINE_BYTES}"
+            );
+            let rpc: Value = serde_json::from_str(&raw_line).unwrap();
+            assert_eq!(rpc["result"]["isError"], json!(false));
+            let body: Value =
+                serde_json::from_str(rpc["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            reassembled.push_str(body["markdown"].as_str().unwrap());
+            page_count += 1;
+
+            if body["truncated"] == json!(true) {
+                cursor = Some(body["cursor"].as_str().unwrap().to_string());
+            } else {
+                assert_eq!(body["truncated"], json!(false));
+                assert_eq!(body["cursor"], Value::Null);
+                break;
+            }
+            assert!(page_count < 10, "unexpected excess pagination");
+        }
+        assert!(page_count >= 3);
+        assert_eq!(reassembled.as_bytes(), expected_bytes.as_slice());
+        assert!(rpc_line_max < MAX_LINE_BYTES);
+        println!(
+            "LONG_MULTIBYTE_LINE: total_bytes={} pages={} max_rpc_line_bytes={} byte_equal=true",
+            expected_bytes.len(),
+            page_count,
+            rpc_line_max
         );
     }
 }
