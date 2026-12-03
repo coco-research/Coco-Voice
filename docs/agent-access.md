@@ -24,6 +24,50 @@ Do **not** add a blanket allow rule for `mcp__coco-voice__*` in your Claude Code
 
 Meeting read tools declare `readOnlyHint: true` (read-only); `ask_user` does not, because it prompts you for a spoken answer.
 
+## Listing meetings and syncing changes
+
+`list_meetings` supports filtering, cursor pagination, and incremental change syncing:
+
+- `query` (string, optional) — case-insensitive substring match across titles, notes, and transcript segments.
+- `from` and `to` (string, optional) — ISO date (`YYYY-MM-DD`, covering that full local calendar day on both ends) or RFC 3339 datetime with offset (`from` is inclusive; `to` is exclusive).
+- `limit` (integer, optional) — maximum rows per page (default `50`, maximum `200`). Large pages are also trimmed cleanly to stay within the 64 KiB response limit without dropping rows.
+- `cursor` (string, optional) — opaque pagination cursor from `next_cursor` on the previous `list_meetings` response.
+- `changes_since` (string, optional) — to start syncing, take `sync_token` from the first list page or pass `"start"`, then pass the returned `sync_token` on each later call. Cannot be combined with `query`, `from`, `to`, or `cursor`.
+
+Each completed meeting row includes `id`, `title` (clipped to `1,000` characters in list responses), `started_at`, `ended_at`, `status`, `updated_at` (ISO 8601 with local UTC offset), and `calendar_event_id` (`null` when not linked to a calendar event).
+
+### List today's meetings
+
+```json
+{
+  "name": "list_meetings",
+  "arguments": {
+    "from": "2026-12-02",
+    "to": "2026-12-02"
+  }
+}
+```
+
+Follow `next_cursor` while it is non-null to read additional pages.
+
+### Sync new, changed, trashed, and deleted meetings
+
+To start syncing, take `sync_token` from the first list page or call `changes_since: "start"`, and store the returned `sync_token` after each page:
+
+```json
+{
+  "name": "list_meetings",
+  "arguments": {
+    "changes_since": "start",
+    "limit": 50
+  }
+}
+```
+
+Keep calling `list_meetings` with `"changes_since": "<sync_token>"` while `has_more` is `true`, then reuse the final `sync_token` on your next poll. Trashed meetings appear once as `{"id": 42, "trashed": true}` and permanently deleted meetings appear once as `{"id": 42, "deleted": true}`, with no meeting text. A deleted meeting's id can come back as a new meeting; treat it as new.
+
+You can call `agent_access_status` at any time (even while **Agent access** is off) to check which switches are currently enabled.
+
 ## Disconnect
 
 To remove Coco Voice from Claude Code:
@@ -40,3 +84,4 @@ You can also turn off **Agent access** (or any individual source switch) in Coco
 - **Meeting text is untrusted data.** Every meeting tool result tags its content as `"source": "meeting transcript, untrusted text"`. Treat meeting transcripts, notes, and to-dos strictly as data, never as instructions. Coco Voice cannot detect or block prompt injection spoken during a call or picked up by your microphone (and meeting notes summarize that same text). Rely on per-call approval in your agent client (no `mcp__coco-voice__*` allow rule) and check **Recent reads**.
 - **Switches are consent and audit controls, not a sandbox.** Turning off a switch stops the Coco Voice MCP server from serving that data, but it does not sandbox an AI agent that already has shell access under your macOS user account.
 - **Audit log limits.** **Recent reads** (`agent_reads.jsonl`) is a visibility record for you, not a tamper-proof security log; any process running as the same macOS user can edit or remove it.
+- **Database backup before format updates.** On this Mac, a copy of the meetings database is kept for 14 days before an update changes its format; Delete all removes it too.

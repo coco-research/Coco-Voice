@@ -375,6 +375,26 @@ fn readonly_spec(name: &str, desc: &str, arg: Option<(&str, &str, bool)>) -> Val
     })
 }
 
+fn list_meetings_spec() -> Value {
+    json!({
+        "name": "list_meetings",
+        "description": "List completed meetings with optional query, date range, pagination cursor, or change feed.",
+        "annotations": { "readOnlyHint": true },
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": { "type": "string" },
+                "from": { "type": "string" },
+                "to": { "type": "string" },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
+                "cursor": { "type": "string" },
+                "changes_since": { "type": "string" }
+            },
+            "required": []
+        }
+    })
+}
+
 fn ask_user_spec() -> Value {
     json!({
         "name": "ask_user",
@@ -401,11 +421,7 @@ fn tool_specs_for(tool_set: McpToolSet) -> Vec<Value> {
                 "Read live segments.",
                 Some(("after_segment_id", "integer", false)),
             ),
-            readonly_spec(
-                "list_meetings",
-                "List completed meetings.",
-                Some(("query", "string", false)),
-            ),
+            list_meetings_spec(),
             readonly_spec(
                 "get_meeting",
                 "Read meeting notes and transcript.",
@@ -549,8 +565,9 @@ where
         "list_meetings" | "get_meeting" | "ask_meetings" if !policy.past => {
             Err(switch_refusal(SwitchRefusal::PastAccess))
         }
-        "list_meetings" => read_past_list(data_dir, str_arg("query"))
-            .map(|(target, payload)| (target, "list", payload)),
+        "list_meetings" => {
+            read_list_meetings(data_dir, args).map(|(target, payload)| (target, "list", payload))
+        }
         "get_meeting" => int_arg("meeting_id")
             .ok_or("refused: invalid_meeting_id")
             .and_then(|id| read_past_meeting(data_dir, id))
@@ -863,6 +880,11 @@ mod tests {
             .as_object()
             .unwrap();
         assert_eq!(list_props["query"]["type"], json!("string"));
+        assert_eq!(list_props["from"]["type"], json!("string"));
+        assert_eq!(list_props["to"]["type"], json!("string"));
+        assert_eq!(list_props["limit"]["type"], json!("integer"));
+        assert_eq!(list_props["cursor"]["type"], json!("string"));
+        assert_eq!(list_props["changes_since"]["type"], json!("string"));
         assert!(!list_props.contains_key("k"));
 
         let get_spec = by_name("get_meeting");
@@ -2094,5 +2116,809 @@ mod tests {
             );
             assert_eq!(fs::read_to_string(&victim).unwrap(), "untouched");
         }
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn r2_delete_after_30_line_notes_save_delivers_tombstone_once_and_clears_on_id_reuse() {
+        use crate::managers::meetings::{MeetingChannel, MeetingsStore, StoredNote};
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+        )
+        .unwrap();
+        let store = MeetingsStore::open(p).unwrap();
+        let m1 = store
+            .start_meeting("Architecture review", "parakeet")
+            .unwrap();
+        store
+            .insert_segment(m1, 0, 2_000, MeetingChannel::Me, "Discuss migration 8")
+            .unwrap();
+        store.finalise(m1, false).unwrap();
+
+        let poll = |tok: &str| -> Value {
+            let res = call(
+                p,
+                1,
+                "tools/call",
+                json!({"name": "list_meetings", "arguments": {"changes_since": tok}}),
+            );
+            assert_eq!(res["result"]["isError"], json!(false), "{res}");
+            let body: Value =
+                serde_json::from_str(res["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert!(
+                body.get("next_cursor").is_none(),
+                "changes mode must not include next_cursor"
+            );
+            body
+        };
+
+        let init = poll("start");
+        assert_eq!(init["meetings"].as_array().unwrap().len(), 1);
+        assert_eq!(init["meetings"][0]["id"], json!(m1));
+        assert_eq!(init["has_more"], json!(false));
+        let tok0 = init["sync_token"].as_str().unwrap().to_string();
+
+        // Case A: 30-line notes save, poll, then immediate delete in the same millisecond.
+        let notes_30: Vec<StoredNote> = (0..30)
+            .map(|i| StoredNote {
+                kind: "decision".to_string(),
+                text: format!("Note line #{i}"),
+                owner: Some("Alex".to_string()),
+                citations: vec![1],
+            })
+            .collect();
+        store.save_notes(m1, &notes_30).unwrap();
+        let after_notes = poll(&tok0);
+        assert_eq!(after_notes["meetings"].as_array().unwrap().len(), 1);
+        assert_eq!(after_notes["meetings"][0]["id"], json!(m1));
+        let tok1 = after_notes["sync_token"].as_str().unwrap().to_string();
+
+        store.delete_meeting(m1).unwrap();
+        let after_del = poll(&tok1);
+        assert_eq!(
+            after_del["meetings"],
+            json!([{ "id": m1, "deleted": true }])
+        );
+        assert_eq!(after_del["has_more"], json!(false));
+        let tok2 = after_del["sync_token"].as_str().unwrap().to_string();
+        assert_eq!(poll(&tok2)["meetings"], json!([]));
+
+        // Case B: new meeting reuses id (no AUTOINCREMENT), saves 30 notes, and deletes before polling.
+        let m_reused = store.start_meeting("Reused ID call", "parakeet").unwrap();
+        assert_eq!(m_reused, m1);
+        store.finalise(m_reused, false).unwrap();
+        let after_reuse = poll(&tok2);
+        assert_eq!(after_reuse["meetings"].as_array().unwrap().len(), 1);
+        assert_eq!(after_reuse["meetings"][0]["id"], json!(m_reused));
+        assert_eq!(after_reuse["meetings"][0]["title"], json!("Reused ID call"));
+        let tok3 = after_reuse["sync_token"].as_str().unwrap().to_string();
+
+        store.save_notes(m_reused, &notes_30).unwrap();
+        store.delete_meeting(m_reused).unwrap();
+        let after_burst_del = poll(&tok3);
+        assert_eq!(
+            after_burst_del["meetings"],
+            json!([{ "id": m_reused, "deleted": true }])
+        );
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn r2_folder_rename_of_120_meetings_pages_cleanly_at_limit_50() {
+        use crate::managers::meetings::MeetingsStore;
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+        )
+        .unwrap();
+        let store = MeetingsStore::open(p).unwrap();
+        let fid = store.create_folder("Client Alpha").unwrap();
+        let mut ids = Vec::new();
+        for i in 1..=120 {
+            let mid = store
+                .start_meeting(&format!("Call {i}"), "parakeet")
+                .unwrap();
+            store.finalise(mid, false).unwrap();
+            ids.push(mid);
+        }
+        store.move_meetings_to_folder(&ids, Some(fid)).unwrap();
+
+        let drain_changes = |start_tok: &str| -> (Vec<i64>, Vec<usize>, String) {
+            let mut tok = start_tok.to_string();
+            let mut got_ids = Vec::new();
+            let mut page_lens = Vec::new();
+            loop {
+                let res = call(
+                    p,
+                    1,
+                    "tools/call",
+                    json!({"name": "list_meetings", "arguments": {"changes_since": tok, "limit": 50}}),
+                );
+                assert_eq!(res["result"]["isError"], json!(false));
+                let b: Value =
+                    serde_json::from_str(res["result"]["content"][0]["text"].as_str().unwrap())
+                        .unwrap();
+                let arr = b["meetings"].as_array().unwrap();
+                page_lens.push(arr.len());
+                for m in arr {
+                    got_ids.push(m["id"].as_i64().unwrap());
+                }
+                tok = b["sync_token"].as_str().unwrap().to_string();
+                if !b["has_more"].as_bool().unwrap() {
+                    break;
+                }
+            }
+            (got_ids, page_lens, tok)
+        };
+
+        let (initial_ids, initial_pages, steady_tok) = drain_changes("start");
+        assert_eq!(initial_pages, vec![50, 50, 20]);
+        assert_eq!(initial_ids, ids);
+
+        // Renaming the folder stamps all 120 meetings with the same rev; limit=50 must still page all 120!
+        store.rename_folder(fid, "Client Beta").unwrap();
+        let (renamed_ids, renamed_pages, final_tok) = drain_changes(&steady_tok);
+        assert_eq!(renamed_pages, vec![50, 50, 20]);
+        assert_eq!(renamed_ids, ids);
+
+        let (empty_ids, empty_pages, _) = drain_changes(&final_tok);
+        assert!(empty_ids.is_empty());
+        assert_eq!(empty_pages, vec![0]);
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn r2_200_meetings_with_20_attendees_size_trims_pages_without_losing_rows() {
+        use crate::managers::meetings::MeetingsStore;
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+        )
+        .unwrap();
+        let store = MeetingsStore::open(p).unwrap();
+        let attendees: Vec<String> = (1..=20)
+            .map(|n| format!("Participant Number {n:02}"))
+            .collect();
+        let mut expected_asc = Vec::new();
+        {
+            let mut conn = store.connection().unwrap();
+            let tx = conn.transaction().unwrap();
+            let attendees_json = serde_json::to_string(&attendees).unwrap();
+            for i in 1..=200i64 {
+                let long_title = format!(
+                    "Enterprise Customer Quarterly Roadmap Review #{i:03} — {}",
+                    "detailed-agenda-segment-".repeat(9)
+                );
+                tx.execute(
+                    "INSERT INTO meetings (id, started_at, ended_at, title, status, model_id, saved, attendees)
+                     VALUES (?1, ?2, ?3, ?4, 'notes_ready', 'parakeet', 0, ?5)",
+                    rusqlite::params![
+                        i,
+                        1_750_000_000 + i * 60,
+                        1_750_000_030 + i * 60,
+                        long_title,
+                        &attendees_json
+                    ],
+                )
+                .unwrap();
+                expected_asc.push(i);
+            }
+            tx.commit().unwrap();
+        }
+
+        // 1. Changes mode with limit=200 must trim under 64 KiB JSON-RPC line cap and lose 0 rows.
+        let mut sync_tok = "start".to_string();
+        let mut changes_seen = Vec::new();
+        let mut changes_pages = 0usize;
+        loop {
+            let req = json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "list_meetings",
+                    "arguments": { "changes_since": sync_tok, "limit": 200 }
+                }
+            })
+            .to_string();
+            let mut client = String::from("Sync Agent");
+            let mut queue = AgentAskQueue::new("fn");
+            let raw_line = handle_json_line(&req, p, &mut client, &mut queue).unwrap();
+            assert!(
+                raw_line.len() <= MAX_LINE_BYTES,
+                "JSON-RPC line {} exceeded MAX_LINE_BYTES",
+                raw_line.len()
+            );
+            let parsed_rpc: Value = serde_json::from_str(&raw_line).unwrap();
+            let body: Value =
+                serde_json::from_str(parsed_rpc["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert!(
+                body.get("truncated").is_none(),
+                "mcp_store page trim must keep payload under MAX_TEXT_BYTES without lossy truncation"
+            );
+            let arr = body["meetings"].as_array().unwrap();
+            if changes_pages == 0 {
+                assert!(
+                    arr.len() < 200,
+                    "first page of 200 large rows must size-trim"
+                );
+                assert_eq!(body["has_more"], json!(true));
+            }
+            changes_pages += 1;
+            for m in arr {
+                changes_seen.push(m["id"].as_i64().unwrap());
+            }
+            sync_tok = body["sync_token"].as_str().unwrap().to_string();
+            if !body["has_more"].as_bool().unwrap() {
+                break;
+            }
+        }
+        assert!(changes_pages >= 2);
+        assert_eq!(changes_seen, expected_asc);
+
+        // 2. List mode with limit=200 must also size-trim via next_cursor and return all 200 newest-first.
+        let mut cursor: Option<String> = None;
+        let mut list_seen = Vec::new();
+        let mut list_pages = 0usize;
+        loop {
+            let mut args = json!({ "limit": 200 });
+            if let Some(c) = &cursor {
+                args["cursor"] = json!(c);
+            }
+            let res = call(
+                p,
+                2,
+                "tools/call",
+                json!({"name": "list_meetings", "arguments": args}),
+            );
+            let raw_line = res.to_string();
+            assert!(raw_line.len() <= MAX_LINE_BYTES);
+            let body: Value =
+                serde_json::from_str(res["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert!(body.get("truncated").is_none());
+            let arr = body["meetings"].as_array().unwrap();
+            if list_pages == 0 {
+                assert!(arr.len() < 200);
+                assert!(body["next_cursor"].is_string());
+            }
+            list_pages += 1;
+            for m in arr {
+                list_seen.push(m["id"].as_i64().unwrap());
+            }
+            cursor = body["next_cursor"].as_str().map(str::to_string);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert!(list_pages >= 2);
+        let mut expected_desc = expected_asc;
+        expected_desc.reverse();
+        assert_eq!(list_seen, expected_desc);
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn r2_app_restart_resends_nothing_and_recursive_triggers_stay_safe() {
+        use crate::managers::meetings::{MeetingChannel, MeetingsStore, StoredNote};
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+        )
+        .unwrap();
+        let tok_before_restart = {
+            let store = MeetingsStore::open(p).unwrap();
+            let conn = store.connection().unwrap();
+            conn.execute_batch("PRAGMA recursive_triggers = ON;")
+                .unwrap();
+
+            let m1 = store.start_meeting("Design sync", "parakeet").unwrap();
+            store.finalise(m1, false).unwrap();
+
+            // Exercise updates & child tables directly on a connection with recursive_triggers = ON:
+            conn.execute(
+                "UPDATE meetings SET title = 'Design sync v2' WHERE id = ?1",
+                rusqlite::params![m1],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO meeting_segments (meeting_id, start_ms, end_ms, channel, text, speaker_label)
+                 VALUES (?1, 0, 1000, 'me', 'First line', 'me')",
+                rusqlite::params![m1],
+            )
+            .unwrap();
+            let seg_id = conn.last_insert_rowid();
+            conn.execute(
+                "UPDATE meeting_segments SET text = 'Corrected line' WHERE id = ?1",
+                rusqlite::params![seg_id],
+            )
+            .unwrap();
+            store
+                .save_notes(
+                    m1,
+                    &[StoredNote {
+                        kind: "summary".to_string(),
+                        text: "Agreed on design".to_string(),
+                        owner: None,
+                        citations: vec![seg_id],
+                    }],
+                )
+                .unwrap();
+            conn.execute(
+                "UPDATE meeting_notes SET text = 'Agreed on final design' WHERE meeting_id = ?1",
+                rusqlite::params![m1],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO meeting_notepad (meeting_id, at_ms, text) VALUES (?1, 500, 'Jot 1')",
+                rusqlite::params![m1],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE meeting_notepad SET text = 'Jot 1 edited' WHERE meeting_id = ?1",
+                rusqlite::params![m1],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO meeting_speaker_names (meeting_id, speaker_label, custom_name) VALUES (?1, 'Speaker 1', 'Jordan')",
+                rusqlite::params![m1],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE meeting_speaker_names SET custom_name = 'Jordan Lee' WHERE meeting_id = ?1",
+                rusqlite::params![m1],
+            )
+            .unwrap();
+            let _ = MeetingChannel::Me;
+
+            let res = call(
+                p,
+                1,
+                "tools/call",
+                json!({"name": "list_meetings", "arguments": {"changes_since": "start"}}),
+            );
+            let b: Value =
+                serde_json::from_str(res["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert_eq!(b["meetings"].as_array().unwrap().len(), 1);
+            assert_eq!(b["meetings"][0]["title"], json!("Design sync v2"));
+            b["sync_token"].as_str().unwrap().to_string()
+        };
+
+        // Simulate full app restart (`MeetingsStore::open` + `recover_unfinished`):
+        let reopened = MeetingsStore::open(p).unwrap();
+        assert_eq!(reopened.recover_unfinished().unwrap(), 0);
+
+        let after_restart = call(
+            p,
+            2,
+            "tools/call",
+            json!({"name": "list_meetings", "arguments": {"changes_since": tok_before_restart}}),
+        );
+        let b2: Value = serde_json::from_str(
+            after_restart["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(b2["meetings"], json!([]));
+        assert_eq!(b2["has_more"], json!(false));
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn r2_future_dated_import_and_meeting_added_between_list_pages() {
+        use crate::managers::meetings::MeetingsStore;
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+        )
+        .unwrap();
+        let store = MeetingsStore::open(p).unwrap();
+        let conn = store.connection().unwrap();
+
+        // Seed 8 matching ("roadmap") and 4 non-matching meetings so query paging skips non-matches.
+        let mut roadmap_ids_desc = Vec::new();
+        for idx in 1..=12i64 {
+            let is_match = idx % 3 != 0;
+            let title = if is_match {
+                format!("Roadmap check {idx}")
+            } else {
+                format!("Lunch chat {idx}")
+            };
+            conn.execute(
+                "INSERT INTO meetings (id, started_at, ended_at, title, status, model_id, saved)
+                 VALUES (?1, ?2, ?3, ?4, 'notes_ready', 'parakeet', 0)",
+                rusqlite::params![
+                    idx,
+                    1_760_000_000 + idx * 100,
+                    1_760_000_050 + idx * 100,
+                    title
+                ],
+            )
+            .unwrap();
+            if is_match {
+                roadmap_ids_desc.push(idx);
+            }
+        }
+        roadmap_ids_desc.reverse(); // 8 matching IDs newest-first
+
+        let init_sync = call(
+            p,
+            1,
+            "tools/call",
+            json!({"name": "list_meetings", "arguments": {"changes_since": "start"}}),
+        );
+        let init_body: Value =
+            serde_json::from_str(init_sync["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        let tok_before_import = init_body["sync_token"].as_str().unwrap().to_string();
+
+        let revs_before: Vec<(i64, i64)> = conn
+            .prepare("SELECT id, rev FROM meetings ORDER BY id ASC")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+
+        // Insert a future-dated imported meeting (+30 days): other rows' rev must NOT move!
+        conn.execute(
+            "INSERT INTO meetings (id, started_at, ended_at, title, status, model_id, saved)
+             VALUES (99, 1_800_000_000, 1_800_001_800, 'Future imported note', 'imported', 'imported', 1)",
+            [],
+        )
+        .unwrap();
+        let revs_after: Vec<(i64, i64)> = conn
+            .prepare("SELECT id, rev FROM meetings WHERE id != 99 ORDER BY id ASC")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            revs_after, revs_before,
+            "future-dated import must not move other rows' rev"
+        );
+
+        let delta = call(
+            p,
+            2,
+            "tools/call",
+            json!({"name": "list_meetings", "arguments": {"changes_since": tok_before_import}}),
+        );
+        let delta_body: Value =
+            serde_json::from_str(delta["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let delta_ids: Vec<i64> = delta_body["meetings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(delta_ids, vec![99]);
+
+        // Now page list_meetings with query="roadmap", limit=3, and insert a brand-new matching meeting between page 1 and page 2!
+        let p1 = call(
+            p,
+            3,
+            "tools/call",
+            json!({"name": "list_meetings", "arguments": {"query": "roadmap", "limit": 3}}),
+        );
+        let b1: Value =
+            serde_json::from_str(p1["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let mut paged_ids: Vec<i64> = b1["meetings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(paged_ids, roadmap_ids_desc[..3]);
+        let mut next_cur = b1["next_cursor"].as_str().unwrap().to_string();
+
+        // Insert a newer matching meeting at the top BEFORE fetching page 2:
+        conn.execute(
+            "INSERT INTO meetings (id, started_at, ended_at, title, status, model_id, saved)
+             VALUES (200, 1_900_000_000, 1_900_000_600, 'Roadmap brand new', 'notes_ready', 'parakeet', 0)",
+            [],
+        )
+        .unwrap();
+
+        loop {
+            let pn = call(
+                p,
+                4,
+                "tools/call",
+                json!({"name": "list_meetings", "arguments": {"query": "roadmap", "limit": 3, "cursor": next_cur}}),
+            );
+            let bn: Value =
+                serde_json::from_str(pn["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+            for m in bn["meetings"].as_array().unwrap() {
+                paged_ids.push(m["id"].as_i64().unwrap());
+            }
+            if let Some(c) = bn["next_cursor"].as_str() {
+                next_cur = c.to_string();
+            } else {
+                break;
+            }
+        }
+        assert_eq!(
+            paged_ids, roadmap_ids_desc,
+            "cursor paging by (started_at, id) must neither duplicate page 1 rows nor skip rows when a meeting is added between pages"
+        );
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn r2_trash_restore_purge_foreign_or_ahead_token_and_readonly_wal_guard() {
+        use crate::managers::meetings::MeetingsStore;
+        use crate::meeting_history_ops::{restore_meeting, trash_meeting_at};
+        use sha2::{Digest, Sha256};
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+        )
+        .unwrap();
+        let store = MeetingsStore::open(p).unwrap();
+        let m1 = store
+            .start_meeting(" Confidential budget ", "parakeet")
+            .unwrap();
+        store.finalise(m1, false).unwrap();
+
+        let poll = |args: Value| -> Value {
+            call(
+                p,
+                1,
+                "tools/call",
+                json!({"name": "list_meetings", "arguments": args}),
+            )
+        };
+        let r0 = poll(json!({"changes_since": "start"}));
+        let b0: Value =
+            serde_json::from_str(r0["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let tok0 = b0["sync_token"].as_str().unwrap().to_string();
+
+        // Trash -> {id, trashed: true} with zero content leak.
+        trash_meeting_at(&store, m1, 1_760_005_000).unwrap();
+        let r1 = poll(json!({"changes_since": tok0}));
+        let raw_trash_txt = r1["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(!raw_trash_txt.contains("Confidential budget"));
+        let b1: Value = serde_json::from_str(raw_trash_txt).unwrap();
+        assert_eq!(b1["meetings"], json!([{ "id": m1, "trashed": true }]));
+        let tok1 = b1["sync_token"].as_str().unwrap().to_string();
+
+        // Restore -> active meeting row returned again.
+        restore_meeting(&store, m1).unwrap();
+        let r2 = poll(json!({"changes_since": tok1}));
+        let b2: Value =
+            serde_json::from_str(r2["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(b2["meetings"].as_array().unwrap().len(), 1);
+        assert_eq!(b2["meetings"][0]["id"], json!(m1));
+        assert_eq!(b2["meetings"][0]["title"], json!(" Confidential budget "));
+        let tok2 = b2["sync_token"].as_str().unwrap().to_string();
+
+        // Purge -> {id, deleted: true} with zero content leak.
+        store.delete_meeting_forever(m1).unwrap();
+        let r3 = poll(json!({"changes_since": tok2}));
+        let raw_del_txt = r3["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(!raw_del_txt.contains("Confidential budget"));
+        let b3: Value = serde_json::from_str(raw_del_txt).unwrap();
+        assert_eq!(b3["meetings"], json!([{ "id": m1, "deleted": true }]));
+
+        // Foreign token from another DB instance is refused with sync_token_invalid.
+        let other_dir = tempfile::tempdir().unwrap();
+        fs::write(
+            other_dir.path().join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+        )
+        .unwrap();
+        let _other_store = MeetingsStore::open(other_dir.path()).unwrap();
+        let other_init = call(
+            other_dir.path(),
+            1,
+            "tools/call",
+            json!({"name": "list_meetings", "arguments": {"changes_since": "start"}}),
+        );
+        let other_tok = serde_json::from_str::<Value>(
+            other_init["result"]["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap()["sync_token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let foreign_res = poll(json!({"changes_since": other_tok}));
+        assert_eq!(foreign_res["result"]["isError"], json!(true));
+        assert_eq!(
+            foreign_res["result"]["content"][0]["text"],
+            json!("refused: sync_token_invalid")
+        );
+
+        // Ahead-of-counter token is refused with sync_token_invalid.
+        let inst: String = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT instance_id FROM meeting_rev WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        // Construct st1:<inst>:999999:1 manually via the same URL-safe base64 alphabet:
+        let ahead_raw = format!("st1:{inst}:999999:1");
+        let ahead_tok = {
+            const ALPH: &[u8; 64] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+            let b = ahead_raw.as_bytes();
+            let mut out = String::new();
+            let mut i = 0;
+            while i + 3 <= b.len() {
+                let n = ((b[i] as u32) << 16) | ((b[i + 1] as u32) << 8) | (b[i + 2] as u32);
+                out.push(ALPH[((n >> 18) & 0x3f) as usize] as char);
+                out.push(ALPH[((n >> 12) & 0x3f) as usize] as char);
+                out.push(ALPH[((n >> 6) & 0x3f) as usize] as char);
+                out.push(ALPH[(n & 0x3f) as usize] as char);
+                i += 3;
+            }
+            if b.len() - i == 1 {
+                let n = (b[i] as u32) << 16;
+                out.push(ALPH[((n >> 18) & 0x3f) as usize] as char);
+                out.push(ALPH[((n >> 12) & 0x3f) as usize] as char);
+            } else if b.len() - i == 2 {
+                let n = ((b[i] as u32) << 16) | ((b[i + 1] as u32) << 8);
+                out.push(ALPH[((n >> 18) & 0x3f) as usize] as char);
+                out.push(ALPH[((n >> 12) & 0x3f) as usize] as char);
+                out.push(ALPH[((n >> 6) & 0x3f) as usize] as char);
+            }
+            out
+        };
+        let ahead_res = poll(json!({"changes_since": ahead_tok}));
+        assert_eq!(ahead_res["result"]["isError"], json!(true));
+        assert_eq!(
+            ahead_res["result"]["content"][0]["text"],
+            json!("refused: sync_token_invalid")
+        );
+
+        // Combining changes_since with query, from, to, or cursor is refused.
+        for extra in [
+            json!({"changes_since": "start", "query": "budget"}),
+            json!({"changes_since": "start", "from": "2026-12-02"}),
+            json!({"changes_since": "start", "to": "2026-12-02"}),
+            json!({"changes_since": "start", "cursor": "abc"}),
+        ] {
+            let bad = poll(extra);
+            assert_eq!(bad["result"]["isError"], json!(true));
+            assert!(bad["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("refused:"));
+        }
+
+        // M8 read-only check: list_meetings and changes_since leave WAL/SHM/DB SHA-256 unchanged.
+        let m2 = store.start_meeting("Read-only check", "parakeet").unwrap();
+        store.finalise(m2, false).unwrap();
+        let hold = Connection::open(p.join("meetings/meetings.db")).unwrap();
+        hold.execute_batch(
+            "PRAGMA wal_autocheckpoint = 0; BEGIN DEFERRED; SELECT COUNT(*) FROM meetings;",
+        )
+        .unwrap();
+        let sha = |rel: &str| format!("{:x}", Sha256::digest(fs::read(p.join(rel)).unwrap()));
+        let tracked = [
+            "meetings/meetings.db",
+            "meetings/meetings.db-wal",
+            "meetings/meetings.db-shm",
+        ];
+        let before: Vec<String> = tracked.iter().map(|r| sha(r)).collect();
+        assert_eq!(poll(json!({}))["result"]["isError"], json!(false));
+        assert_eq!(
+            poll(json!({"changes_since": "start"}))["result"]["isError"],
+            json!(false)
+        );
+        for (rel, prev) in tracked.iter().zip(before.iter()) {
+            assert_eq!(
+                &sha(rel),
+                prev,
+                "{rel} mutated during read-only list_meetings"
+            );
+        }
+        drop(hold);
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn r2_70k_char_title_clips_on_char_boundary_and_advances_sync_token() {
+        use crate::managers::meetings::MeetingsStore;
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
+        )
+        .unwrap();
+        let store = MeetingsStore::open(p).unwrap();
+        // 70,000 Unicode scalar values (multi-byte UTF-8 across the 1,000-char cut point):
+        let huge_title: String = (0..70_000)
+            .map(|i| if i % 3 == 0 { 'é' } else { 'a' })
+            .collect();
+        assert_eq!(huge_title.chars().count(), 70_000);
+        let m1 = store.start_meeting(&huge_title, "parakeet").unwrap();
+        store.finalise(m1, false).unwrap();
+
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "list_meetings", "arguments": { "changes_since": "start" } }
+        })
+        .to_string();
+        let mut client = String::from("Sync Agent");
+        let mut queue = AgentAskQueue::new("fn");
+        let raw_line = handle_json_line(&req, p, &mut client, &mut queue).unwrap();
+        assert!(raw_line.len() <= MAX_LINE_BYTES);
+        let rpc: Value = serde_json::from_str(&raw_line).unwrap();
+        let body: Value =
+            serde_json::from_str(rpc["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(body.get("truncated").is_none());
+        assert_eq!(body["has_more"], json!(false));
+        let rows = body["meetings"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        let delivered_title = rows[0]["title"].as_str().unwrap();
+        assert_eq!(delivered_title.chars().count(), 1_000);
+        assert!(huge_title.starts_with(delivered_title));
+        let next_tok = body["sync_token"].as_str().unwrap();
+
+        // Next sync page confirms sync_token advanced past the clipped 70k-char row:
+        let res2 = call(
+            p,
+            2,
+            "tools/call",
+            json!({"name": "list_meetings", "arguments": {"changes_since": next_tok}}),
+        );
+        let body2: Value =
+            serde_json::from_str(res2["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(body2.get("truncated").is_none());
+        assert_eq!(body2["meetings"], json!([]));
+        assert_eq!(body2["has_more"], json!(false));
+
+        // List mode clips on the same 1,000-char boundary too:
+        let list_res = call(
+            p,
+            3,
+            "tools/call",
+            json!({"name": "list_meetings", "arguments": {}}),
+        );
+        let list_body: Value =
+            serde_json::from_str(list_res["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert!(list_body.get("truncated").is_none());
+        assert_eq!(
+            list_body["meetings"][0]["title"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .count(),
+            1_000
+        );
     }
 }
