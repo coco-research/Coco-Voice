@@ -87,7 +87,7 @@ pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
 
 use crate::audio_toolkit::audio::AppendWav;
 
-/// Seven migrations. `rusqlite_migration` stores them as `user_version` 7.
+/// Eight migrations. `rusqlite_migration` stores them as `user_version` 8.
 /// A newer meetings.db is refused (`DatabaseTooFarAhead`); dictation is a
 /// different file and is unaffected. The first public meetings binary has to
 /// carry every migration already on disk; a later meetings migration takes the
@@ -187,9 +187,336 @@ static MIGRATIONS: &[M] = &[
         ALTER TABLE meeting_folders ADD COLUMN last_template_id INTEGER;",
     ),
     M::up("ALTER TABLE meetings ADD COLUMN system_audio_silent INTEGER NOT NULL DEFAULT 0;"),
+    M::up(
+        "CREATE TABLE meeting_rev (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            rev INTEGER NOT NULL,
+            instance_id TEXT NOT NULL
+        );
+        INSERT INTO meeting_rev (id, rev, instance_id)
+        VALUES (1, 0, lower(hex(randomblob(16))));
+        ALTER TABLE meetings ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE meetings ADD COLUMN updated_at INTEGER;
+        ALTER TABLE meetings ADD COLUMN calendar_event_id TEXT;
+        CREATE TABLE meeting_tombstones (
+            meeting_id INTEGER PRIMARY KEY,
+            rev INTEGER NOT NULL,
+            deleted_at_ms INTEGER NOT NULL
+        );
+        UPDATE meetings
+        SET updated_at = COALESCE(ended_at, started_at) * 1000
+        WHERE updated_at IS NULL;
+        UPDATE meeting_rev
+        SET rev = 1
+        WHERE id = 1
+          AND EXISTS (
+              SELECT 1 FROM meetings WHERE status NOT IN ('recording', 'processing')
+          );
+        UPDATE meetings
+        SET rev = 1
+        WHERE status NOT IN ('recording', 'processing');
+        CREATE INDEX meetings_rev_id ON meetings(rev, id);
+        CREATE INDEX meetings_started_id ON meetings(started_at DESC, id DESC);
+        CREATE INDEX meeting_tombstones_rev_id ON meeting_tombstones(rev, meeting_id);
+
+        CREATE TRIGGER trg_meetings_clear_tombstone_ins
+        AFTER INSERT ON meetings
+        BEGIN
+            DELETE FROM meeting_tombstones WHERE meeting_id = NEW.id;
+        END;
+
+        CREATE TRIGGER trg_meetings_rev_ins
+        AFTER INSERT ON meetings
+        WHEN NEW.status NOT IN ('recording', 'processing')
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = COALESCE(
+                    NEW.updated_at,
+                    CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+                )
+            WHERE id = NEW.id;
+        END;
+
+        CREATE TRIGGER trg_meetings_rev_upd
+        AFTER UPDATE OF title, started_at, ended_at, status, folder_id, attendees, calendar_event_id ON meetings
+        WHEN NEW.status NOT IN ('recording', 'processing')
+          AND (
+              OLD.title IS NOT NEW.title
+              OR OLD.started_at IS NOT NEW.started_at
+              OR OLD.ended_at IS NOT NEW.ended_at
+              OR OLD.status IS NOT NEW.status
+              OR OLD.folder_id IS NOT NEW.folder_id
+              OR OLD.attendees IS NOT NEW.attendees
+              OR OLD.calendar_event_id IS NOT NEW.calendar_event_id
+          )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = NEW.id;
+        END;
+
+        CREATE TRIGGER trg_meetings_rev_del
+        AFTER DELETE ON meetings
+        WHEN OLD.rev > 0 OR OLD.status NOT IN ('recording', 'processing')
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            INSERT OR REPLACE INTO meeting_tombstones (meeting_id, rev, deleted_at_ms)
+            VALUES (
+                OLD.id,
+                (SELECT rev FROM meeting_rev WHERE id = 1),
+                CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            );
+        END;
+
+        CREATE TRIGGER trg_meeting_notes_rev_ins
+        AFTER INSERT ON meeting_notes
+        WHEN EXISTS (
+            SELECT 1 FROM meetings
+            WHERE id = NEW.meeting_id AND status NOT IN ('recording', 'processing')
+        )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = NEW.meeting_id;
+        END;
+
+        CREATE TRIGGER trg_meeting_notes_rev_del
+        AFTER DELETE ON meeting_notes
+        WHEN EXISTS (
+            SELECT 1 FROM meetings
+            WHERE id = OLD.meeting_id AND status NOT IN ('recording', 'processing')
+        )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = OLD.meeting_id;
+        END;
+
+        CREATE TRIGGER trg_meeting_notes_rev_upd
+        AFTER UPDATE OF kind, text, owner, citations, position ON meeting_notes
+        WHEN (
+            OLD.kind IS NOT NEW.kind
+            OR OLD.text IS NOT NEW.text
+            OR OLD.owner IS NOT NEW.owner
+            OR OLD.citations IS NOT NEW.citations
+            OR OLD.position IS NOT NEW.position
+        )
+          AND EXISTS (
+              SELECT 1 FROM meetings
+              WHERE id = NEW.meeting_id AND status NOT IN ('recording', 'processing')
+          )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = NEW.meeting_id;
+        END;
+
+        CREATE TRIGGER trg_meeting_segments_rev_ins
+        AFTER INSERT ON meeting_segments
+        WHEN EXISTS (
+            SELECT 1 FROM meetings
+            WHERE id = NEW.meeting_id AND status NOT IN ('recording', 'processing')
+        )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = NEW.meeting_id;
+        END;
+
+        CREATE TRIGGER trg_meeting_segments_rev_del
+        AFTER DELETE ON meeting_segments
+        WHEN EXISTS (
+            SELECT 1 FROM meetings
+            WHERE id = OLD.meeting_id AND status NOT IN ('recording', 'processing')
+        )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = OLD.meeting_id;
+        END;
+
+        CREATE TRIGGER trg_meeting_segments_rev_upd
+        AFTER UPDATE OF start_ms, end_ms, channel, text, speaker_label ON meeting_segments
+        WHEN (
+            OLD.start_ms IS NOT NEW.start_ms
+            OR OLD.end_ms IS NOT NEW.end_ms
+            OR OLD.channel IS NOT NEW.channel
+            OR OLD.text IS NOT NEW.text
+            OR OLD.speaker_label IS NOT NEW.speaker_label
+        )
+          AND EXISTS (
+              SELECT 1 FROM meetings
+              WHERE id = NEW.meeting_id AND status NOT IN ('recording', 'processing')
+          )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = NEW.meeting_id;
+        END;
+
+        CREATE TRIGGER trg_meeting_notepad_rev_ins
+        AFTER INSERT ON meeting_notepad
+        WHEN EXISTS (
+            SELECT 1 FROM meetings
+            WHERE id = NEW.meeting_id AND status NOT IN ('recording', 'processing')
+        )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = NEW.meeting_id;
+        END;
+
+        CREATE TRIGGER trg_meeting_notepad_rev_del
+        AFTER DELETE ON meeting_notepad
+        WHEN EXISTS (
+            SELECT 1 FROM meetings
+            WHERE id = OLD.meeting_id AND status NOT IN ('recording', 'processing')
+        )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = OLD.meeting_id;
+        END;
+
+        CREATE TRIGGER trg_meeting_notepad_rev_upd
+        AFTER UPDATE OF at_ms, text ON meeting_notepad
+        WHEN (OLD.at_ms IS NOT NEW.at_ms OR OLD.text IS NOT NEW.text)
+          AND EXISTS (
+              SELECT 1 FROM meetings
+              WHERE id = NEW.meeting_id AND status NOT IN ('recording', 'processing')
+          )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = NEW.meeting_id;
+        END;
+
+        CREATE TRIGGER trg_meeting_speaker_names_rev_ins
+        AFTER INSERT ON meeting_speaker_names
+        WHEN EXISTS (
+            SELECT 1 FROM meetings
+            WHERE id = NEW.meeting_id AND status NOT IN ('recording', 'processing')
+        )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = NEW.meeting_id;
+        END;
+
+        CREATE TRIGGER trg_meeting_speaker_names_rev_del
+        AFTER DELETE ON meeting_speaker_names
+        WHEN EXISTS (
+            SELECT 1 FROM meetings
+            WHERE id = OLD.meeting_id AND status NOT IN ('recording', 'processing')
+        )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = OLD.meeting_id;
+        END;
+
+        CREATE TRIGGER trg_meeting_speaker_names_rev_upd
+        AFTER UPDATE OF speaker_label, custom_name ON meeting_speaker_names
+        WHEN (
+            OLD.speaker_label IS NOT NEW.speaker_label
+            OR OLD.custom_name IS NOT NEW.custom_name
+        )
+          AND EXISTS (
+              SELECT 1 FROM meetings
+              WHERE id = NEW.meeting_id AND status NOT IN ('recording', 'processing')
+          )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = NEW.meeting_id;
+        END;
+
+        CREATE TRIGGER trg_meeting_trash_rev_ins
+        AFTER INSERT ON meeting_trash
+        WHEN EXISTS (
+            SELECT 1 FROM meetings
+            WHERE id = NEW.meeting_id AND status NOT IN ('recording', 'processing')
+        )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = NEW.meeting_id;
+        END;
+
+        CREATE TRIGGER trg_meeting_trash_rev_del
+        AFTER DELETE ON meeting_trash
+        WHEN EXISTS (
+            SELECT 1 FROM meetings
+            WHERE id = OLD.meeting_id AND status NOT IN ('recording', 'processing')
+        )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE id = OLD.meeting_id;
+        END;
+
+        CREATE TRIGGER trg_meeting_folders_rev_upd
+        AFTER UPDATE OF name ON meeting_folders
+        WHEN OLD.name IS NOT NEW.name
+          AND EXISTS (
+              SELECT 1 FROM meetings
+              WHERE folder_id = NEW.id AND status NOT IN ('recording', 'processing')
+          )
+        BEGIN
+            UPDATE meeting_rev SET rev = rev + 1 WHERE id = 1;
+            UPDATE meetings
+            SET rev = (SELECT rev FROM meeting_rev WHERE id = 1),
+                updated_at = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER)
+            WHERE folder_id = NEW.id
+              AND status NOT IN ('recording', 'processing');
+        END;",
+    ),
 ];
 
 pub const MAX_FOLDER_OR_TEMPLATE_NAME_CHARS: usize = 60;
+const BACKUP_RETENTION_DAYS: u64 = 14;
+
+fn is_migration_backup_name(base_name: &str, name: &str) -> bool {
+    name.starts_with(&format!("{base_name}.pre-v")) && name.ends_with(".bak")
+}
+
+fn is_backup_tmp_name(base_name: &str, name: &str) -> bool {
+    name.strip_prefix('.')
+        .and_then(|rest| rest.strip_suffix(".tmp"))
+        .is_some_and(|rest| is_migration_backup_name(base_name, rest))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct MeetingFolder {
@@ -1192,10 +1519,193 @@ impl MeetingsStore {
         Ok(())
     }
 
+    fn sweep_migration_backups_at(db_path: &Path, now: std::time::SystemTime) {
+        let Some(parent) = db_path.parent() else {
+            return;
+        };
+        let base_name = db_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("meetings.db");
+        let Ok(entries) = fs::read_dir(parent) else {
+            return;
+        };
+        let max_age = Duration::from_secs(BACKUP_RETENTION_DAYS * 86_400);
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            let age = fs::symlink_metadata(entry.path())
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|m| now.duration_since(m).ok());
+            if is_backup_tmp_name(base_name, name_str) {
+                // Only a temp copy older than an hour is a crash leftover; a newer one may be in flight.
+                if age.is_some_and(|a| a > Duration::from_secs(3_600)) {
+                    let _ = fs::remove_file(entry.path());
+                }
+            } else if ft.is_file() && is_migration_backup_name(base_name, name_str) {
+                if age.is_some_and(|a| a > max_age) {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+
+    pub fn remove_migration_backups(&self) -> Result<usize> {
+        let Some(parent) = self.db_path.parent() else {
+            return Ok(0);
+        };
+        let base_name = self
+            .db_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("meetings.db");
+        let entries = match fs::read_dir(parent) {
+            Ok(it) => it,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e.into()),
+        };
+        let mut removed = 0usize;
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            if is_migration_backup_name(base_name, name_str)
+                || is_backup_tmp_name(base_name, name_str)
+            {
+                match fs::remove_file(entry.path()) {
+                    Ok(()) => removed += 1,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+        Ok(removed)
+    }
+
+    fn precreate_backup_tmp(tmp_path: &Path) -> Result<fs::File> {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        Ok(opts.open(tmp_path)?)
+    }
+
+    fn vacuum_and_sync_backup_tmp(
+        conn: &Connection,
+        tmp_path: &Path,
+        tmp_file: &fs::File,
+    ) -> Result<()> {
+        let tmp_str = tmp_path
+            .to_str()
+            .ok_or_else(|| anyhow!("non-UTF-8 backup path {}", tmp_path.display()))?;
+        conn.execute("VACUUM INTO ?1", params![tmp_str])?;
+        tmp_file.sync_all()?;
+        Ok(())
+    }
+
+    fn publish_backup_tmp(tmp_path: &Path, dest_path: &Path) -> Result<()> {
+        fs::hard_link(tmp_path, dest_path)?;
+        fs::remove_file(tmp_path)?;
+        Ok(())
+    }
+
+    fn backup_before_migration(
+        conn: &Connection,
+        db_path: &Path,
+        current_version: i64,
+        target_version: i64,
+    ) -> Result<PathBuf> {
+        static BACKUP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let parent = db_path
+            .parent()
+            .ok_or_else(|| anyhow!("no parent dir for {}", db_path.display()))?;
+        let base_name = db_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("meetings.db");
+        let dest_path = parent.join(format!("{base_name}.pre-v{target_version}.bak"));
+        match fs::symlink_metadata(&dest_path) {
+            Ok(meta) if meta.file_type().is_file() && meta.len() > 0 => {
+                info!(
+                    "reusing existing pre-migration meetings backup {} (v{current_version} -> v{target_version})",
+                    dest_path.display()
+                );
+                return Ok(dest_path);
+            }
+            Ok(_) => {
+                let err = anyhow!(
+                    "existing backup path is not a non-empty regular file: {}",
+                    dest_path.display()
+                );
+                log::error!(
+                    "meetings: pre-migration backup of {} (v{current_version} -> v{target_version}) failed: {err:#}",
+                    db_path.display()
+                );
+                return Err(err);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                let err = anyhow::Error::new(e);
+                log::error!(
+                    "meetings: pre-migration backup of {} (v{current_version} -> v{target_version}) failed: {err:#}",
+                    db_path.display()
+                );
+                return Err(err);
+            }
+        }
+        let seq = BACKUP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = parent.join(format!(
+            ".{base_name}.pre-v{target_version}.{}.{seq}.bak.tmp",
+            std::process::id()
+        ));
+        let step_res: Result<()> = (|| {
+            let tmp_file = Self::precreate_backup_tmp(&tmp_path)?;
+            Self::vacuum_and_sync_backup_tmp(conn, &tmp_path, &tmp_file)?;
+            drop(tmp_file);
+            Self::publish_backup_tmp(&tmp_path, &dest_path)
+        })();
+        if let Err(err) = step_res {
+            let _ = fs::remove_file(&tmp_path);
+            log::error!(
+                "meetings: pre-migration backup of {} (v{current_version} -> v{target_version}) failed: {err:#}",
+                db_path.display()
+            );
+            return Err(err);
+        }
+        info!(
+            "created pre-migration meetings backup {} (v{current_version} -> v{target_version})",
+            dest_path.display()
+        );
+        Ok(dest_path)
+    }
+
     fn init(&self) -> Result<()> {
+        Self::sweep_migration_backups_at(&self.db_path, std::time::SystemTime::now());
         let mut conn = Connection::open(&self.db_path)?;
         conn.busy_timeout(Duration::from_secs(1))?;
         let _ = conn.execute_batch("PRAGMA secure_delete = ON;");
+        let current_version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .context("read meetings.db user_version")?;
+        let target_version = MIGRATIONS.len() as i64;
+        if current_version > 0 && current_version < target_version {
+            Self::backup_before_migration(&conn, &self.db_path, current_version, target_version)?;
+        }
         let migrations = Migrations::new(MIGRATIONS.to_vec());
         #[cfg(debug_assertions)]
         migrations.validate().expect("invalid meetings migrations");
@@ -1502,7 +2012,7 @@ mod tests {
         let mv_after: i32 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(mv_after, 7);
+        assert_eq!(mv_after, 8);
         assert_eq!(store.meeting(1).unwrap().title, "0.11.0 Sync");
         assert_eq!(store.segments(1).unwrap().len(), 1);
         assert_eq!(store.notes(1).unwrap().len(), 1);
@@ -1565,7 +2075,7 @@ mod tests {
         let meetings_version: i32 = meetings
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(meetings_version, 7);
+        assert_eq!(meetings_version, 8);
         let mode: String = meetings
             .pragma_query_value(None, "journal_mode", |row| row.get(0))
             .unwrap();
@@ -1751,7 +2261,7 @@ mod tests {
         let version: i32 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
         let row = store.meeting(1).unwrap();
         assert_eq!(row.title, "Old");
     }
@@ -1912,7 +2422,7 @@ mod tests {
         let path = meetings_dir.join("meetings.db");
         {
             let conn = Connection::open(&path).unwrap();
-            conn.pragma_update(None, "user_version", 8).unwrap();
+            conn.pragma_update(None, "user_version", 9).unwrap();
         }
 
         let result = MeetingsStore::open(dir.path());
@@ -2104,7 +2614,7 @@ mod tests {
         let v_after: i32 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(v_after, 7);
+        assert_eq!(v_after, 8);
         assert!(
             !store.system_audio_silent(1).unwrap(),
             "upgraded meeting must default system_audio_silent to false"
@@ -2245,5 +2755,415 @@ mod tests {
         let m2_segs = store.segments(m2).unwrap();
         assert_eq!(m2_segs.len(), 1);
         assert_eq!(m2_segs[0].id, s3);
+    }
+
+    #[test]
+    fn migration_8_keeps_v7_rows_writes_verified_backup_and_aborts_if_backup_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let meetings_dir = dir.path().join("meetings");
+        fs::create_dir_all(&meetings_dir).unwrap();
+        let db_path = meetings_dir.join("meetings.db");
+        {
+            let mut conn = Connection::open(&db_path).unwrap();
+            let v7 = Migrations::new(MIGRATIONS[..7].to_vec());
+            v7.to_latest(&mut conn).unwrap();
+            let _: String = conn
+                .pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))
+                .unwrap();
+            conn.execute_batch(
+                "INSERT INTO meeting_folders (id, name, created_at) VALUES (1, 'Product', 1700000000);
+                 INSERT INTO meetings (id, started_at, ended_at, title, status, model_id, saved, folder_id, attendees)
+                 VALUES (1, 1700000100, 1700001900, 'Alpha sync', 'notes_ready', 'parakeet', 1, 1, '[\"Alex\",\"Sam\"]'),
+                        (2, 1700002000, NULL, 'Unfinished call', 'recording', 'parakeet', 0, NULL, NULL),
+                        (3, 1700003000, 1700003600, 'Trashed sync', 'transcript_ready', 'parakeet', 0, NULL, NULL);
+                 INSERT INTO meeting_segments (id, meeting_id, start_ms, end_ms, channel, text, speaker_label)
+                 VALUES (10, 1, 0, 2000, 'me', 'Line one', 'me'),
+                        (11, 2, 0, 1000, 'others', 'Live line', 'others'),
+                        (12, 3, 0, 1500, 'me', 'Trashed line', 'me');
+                 INSERT INTO meeting_notes (id, meeting_id, kind, text, owner, citations, position)
+                 VALUES (20, 1, 'decision', 'Ship v8', 'Alex', '[10]', 0);
+                 INSERT INTO meeting_notepad (id, meeting_id, at_ms, text)
+                 VALUES (30, 1, 500, 'Check backup');
+                 INSERT INTO meeting_trash (meeting_id, deleted_at) VALUES (3, 1700004000);",
+            )
+            .unwrap();
+        }
+
+        // First prove the data-loss rule on a sibling copy: when backup fails, migration 8 never runs.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let fail_dir = tempfile::tempdir().unwrap();
+            let fail_mdir = fail_dir.path().join("meetings");
+            fs::create_dir_all(&fail_mdir).unwrap();
+            let fail_db = fail_mdir.join("meetings.db");
+            fs::copy(&db_path, &fail_db).unwrap();
+            fs::set_permissions(&fail_mdir, fs::Permissions::from_mode(0o555)).unwrap();
+            let open_res = MeetingsStore::open(fail_dir.path());
+            fs::set_permissions(&fail_mdir, fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(
+                open_res.is_err(),
+                "migration must refuse to run when pre-migration backup cannot be written"
+            );
+            let check_conn = Connection::open(&fail_db).unwrap();
+            let uv: i64 = check_conn
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .unwrap();
+            assert_eq!(uv, 7, "failed backup must leave meetings.db at v7");
+        }
+
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let bak_path = meetings_dir.join("meetings.db.pre-v8.bak");
+        assert!(
+            bak_path.is_file(),
+            "pre-migration backup must exist beside meetings.db"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&bak_path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+
+        let bak_conn = Connection::open(&bak_path).unwrap();
+        let bak_integrity: String = bak_conn
+            .pragma_query_value(None, "integrity_check", |r| r.get(0))
+            .unwrap();
+        assert_eq!(bak_integrity, "ok");
+        let bak_uv: i64 = bak_conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(bak_uv, 7);
+
+        let v8_conn = store.connection().unwrap();
+        for table in [
+            "meetings",
+            "meeting_segments",
+            "meeting_notes",
+            "meeting_notepad",
+            "meeting_folders",
+            "meeting_trash",
+        ] {
+            let c_bak: i64 = bak_conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            let c_v8: i64 = v8_conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(c_v8, c_bak, "row count changed for {table}");
+        }
+
+        let (rev_counter, inst): (i64, String) = v8_conn
+            .query_row(
+                "SELECT rev, instance_id FROM meeting_rev WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(rev_counter, 1);
+        assert_eq!(inst.len(), 32);
+        let rows: Vec<(i64, i64, i64)> = v8_conn
+            .prepare("SELECT id, rev, updated_at FROM meetings ORDER BY id ASC")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (1, 1, 1_700_001_900_000),
+                (2, 0, 1_700_002_000_000),
+                (3, 1, 1_700_003_600_000),
+            ]
+        );
+    }
+
+    #[test]
+    fn s2_v7_migrations_refuse_v8_database_leaving_bytes_identical() {
+        use sha2::{Digest, Sha256};
+
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let store = MeetingsStore::open(dir.path()).unwrap();
+            let id = store.start_meeting("Recorded on v8", "parakeet").unwrap();
+            store
+                .insert_segment(id, 0, 1_500, MeetingChannel::Me, "Segment text")
+                .unwrap();
+            store.finalise(id, false).unwrap();
+            store.checkpoint_and_vacuum_secure().unwrap();
+        }
+        let v8_src = dir.path().join("meetings/meetings.db");
+        let copy_dir = tempfile::tempdir().unwrap();
+        let copy_db = copy_dir.path().join("meetings.db");
+        fs::copy(&v8_src, &copy_db).unwrap();
+
+        let sha_before = format!("{:x}", Sha256::digest(fs::read(&copy_db).unwrap()));
+        let err = {
+            let mut conn = Connection::open(&copy_db).unwrap();
+            conn.busy_timeout(Duration::from_secs(1)).unwrap();
+            let _ = conn.execute_batch("PRAGMA secure_delete = ON;");
+            let v7 = Migrations::new(MIGRATIONS[..7].to_vec());
+            v7.to_latest(&mut conn)
+                .expect_err("v7 migrations must refuse a v8 database")
+        };
+        let sha_after = format!("{:x}", Sha256::digest(fs::read(&copy_db).unwrap()));
+        println!(
+            "S2_V7_ON_V8_PROOF: err={err:?} sha256_before={sha_before} sha256_after={sha_after}"
+        );
+        assert!(
+            format!("{err:?}").contains("DatabaseTooFarAhead"),
+            "unexpected error: {err:?}"
+        );
+        assert_eq!(
+            sha_after, sha_before,
+            "v8 database bytes must stay identical"
+        );
+        assert!(!copy_dir.path().join("meetings.db-wal").exists());
+    }
+
+    #[test]
+    fn backup_lifecycle_0600_reuse_stale_tmp_and_14_day_sweep() {
+        assert_eq!(BACKUP_RETENTION_DAYS, 14);
+        let dir = tempfile::tempdir().unwrap();
+        let mdir = dir.path().join("meetings");
+        fs::create_dir_all(&mdir).unwrap();
+        let db_path = mdir.join("meetings.db");
+        {
+            let mut conn = Connection::open(&db_path).unwrap();
+            Migrations::new(MIGRATIONS[..7].to_vec())
+                .to_latest(&mut conn)
+                .unwrap();
+            conn.execute(
+                "INSERT INTO meetings (id, started_at, ended_at, title, status, model_id, saved)
+                 VALUES (1, 1700000100, 1700000700, 'Step check', 'notes_ready', 'parakeet', 0)",
+                [],
+            )
+            .unwrap();
+
+            // F2 step-by-step 0600 check: precreated empty tmp -> vacuum+sync tmp -> hard-linked final .bak.
+            let step_tmp = mdir.join(".meetings.db.pre-v8.step.bak.tmp");
+            let step_dest = mdir.join("meetings.db.pre-v8.bak");
+            let tmp_f = MeetingsStore::precreate_backup_tmp(&step_tmp).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(
+                    fs::symlink_metadata(&step_tmp)
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o777,
+                    0o600
+                );
+            }
+            MeetingsStore::vacuum_and_sync_backup_tmp(&conn, &step_tmp, &tmp_f).unwrap();
+            drop(tmp_f);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(
+                    fs::symlink_metadata(&step_tmp)
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o777,
+                    0o600
+                );
+            }
+            MeetingsStore::publish_backup_tmp(&step_tmp, &step_dest).unwrap();
+            assert!(!step_tmp.exists());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(
+                    fs::symlink_metadata(&step_dest)
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o777,
+                    0o600
+                );
+            }
+        }
+
+        // Seed stale .bak.tmp, 15d-old .bak (removed), 13d-old .bak (kept), and verify existing pre-v8.bak reuse.
+        let stale_tmp = mdir.join(".meetings.db.pre-v8.99999.0.bak.tmp");
+        fs::write(&stale_tmp, b"partial-crash").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&stale_tmp)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(2 * 3_600))
+            .unwrap();
+        let old_15d = mdir.join("meetings.db.pre-v6.bak");
+        let fresh_13d = mdir.join("meetings.db.pre-v7.bak");
+        fs::write(&old_15d, b"old-backup").unwrap();
+        fs::write(&fresh_13d, b"recent-backup").unwrap();
+        let now = std::time::SystemTime::now();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&old_15d)
+            .unwrap()
+            .set_modified(now - Duration::from_secs(15 * 86_400))
+            .unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&fresh_13d)
+            .unwrap()
+            .set_modified(now - Duration::from_secs(13 * 86_400))
+            .unwrap();
+
+        let pre_v8_bak = mdir.join("meetings.db.pre-v8.bak");
+        let mtime_before = fs::symlink_metadata(&pre_v8_bak)
+            .unwrap()
+            .modified()
+            .unwrap();
+        #[cfg(unix)]
+        let ino_before = {
+            use std::os::unix::fs::MetadataExt;
+            fs::symlink_metadata(&pre_v8_bak).unwrap().ino()
+        };
+
+        let _store = MeetingsStore::open(dir.path()).unwrap();
+        assert!(
+            !stale_tmp.exists(),
+            "stale .bak.tmp must be swept at startup"
+        );
+        assert!(
+            !old_15d.exists(),
+            "15-day-old .bak must be removed at startup"
+        );
+        assert!(
+            fresh_13d.is_file(),
+            "13-day-old .bak must be kept at startup"
+        );
+        let mtime_after = fs::symlink_metadata(&pre_v8_bak)
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_eq!(
+            mtime_after, mtime_before,
+            "existing pre-v8.bak mtime must be unchanged"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(
+                fs::symlink_metadata(&pre_v8_bak).unwrap().ino(),
+                ino_before,
+                "existing pre-v8.bak inode must be reused without rewrite"
+            );
+        }
+    }
+
+    #[test]
+    fn condition1_live_recording_segment_inserts_succeed_fast_and_markdown_file_is_ignored() {
+        let n_inserts = 200usize;
+        let run_bench = |store: &MeetingsStore, live_id: i64| -> (Duration, f64) {
+            // Warm WAL/page cache with one segment, then measure 200 recording inserts.
+            store
+                .insert_segment(live_id, 0, 500, MeetingChannel::Me, "Warmup")
+                .unwrap();
+            let t0 = std::time::Instant::now();
+            for i in 1..=n_inserts {
+                let s_ms = (i as i64) * 1_000;
+                store
+                    .insert_segment(
+                        live_id,
+                        s_ms,
+                        s_ms + 900,
+                        if i % 2 == 0 {
+                            MeetingChannel::Me
+                        } else {
+                            MeetingChannel::Others
+                        },
+                        "Live spoken line during active recording",
+                    )
+                    .unwrap();
+            }
+            let elapsed = t0.elapsed();
+            let us = elapsed.as_secs_f64() * 1_000_000.0 / (n_inserts as f64);
+            (elapsed, us)
+        };
+
+        // 1. v7 baseline (no Migration 8 triggers):
+        let v7_dir = tempfile::tempdir().unwrap();
+        let v7_db = v7_dir.path().join("meetings.db");
+        {
+            let mut conn = Connection::open(&v7_db).unwrap();
+            Migrations::new(MIGRATIONS[..7].to_vec())
+                .to_latest(&mut conn)
+                .unwrap();
+            let _: String = conn
+                .pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))
+                .unwrap();
+            conn.execute_batch("PRAGMA recursive_triggers = ON;")
+                .unwrap();
+        }
+        let v7_store = MeetingsStore { db_path: v7_db };
+        let v7_live = v7_store
+            .start_meeting("Live v7 baseline", "parakeet")
+            .unwrap();
+        let (v7_elapsed, v7_us) = run_bench(&v7_store, v7_live);
+        assert_eq!(v7_store.segments(v7_live).unwrap().len(), n_inserts + 1);
+
+        // 2. v8 with Migration 8 triggers installed:
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        {
+            let conn = store.connection().unwrap();
+            conn.execute_batch("PRAGMA recursive_triggers = ON;")
+                .unwrap();
+        }
+        let live_id = store.start_meeting("Live call", "parakeet").unwrap();
+        let (v8_elapsed, v8_us) = run_bench(&store, live_id);
+        let delta_us = v8_us - v7_us;
+        println!(
+            "CONDITION1_V7_BASELINE: {n_inserts} inserts in {:?} ({v7_us:.1} us/insert)",
+            v7_elapsed
+        );
+        println!(
+            "CONDITION1_RECORDING_INSERT_COST: {n_inserts} inserts in {:?} ({v8_us:.1} us/insert, delta_vs_v7={delta_us:+.1} us/insert)",
+            v8_elapsed
+        );
+        assert_eq!(store.segments(live_id).unwrap().len(), n_inserts + 1);
+
+        let conn = store.connection().unwrap();
+        conn.execute_batch("PRAGMA recursive_triggers = ON;")
+            .unwrap();
+        let (rev_during_rec, live_row_rev): (i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT rev FROM meeting_rev WHERE id = 1), rev FROM meetings WHERE id = ?1",
+                params![live_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((rev_during_rec, live_row_rev), (0, 0));
+
+        // Finalising enters the feed once; markdown_file and no-op updates never bump rev.
+        store.finalise(live_id, false).unwrap();
+        let rev_after_fin: i64 = conn
+            .query_row("SELECT rev FROM meeting_rev WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rev_after_fin, 1);
+
+        store
+            .set_meeting_markdown_file(live_id, Some("2026-12-02-live-call.md"))
+            .unwrap();
+        conn.execute(
+            "UPDATE meetings SET title = title WHERE id = ?1",
+            params![live_id],
+        )
+        .unwrap();
+        let rev_after_noop: i64 = conn
+            .query_row("SELECT rev FROM meeting_rev WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            rev_after_noop, 1,
+            "markdown_file and no-op updates must not bump meeting_rev"
+        );
     }
 }
