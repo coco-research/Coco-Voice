@@ -55,7 +55,7 @@ fn to_list_item(store: &MeetingsStore, meeting: Meeting) -> Result<MeetingListIt
     })
 }
 
-fn normalize_export_channel(channel: &str) -> String {
+pub(crate) fn normalize_export_channel(channel: &str) -> String {
     match channel {
         "me" | "mic" => "mic".to_string(),
         "others" | "system" => "system".to_string(),
