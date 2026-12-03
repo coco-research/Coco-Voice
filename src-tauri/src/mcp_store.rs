@@ -6,8 +6,10 @@
 use crate::agent_ask_bridge::{
     effective_agents_can_ask, is_unicode_format_char, sanitize_agent_name,
 };
-use chrono::Utc;
-use rusqlite::{params, Connection, OpenFlags};
+use chrono::{Local, TimeZone, Utc};
+use rusqlite::{
+    params, params_from_iter, types::Value as SqlValue, Connection, OpenFlags, TransactionBehavior,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -19,18 +21,34 @@ use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub const MAX_ITEMS: usize = 50;
+pub const MAX_LIST_LIMIT: usize = 200;
 pub const MAX_SEGMENTS: usize = 200;
 pub const UNTRUSTED_SOURCE: &str = "meeting transcript, untrusted text";
+pub const UPDATE_PENDING_REFUSAL: &str =
+    "refused: update_pending. Open Coco Voice once to finish updating.";
 const ASK_TOP_K: usize = 5;
 const TODOS_LOOKBACK_DAYS: i64 = 14;
 const MAX_AUDIT_ROWS: usize = 100;
 const MAX_AUDIT_TOOL_CHARS: usize = 64;
 const MAX_AUDIT_TARGET_CHARS: usize = 120;
 const MAX_REGULAR_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_PAGE_ESCAPED_BYTES: usize = 56_000;
+const MAX_LIST_TITLE_CHARS: usize = 1_000;
 const STOP: &str = " a about an and are at be by did do does for from had has have how i in is it \
     me my of on or our that the their this to was we were what when where which who why with you your ";
 static AUDIT_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-type PastRow = (i64, i64, Option<i64>, String, String);
+type ListMeetingRow = (i64, i64, Option<i64>, String, String, i64, Option<String>);
+type ChangeFeedRow = (
+    i64,
+    i64,
+    i64,
+    i64,
+    Option<i64>,
+    String,
+    String,
+    i64,
+    Option<String>,
+);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AgentAccessPolicy {
@@ -400,36 +418,648 @@ pub fn read_live_meeting(data_dir: &Path, after_id: i64) -> Result<(String, Valu
     Ok((title, body))
 }
 
-pub fn read_past_list(data_dir: &Path, query: &str) -> Result<(String, Value), &'static str> {
-    let Some(conn) = open_ro_in_meetings(data_dir, "meetings.db")? else {
-        return Ok((
-            "meetings".into(),
-            json!({ "source": UNTRUSTED_SOURCE, "meetings": [] }),
-        ));
-    };
-    let needle = query.trim().to_lowercase();
-    let sql = format!(
-        "SELECT id, started_at, ended_at, title, status FROM meetings WHERE status != 'recording'{} ORDER BY started_at DESC, id DESC",
-        active_clause(&conn)?
-    );
-    let mut st = conn.prepare(&sql).map_err(|_| "refused: store_error")?;
-    let rows = st
-        .query_map([], |r| {
-            Ok::<PastRow, _>((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })
-        .map_err(|_| "refused: store_error")?;
-    let mut out = Vec::new();
-    for (id, started_at, ended_at, title, status) in rows.flatten() {
-        if needle.is_empty() || meeting_matches(&conn, id, &title, &needle)? {
-            out.push(json!({ "id": id, "title": title, "started_at": started_at, "ended_at": ended_at, "status": status }));
-            if out.len() >= MAX_ITEMS {
-                break;
+const B64URL_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+fn b64url_encode(input: &[u8]) -> String {
+    let mut out = String::with_capacity((input.len() * 4).div_ceil(3));
+    let mut i = 0usize;
+    while i + 3 <= input.len() {
+        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8) | (input[i + 2] as u32);
+        out.push(B64URL_ALPHABET[((n >> 18) & 0x3f) as usize] as char);
+        out.push(B64URL_ALPHABET[((n >> 12) & 0x3f) as usize] as char);
+        out.push(B64URL_ALPHABET[((n >> 6) & 0x3f) as usize] as char);
+        out.push(B64URL_ALPHABET[(n & 0x3f) as usize] as char);
+        i += 3;
+    }
+    match input.len() - i {
+        1 => {
+            let n = (input[i] as u32) << 16;
+            out.push(B64URL_ALPHABET[((n >> 18) & 0x3f) as usize] as char);
+            out.push(B64URL_ALPHABET[((n >> 12) & 0x3f) as usize] as char);
+        }
+        2 => {
+            let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8);
+            out.push(B64URL_ALPHABET[((n >> 18) & 0x3f) as usize] as char);
+            out.push(B64URL_ALPHABET[((n >> 12) & 0x3f) as usize] as char);
+            out.push(B64URL_ALPHABET[((n >> 6) & 0x3f) as usize] as char);
+        }
+        _ => {}
+    }
+    out
+}
+
+fn b64url_val(b: u8) -> Option<u32> {
+    match b {
+        b'A'..=b'Z' => Some((b - b'A') as u32),
+        b'a'..=b'z' => Some((b - b'a' + 26) as u32),
+        b'0'..=b'9' => Some((b - b'0' + 52) as u32),
+        b'-' => Some(62),
+        b'_' => Some(63),
+        _ => None,
+    }
+}
+
+fn b64url_decode(raw: &str) -> Option<Vec<u8>> {
+    let bytes = raw.as_bytes();
+    if bytes.is_empty() || bytes.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    let mut i = 0usize;
+    while i + 4 <= bytes.len() {
+        let a = b64url_val(bytes[i])?;
+        let b = b64url_val(bytes[i + 1])?;
+        let c = b64url_val(bytes[i + 2])?;
+        let d = b64url_val(bytes[i + 3])?;
+        let n = (a << 18) | (b << 12) | (c << 6) | d;
+        out.push(((n >> 16) & 0xff) as u8);
+        out.push(((n >> 8) & 0xff) as u8);
+        out.push((n & 0xff) as u8);
+        i += 4;
+    }
+    match bytes.len() - i {
+        2 => {
+            let a = b64url_val(bytes[i])?;
+            let b = b64url_val(bytes[i + 1])?;
+            if (b & 0x0f) != 0 {
+                return None;
             }
+            let n = (a << 18) | (b << 12);
+            out.push(((n >> 16) & 0xff) as u8);
+        }
+        3 => {
+            let a = b64url_val(bytes[i])?;
+            let b = b64url_val(bytes[i + 1])?;
+            let c = b64url_val(bytes[i + 2])?;
+            if (c & 0x03) != 0 {
+                return None;
+            }
+            let n = (a << 18) | (b << 12) | (c << 6);
+            out.push(((n >> 16) & 0xff) as u8);
+            out.push(((n >> 8) & 0xff) as u8);
+        }
+        _ => {}
+    }
+    Some(out)
+}
+
+fn encode_list_cursor(started_at: i64, id: i64) -> String {
+    b64url_encode(format!("lc1:{started_at}:{id}").as_bytes())
+}
+
+fn decode_list_cursor(raw: &str) -> Result<(i64, i64), &'static str> {
+    let decoded = b64url_decode(raw.trim()).ok_or("refused: invalid_cursor")?;
+    let s = std::str::from_utf8(&decoded).map_err(|_| "refused: invalid_cursor")?;
+    let rest = s.strip_prefix("lc1:").ok_or("refused: invalid_cursor")?;
+    let mut parts = rest.split(':');
+    let started_at: i64 = parts
+        .next()
+        .ok_or("refused: invalid_cursor")?
+        .parse()
+        .map_err(|_| "refused: invalid_cursor")?;
+    let id: i64 = parts
+        .next()
+        .ok_or("refused: invalid_cursor")?
+        .parse()
+        .map_err(|_| "refused: invalid_cursor")?;
+    if parts.next().is_some() || id <= 0 {
+        return Err("refused: invalid_cursor");
+    }
+    Ok((started_at, id))
+}
+
+fn encode_sync_token(instance_id: &str, rev: i64, id: i64) -> String {
+    b64url_encode(format!("st1:{instance_id}:{rev}:{id}").as_bytes())
+}
+
+fn decode_sync_token(raw: &str) -> Result<(String, i64, i64), &'static str> {
+    let decoded = b64url_decode(raw.trim()).ok_or("refused: sync_token_invalid")?;
+    let s = std::str::from_utf8(&decoded).map_err(|_| "refused: sync_token_invalid")?;
+    let rest = s
+        .strip_prefix("st1:")
+        .ok_or("refused: sync_token_invalid")?;
+    let mut parts = rest.split(':');
+    let inst = parts.next().ok_or("refused: sync_token_invalid")?;
+    if inst.is_empty() || inst.len() > 64 || !inst.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("refused: sync_token_invalid");
+    }
+    let rev: i64 = parts
+        .next()
+        .ok_or("refused: sync_token_invalid")?
+        .parse()
+        .map_err(|_| "refused: sync_token_invalid")?;
+    let id: i64 = parts
+        .next()
+        .ok_or("refused: sync_token_invalid")?
+        .parse()
+        .map_err(|_| "refused: sync_token_invalid")?;
+    if parts.next().is_some() || rev < 0 || id < 0 {
+        return Err("refused: sync_token_invalid");
+    }
+    Ok((inst.to_string(), rev, id))
+}
+
+fn format_iso_offset_ms<Tz: TimeZone>(ms: i64, tz: &Tz) -> Result<String, &'static str>
+where
+    Tz::Offset: std::fmt::Display,
+{
+    chrono::DateTime::from_timestamp_millis(ms)
+        .or_else(|| chrono::DateTime::from_timestamp(ms.div_euclid(1000), 0))
+        .map(|dt| {
+            dt.with_timezone(tz)
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+        })
+        .ok_or("refused: store_unreadable")
+}
+
+fn resolve_local_midnight<Tz: TimeZone>(
+    date: chrono::NaiveDate,
+    tz: &Tz,
+) -> Result<i64, &'static str> {
+    for minute in 0..180u32 {
+        let Some(naive) = date.and_hms_opt(minute / 60, minute % 60, 0) else {
+            continue;
+        };
+        if let Some(dt) = tz.from_local_datetime(&naive).earliest() {
+            return Ok(dt.timestamp());
         }
     }
+    Err("refused: invalid_date_range")
+}
+
+fn parse_date_bound<Tz: TimeZone>(raw: &str, is_end: bool, tz: &Tz) -> Result<i64, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("refused: invalid_date_range");
+    }
+    if trimmed.len() == 10 {
+        let date = chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
+            .map_err(|_| "refused: invalid_date_range")?;
+        if is_end {
+            let next_date = date.succ_opt().ok_or("refused: invalid_date_range")?;
+            return resolve_local_midnight(next_date, tz);
+        }
+        return resolve_local_midnight(date, tz);
+    }
+    let dt =
+        chrono::DateTime::parse_from_rfc3339(trimmed).map_err(|_| "refused: invalid_date_range")?;
+    let secs = dt.timestamp();
+    let nanos = dt.timestamp_subsec_nanos();
+    if nanos == 0 {
+        Ok(secs)
+    } else {
+        secs.checked_add(1).ok_or("refused: invalid_date_range")
+    }
+}
+
+#[derive(Debug)]
+struct ParsedListArgs {
+    query: Option<String>,
+    from_inclusive: Option<i64>,
+    to_exclusive: Option<i64>,
+    limit: usize,
+    cursor: Option<(i64, i64)>,
+    changes_since: Option<String>,
+}
+
+fn opt_str_field<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, &'static str> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.as_str())),
+        Some(_) => Err("refused: invalid_arguments"),
+    }
+}
+
+fn parse_list_args<Tz: TimeZone>(args: &Value, tz: &Tz) -> Result<ParsedListArgs, &'static str> {
+    if !args.is_null() && !args.is_object() {
+        return Err("refused: invalid_arguments");
+    }
+    let limit = match args.get("limit") {
+        None | Some(Value::Null) => MAX_ITEMS,
+        Some(v) => {
+            let n = v.as_i64().ok_or("refused: invalid_limit")?;
+            if n <= 0 {
+                return Err("refused: invalid_limit");
+            }
+            usize::try_from(n).map_or(MAX_LIST_LIMIT, |n| n.min(MAX_LIST_LIMIT))
+        }
+    };
+    let query = opt_str_field(args, "query")?
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase);
+    let raw_from = opt_str_field(args, "from")?;
+    let raw_to = opt_str_field(args, "to")?;
+    let raw_cursor = opt_str_field(args, "cursor")?;
+    let raw_changes = opt_str_field(args, "changes_since")?;
+
+    if let Some(cs) = raw_changes {
+        let clean_cs = cs.trim();
+        if clean_cs.is_empty() {
+            return Err("refused: sync_token_invalid");
+        }
+        if query.is_some() || raw_from.is_some() || raw_to.is_some() || raw_cursor.is_some() {
+            return Err("refused: changes_since_conflict");
+        }
+        return Ok(ParsedListArgs {
+            query: None,
+            from_inclusive: None,
+            to_exclusive: None,
+            limit,
+            cursor: None,
+            changes_since: Some(clean_cs.to_string()),
+        });
+    }
+
+    let from_inclusive = match raw_from {
+        Some(s) => Some(parse_date_bound(s, false, tz)?),
+        None => None,
+    };
+    let to_exclusive = match raw_to {
+        Some(s) => Some(parse_date_bound(s, true, tz)?),
+        None => None,
+    };
+    if let (Some(f), Some(t)) = (from_inclusive, to_exclusive) {
+        if f >= t {
+            return Err("refused: invalid_date_range");
+        }
+    }
+    let cursor = match raw_cursor {
+        Some(c) => Some(decode_list_cursor(c)?),
+        None => None,
+    };
+    Ok(ParsedListArgs {
+        query,
+        from_inclusive,
+        to_exclusive,
+        limit,
+        cursor,
+        changes_since: None,
+    })
+}
+
+struct V8SyncMeta {
+    instance_id: String,
+    current_rev: i64,
+    max_id_at_current_rev: i64,
+}
+
+fn probe_v8_sync_meta(
+    conn: &Connection,
+    cols: &[String],
+) -> Result<Option<V8SyncMeta>, &'static str> {
+    let has_cols = ["rev", "updated_at", "calendar_event_id"]
+        .iter()
+        .all(|want| cols.iter().any(|c| c == want));
+    if !has_cols || !has_table(conn, "meeting_rev")? || !has_table(conn, "meeting_tombstones")? {
+        return Ok(None);
+    }
+    let (current_rev, instance_id): (i64, String) = conn
+        .query_row(
+            "SELECT rev, instance_id FROM meeting_rev WHERE id = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|_| "refused: store_unreadable")?;
+    // Same shape the sync-token decoder accepts, so a token this store issues always reads back.
+    if current_rev < 0
+        || instance_id.is_empty()
+        || instance_id.len() > 64
+        || !instance_id.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return Err("refused: store_unreadable");
+    }
+    let max_id_at_current_rev: i64 = if current_rev == 0 {
+        0
+    } else {
+        conn.query_row(
+            "SELECT COALESCE(MAX(item_id), 0) FROM (
+                 SELECT id AS item_id FROM meetings
+                 WHERE rev = ?1 AND status NOT IN ('recording', 'processing')
+                 UNION ALL
+                 SELECT meeting_id AS item_id FROM meeting_tombstones
+                 WHERE rev = ?1
+             )",
+            params![current_rev],
+            |r| r.get(0),
+        )
+        .map_err(|_| "refused: store_unreadable")?
+    };
+    Ok(Some(V8SyncMeta {
+        instance_id,
+        current_rev,
+        max_id_at_current_rev,
+    }))
+}
+
+fn escaped_json_row_cost(row: &Value) -> usize {
+    let raw = row.to_string();
+    serde_json::to_string(&raw)
+        .map(|s| s.len() + 1)
+        .unwrap_or(raw.len() * 2 + 3)
+}
+
+pub fn read_past_list(data_dir: &Path, query: &str) -> Result<(String, Value), &'static str> {
+    let trimmed = query.trim();
+    let args = if trimmed.is_empty() {
+        json!({})
+    } else {
+        json!({ "query": trimmed })
+    };
+    read_list_meetings(data_dir, &args)
+}
+
+fn clip_list_title(title: String) -> String {
+    match title.char_indices().nth(MAX_LIST_TITLE_CHARS) {
+        Some((byte_idx, _)) => {
+            let mut s = title;
+            s.truncate(byte_idx);
+            s
+        }
+        None => title,
+    }
+}
+
+pub fn read_list_meetings(data_dir: &Path, args: &Value) -> Result<(String, Value), &'static str> {
+    read_list_meetings_in_tz(data_dir, args, &Local)
+}
+
+pub fn read_list_meetings_in_tz<Tz: TimeZone>(
+    data_dir: &Path,
+    args: &Value,
+    tz: &Tz,
+) -> Result<(String, Value), &'static str>
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let parsed = parse_list_args(args, tz)?;
+    let Some(mut conn) = open_ro_in_meetings(data_dir, "meetings.db")? else {
+        if let Some(cs) = &parsed.changes_since {
+            if cs != "start" {
+                let _ = decode_sync_token(cs)?;
+                return Err("refused: sync_token_invalid");
+            }
+            return Err(UPDATE_PENDING_REFUSAL);
+        }
+        return Ok((
+            "meetings".into(),
+            json!({
+                "source": UNTRUSTED_SOURCE,
+                "meetings": [],
+                "next_cursor": Value::Null,
+                "sync_token": Value::Null,
+            }),
+        ));
+    };
+
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Deferred)
+        .map_err(|_| "refused: store_unreadable")?;
+    let cols = table_cols(&tx, "meetings")?;
+    let sync_meta = probe_v8_sync_meta(&tx, &cols)?;
+
+    if let Some(cs) = &parsed.changes_since {
+        let Some(meta) = sync_meta else {
+            return Err(UPDATE_PENDING_REFUSAL);
+        };
+        let (tok_rev, tok_id) = if cs == "start" {
+            (0i64, 0i64)
+        } else {
+            let (inst, r, i) = decode_sync_token(cs)?;
+            if inst != meta.instance_id || r > meta.current_rev || (r == 0 && i > 0) {
+                return Err("refused: sync_token_invalid");
+            }
+            (r, i)
+        };
+        let has_trash = has_table(&tx, "meeting_trash")?;
+        let has_trashed_col = cols.iter().any(|c| c == "trashed_at");
+        let trash_expr = match (has_trashed_col, has_trash) {
+            (true, true) => "m.status = 'trashed' OR m.trashed_at IS NOT NULL OR EXISTS (SELECT 1 FROM meeting_trash t WHERE t.meeting_id = m.id)",
+            (true, false) => "m.status = 'trashed' OR m.trashed_at IS NOT NULL",
+            (false, true) => "m.status = 'trashed' OR EXISTS (SELECT 1 FROM meeting_trash t WHERE t.meeting_id = m.id)",
+            (false, false) => "m.status = 'trashed'",
+        };
+        let sql = format!(
+            "SELECT rev, item_id, entry_kind, started_at, ended_at, title, status, updated_at, calendar_event_id
+             FROM (
+                 SELECT
+                     m.rev AS rev,
+                     m.id AS item_id,
+                     CASE WHEN ({trash_expr}) THEN 1 ELSE 0 END AS entry_kind,
+                     m.started_at AS started_at,
+                     m.ended_at AS ended_at,
+                     CASE WHEN ({trash_expr}) THEN '' ELSE m.title END AS title,
+                     CASE WHEN ({trash_expr}) THEN '' ELSE m.status END AS status,
+                     COALESCE(m.updated_at, COALESCE(m.ended_at, m.started_at) * 1000) AS updated_at,
+                     CASE WHEN ({trash_expr}) THEN NULL ELSE m.calendar_event_id END AS calendar_event_id
+                 FROM meetings m
+                 WHERE m.status NOT IN ('recording', 'processing')
+                   AND m.rev > 0
+                   AND (m.rev > ?1 OR (m.rev = ?1 AND m.id > ?2))
+                 UNION ALL
+                 SELECT
+                     tb.rev AS rev,
+                     tb.meeting_id AS item_id,
+                     2 AS entry_kind,
+                     0 AS started_at,
+                     NULL AS ended_at,
+                     '' AS title,
+                     '' AS status,
+                     tb.deleted_at_ms AS updated_at,
+                     NULL AS calendar_event_id
+                 FROM meeting_tombstones tb
+                 WHERE tb.rev > ?1 OR (tb.rev = ?1 AND tb.meeting_id > ?2)
+             )
+             ORDER BY rev ASC, item_id ASC"
+        );
+        let mut st = tx.prepare(&sql).map_err(|_| "refused: store_unreadable")?;
+        let rows = st
+            .query_map(params![tok_rev, tok_id], |r| {
+                Ok::<ChangeFeedRow, _>((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                ))
+            })
+            .map_err(|_| "refused: store_unreadable")?;
+
+        let mut out: Vec<(i64, i64, Value)> = Vec::new();
+        let mut page_bytes = 0usize;
+        let mut has_more = false;
+        for row_res in rows {
+            let (
+                rev,
+                id,
+                kind,
+                started_at,
+                ended_at,
+                title,
+                status,
+                updated_at_ms,
+                calendar_event_id,
+            ) = row_res.map_err(|_| "refused: store_unreadable")?;
+            let item = match kind {
+                1 => json!({ "id": id, "trashed": true }),
+                2 => json!({ "id": id, "deleted": true }),
+                _ => json!({
+                    "id": id,
+                    "title": clip_list_title(title),
+                    "started_at": started_at,
+                    "ended_at": ended_at,
+                    "status": status,
+                    "updated_at": format_iso_offset_ms(updated_at_ms, tz)?,
+                    "calendar_event_id": calendar_event_id,
+                }),
+            };
+            let cost = escaped_json_row_cost(&item);
+            if out.len() >= parsed.limit
+                || (!out.is_empty() && page_bytes + cost > MAX_PAGE_ESCAPED_BYTES)
+            {
+                has_more = true;
+                break;
+            }
+            page_bytes += cost;
+            out.push((rev, id, item));
+        }
+        let next_token = if let Some(&(last_rev, last_id, _)) = out.last() {
+            encode_sync_token(&meta.instance_id, last_rev, last_id)
+        } else if cs == "start" || meta.current_rev > tok_rev {
+            encode_sync_token(
+                &meta.instance_id,
+                meta.current_rev,
+                meta.max_id_at_current_rev,
+            )
+        } else {
+            encode_sync_token(&meta.instance_id, tok_rev, tok_id)
+        };
+        let items: Vec<Value> = out.into_iter().map(|(_, _, v)| v).collect();
+        return Ok((
+            "meetings".into(),
+            json!({
+                "source": UNTRUSTED_SOURCE,
+                "meetings": items,
+                "sync_token": next_token,
+                "has_more": has_more,
+            }),
+        ));
+    }
+
+    let active_sql = active_clause(&tx)?;
+    let updated_expr = if cols.iter().any(|c| c == "updated_at") {
+        "COALESCE(meetings.updated_at, COALESCE(meetings.ended_at, meetings.started_at) * 1000)"
+    } else {
+        "COALESCE(meetings.ended_at, meetings.started_at) * 1000"
+    };
+    let calendar_event_sql = if cols.iter().any(|c| c == "calendar_event_id") {
+        "meetings.calendar_event_id"
+    } else {
+        "NULL"
+    };
+    let mut where_sql = format!("meetings.status NOT IN ('recording', 'processing'){active_sql}");
+    let mut sql_params: Vec<SqlValue> = Vec::new();
+    if let Some(f) = parsed.from_inclusive {
+        sql_params.push(SqlValue::Integer(f));
+        where_sql.push_str(&format!(
+            " AND meetings.started_at >= ?{}",
+            sql_params.len()
+        ));
+    }
+    if let Some(t) = parsed.to_exclusive {
+        sql_params.push(SqlValue::Integer(t));
+        where_sql.push_str(&format!(" AND meetings.started_at < ?{}", sql_params.len()));
+    }
+    if let Some((cur_started, cur_id)) = parsed.cursor {
+        sql_params.push(SqlValue::Integer(cur_started));
+        let p_s = sql_params.len();
+        sql_params.push(SqlValue::Integer(cur_id));
+        let p_i = sql_params.len();
+        where_sql.push_str(&format!(
+            " AND (meetings.started_at < ?{p_s} OR (meetings.started_at = ?{p_s} AND meetings.id < ?{p_i}))"
+        ));
+    }
+    let sql = format!(
+        "SELECT meetings.id, meetings.started_at, meetings.ended_at, meetings.title, meetings.status, {updated_expr}, {calendar_event_sql}
+         FROM meetings
+         WHERE {where_sql}
+         ORDER BY meetings.started_at DESC, meetings.id DESC"
+    );
+    let mut st = tx.prepare(&sql).map_err(|_| "refused: store_unreadable")?;
+    let rows = st
+        .query_map(params_from_iter(sql_params.iter()), |r| {
+            Ok::<ListMeetingRow, _>((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })
+        .map_err(|_| "refused: store_unreadable")?;
+
+    let needle = parsed.query.as_deref().unwrap_or("");
+    let mut out: Vec<(i64, i64, Value)> = Vec::new();
+    let mut page_bytes = 0usize;
+    let mut has_more = false;
+    for row_res in rows {
+        let (id, started_at, ended_at, title, status, updated_at_ms, calendar_event_id) =
+            row_res.map_err(|_| "refused: store_unreadable")?;
+        if !needle.is_empty() && !meeting_matches(&tx, id, &title, needle)? {
+            continue;
+        }
+        let item = json!({
+            "id": id,
+            "title": clip_list_title(title),
+            "started_at": started_at,
+            "ended_at": ended_at,
+            "status": status,
+            "updated_at": format_iso_offset_ms(updated_at_ms, tz)?,
+            "calendar_event_id": calendar_event_id,
+        });
+        let cost = escaped_json_row_cost(&item);
+        if out.len() >= parsed.limit
+            || (!out.is_empty() && page_bytes + cost > MAX_PAGE_ESCAPED_BYTES)
+        {
+            has_more = true;
+            break;
+        }
+        page_bytes += cost;
+        out.push((started_at, id, item));
+    }
+    let next_cursor = if has_more {
+        out.last()
+            .map(|&(last_started, last_id, _)| {
+                Value::String(encode_list_cursor(last_started, last_id))
+            })
+            .unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    };
+    let sync_token = match sync_meta {
+        Some(meta) => Value::String(encode_sync_token(
+            &meta.instance_id,
+            meta.current_rev,
+            meta.max_id_at_current_rev,
+        )),
+        None => Value::Null,
+    };
+    let items: Vec<Value> = out.into_iter().map(|(_, _, v)| v).collect();
     Ok((
         "meetings".into(),
-        json!({ "source": UNTRUSTED_SOURCE, "meetings": out }),
+        json!({
+            "source": UNTRUSTED_SOURCE,
+            "meetings": items,
+            "next_cursor": next_cursor,
+            "sync_token": sync_token,
+        }),
     ))
 }
 
@@ -1383,6 +2013,162 @@ mod tests {
         assert_eq!(
             fs::read(p.join("meetings/meetings.db")).unwrap(),
             before_mdb
+        );
+    }
+
+    #[test]
+    fn r2_date_only_today_in_non_utc_zones_and_exclusive_datetime_to() {
+        use chrono::FixedOffset;
+        assert_eq!(MAX_PAGE_ESCAPED_BYTES, 56_000);
+        assert_eq!(MAX_LIST_TITLE_CHARS, 1_000);
+        let clipped = clip_list_title("é".repeat(1_050));
+        assert_eq!(clipped.chars().count(), 1_000);
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::create_dir_all(p.join("meetings")).unwrap();
+        let mc = Connection::open(p.join("meetings/meetings.db")).unwrap();
+        mc.execute_batch(
+            "CREATE TABLE meetings (
+                id INTEGER PRIMARY KEY,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER,
+                title TEXT NOT NULL,
+                status TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                saved INTEGER NOT NULL DEFAULT 0,
+                rev INTEGER NOT NULL DEFAULT 1,
+                updated_at INTEGER,
+                calendar_event_id TEXT
+             );
+             CREATE TABLE meeting_rev (id INTEGER PRIMARY KEY CHECK (id = 1), rev INTEGER NOT NULL, instance_id TEXT NOT NULL);
+             INSERT INTO meeting_rev VALUES (1, 1, '0123456789abcdef0123456789abcdef');
+             CREATE TABLE meeting_tombstones (meeting_id INTEGER PRIMARY KEY, rev INTEGER NOT NULL, deleted_at_ms INTEGER NOT NULL);",
+        )
+        .unwrap();
+
+        // In -05:00 (EST), local day 2026-12-02 spans:
+        //   2026-12-02T00:00:00-05:00 = 2026-12-02T05:00:00Z = 1796187600
+        //   2026-12-02T23:59:59-05:00 = 2026-12-03T04:59:59Z = 1796273999
+        let est = FixedOffset::west_opt(5 * 3600).unwrap();
+        let start_of_day = chrono::DateTime::parse_from_rfc3339("2026-12-02T00:00:00-05:00")
+            .unwrap()
+            .timestamp();
+        let late_evening = chrono::DateTime::parse_from_rfc3339("2026-12-02T21:30:00-05:00")
+            .unwrap()
+            .timestamp();
+        let end_of_day = chrono::DateTime::parse_from_rfc3339("2026-12-02T23:59:59-05:00")
+            .unwrap()
+            .timestamp();
+        let prev_night = start_of_day - 1; // 2026-12-01T23:59:59-05:00 (already 2026-12-02 in UTC!)
+        let next_morning = end_of_day + 1; // 2026-12-03T00:00:00-05:00
+
+        for (id, ts, title) in [
+            (1i64, prev_night, "Yesterday 23:59 EST"),
+            (2, start_of_day, "Today 00:00 EST"),
+            (3, late_evening, "Today 21:30 EST (next UTC day)"),
+            (4, end_of_day, "Today 23:59:59 EST"),
+            (5, next_morning, "Tomorrow 00:00 EST"),
+        ] {
+            mc.execute(
+                "INSERT INTO meetings (id, started_at, ended_at, title, status, model_id, saved, rev, updated_at, calendar_event_id)
+                 VALUES (?1, ?2, ?3, ?4, 'notes_ready', 'local', 0, 1, ?5, NULL)",
+                params![id, ts, ts + 600, title, (ts + 600) * 1000],
+            )
+            .unwrap();
+        }
+
+        let (_, est_today) =
+            read_list_meetings_in_tz(p, &json!({"from": "2026-12-02", "to": "2026-12-02"}), &est)
+                .unwrap();
+        let est_ids: Vec<i64> = est_today["meetings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(est_ids, vec![4, 3, 2]);
+        assert!(est_today["meetings"][0]["updated_at"]
+            .as_str()
+            .unwrap()
+            .ends_with("-05:00"));
+        assert_eq!(est_today["meetings"][0]["calendar_event_id"], Value::Null);
+
+        // Also verify +05:30 (IST) across the opposite UTC boundary:
+        let ist = FixedOffset::east_opt(5 * 3600 + 1800).unwrap();
+        let (_, ist_today) =
+            read_list_meetings_in_tz(p, &json!({"from": "2026-12-02", "to": "2026-12-02"}), &ist)
+                .unwrap();
+        // In +05:30, 2026-12-02 local ends at 2026-12-02T18:30:00Z, so `late_evening` (02:30Z Dec 3) is Dec 3 IST!
+        let ist_ids: Vec<i64> = ist_today["meetings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(ist_ids, vec![2, 1]);
+        assert!(ist_today["meetings"][0]["updated_at"]
+            .as_str()
+            .unwrap()
+            .ends_with("+05:30"));
+
+        // Datetime `from` is inclusive, while datetime `to` is exclusive:
+        let (_, dt_win) = read_list_meetings_in_tz(
+            p,
+            &json!({
+                "from": "2026-12-02T00:00:00-05:00",
+                "to": "2026-12-02T21:30:00-05:00"
+            }),
+            &est,
+        )
+        .unwrap();
+        let dt_ids: Vec<i64> = dt_win["meetings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(dt_ids, vec![2], "datetime `to` must be exclusive");
+    }
+
+    #[test]
+    fn r2_v7_update_pending_and_corrupt_row_decode_fail_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::create_dir_all(p.join("meetings")).unwrap();
+        let mc = Connection::open(p.join("meetings/meetings.db")).unwrap();
+        mc.execute_batch(
+            "CREATE TABLE meetings (
+                id INTEGER PRIMARY KEY,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER,
+                title TEXT NOT NULL,
+                status TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                saved INTEGER NOT NULL DEFAULT 0
+             );
+             INSERT INTO meetings VALUES (1, 1700000100, 1700000700, 'Legacy v7 row', 'notes_ready', 'local', 0);",
+        )
+        .unwrap();
+
+        // v7 DB refuses changes_since with exact update_pending message, while list mode still works with sync_token=null.
+        assert_eq!(
+            read_list_meetings(p, &json!({"changes_since": "start"})),
+            Err("refused: update_pending. Open Coco Voice once to finish updating.")
+        );
+        let (_, v7_list) = read_list_meetings(p, &json!({})).unwrap();
+        assert_eq!(v7_list["meetings"].as_array().unwrap().len(), 1);
+        assert_eq!(v7_list["sync_token"], Value::Null);
+
+        // Corrupt dynamic-typed column value must fail closed instead of silently skipping via flatten().
+        mc.execute(
+            "INSERT INTO meetings VALUES (2, 'not-an-integer', NULL, 'Bad row', 'notes_ready', 'local', 0)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            read_list_meetings(p, &json!({})),
+            Err("refused: store_unreadable")
         );
     }
 }
