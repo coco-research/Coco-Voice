@@ -10,7 +10,7 @@
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use log::info;
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection};
 use rusqlite_migration::{Migrations, M};
 use serde::Serialize;
 use specta::Type;
@@ -1624,40 +1624,6 @@ impl MeetingsStore {
         Ok(())
     }
 
-    fn validate_backup(path: &Path, current_version: i64) -> Result<()> {
-        // NOFOLLOW rejects a symlink anywhere in the path (macOS temp dirs sit under
-        // /var -> /private/var), so resolve the directory and let it guard the file itself.
-        let dir = path.parent().context("backup path has no directory")?;
-        let name = path.file_name().context("backup path has no file name")?;
-        let path = fs::canonicalize(dir)
-            .context("resolve backup directory")?
-            .join(name);
-        let mut uri =
-            tauri::Url::from_file_path(path).map_err(|_| anyhow!("invalid backup path"))?;
-        // These snapshots are standalone. Immutable mode prevents SQLite from writing sidecars.
-        uri.set_query(Some("immutable=1"));
-        let backup = Connection::open_with_flags(
-            uri.as_str(),
-            OpenFlags::SQLITE_OPEN_READ_ONLY
-                | OpenFlags::SQLITE_OPEN_NOFOLLOW
-                | OpenFlags::SQLITE_OPEN_URI,
-        )
-        .context("open backup read-only")?;
-        let status: String = backup
-            .pragma_query_value(None, "quick_check", |row| row.get(0))
-            .context("run backup quick_check")?;
-        if status != "ok" {
-            anyhow::bail!("backup failed quick_check");
-        }
-        let version: i64 = backup
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .context("read backup user_version")?;
-        if version != current_version {
-            anyhow::bail!("backup user_version does not match the source version");
-        }
-        Ok(())
-    }
-
     fn backup_before_migration(
         conn: &Connection,
         db_path: &Path,
@@ -1673,25 +1639,12 @@ impl MeetingsStore {
             .and_then(|n| n.to_str())
             .unwrap_or("meetings.db");
         let dest_path = parent.join(format!("{base_name}.pre-v{target_version}.bak"));
+        // A previous attempt may have backed up an older snapshot of this same version.
         let replace = match fs::symlink_metadata(&dest_path) {
-            Ok(meta) if meta.file_type().is_file() && meta.len() > 0 => {
-                match Self::validate_backup(&dest_path, current_version) {
-                    Ok(()) => {
-                        info!(
-                            "reusing existing pre-migration meetings backup {} (v{current_version} -> v{target_version})",
-                            dest_path.display()
-                        );
-                        return Ok(dest_path);
-                    }
-                    Err(reason) => {
-                        log::warn!("replacing unusable pre-migration meetings backup: {reason}");
-                    }
-                }
-                true
-            }
+            Ok(meta) if meta.file_type().is_file() => true,
             Ok(_) => {
                 let err = anyhow!(
-                    "existing backup path is not a non-empty regular file: {}",
+                    "existing backup path is not a regular file: {}",
                     dest_path.display()
                 );
                 log::error!(
@@ -3005,19 +2958,43 @@ mod tests {
     }
 
     #[test]
-    fn backup_reuse_keeps_matching_copy_byte_for_byte() {
+    fn backup_replaces_valid_older_copy_with_fresh_one() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("meetings.db");
-        let conn = backup_fixture(&db, 8, "current database");
-        let backup = dir.path().join("meetings.db.pre-v9.bak");
-        drop(backup_fixture(&backup, 8, "existing backup"));
-        let before = fs::read(&backup).unwrap();
+        let mut conn = Connection::open(&db).unwrap();
+        Migrations::new(MIGRATIONS[..7].to_vec())
+            .to_latest(&mut conn)
+            .unwrap();
+        let backup = MeetingsStore::backup_before_migration(&conn, &db, 7, 8).unwrap();
+
+        conn.execute(
+            "INSERT INTO meetings (id, started_at, title, status, model_id)
+             VALUES (1, 1700000100, 'Recorded after first backup', 'notes_ready', 'fixture')",
+            [],
+        )
+        .unwrap();
 
         assert_eq!(
-            MeetingsStore::backup_before_migration(&conn, &db, 8, 9).unwrap(),
+            MeetingsStore::backup_before_migration(&conn, &db, 7, 8).unwrap(),
             backup
         );
-        assert_eq!(fs::read(&backup).unwrap(), before);
+        let copy = Connection::open_with_flags(&backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+        let title: String = copy
+            .query_row("SELECT title FROM meetings WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .expect("fresh backup must include the meeting recorded after the first backup");
+        assert_eq!(title, "Recorded after first backup");
+    }
+
+    #[test]
+    fn backup_replaces_empty_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("meetings.db.pre-v9.bak");
+        drop(File::create(&backup).unwrap());
+
+        assert_backup_replaced(dir.path(), &backup);
     }
 
     #[test]
@@ -3074,7 +3051,7 @@ mod tests {
     }
 
     #[test]
-    fn backup_lifecycle_0600_reuse_stale_tmp_and_14_day_sweep() {
+    fn backup_lifecycle_0600_replace_stale_tmp_and_14_day_sweep() {
         assert_eq!(BACKUP_RETENTION_DAYS, 14);
         let dir = tempfile::tempdir().unwrap();
         let mdir = dir.path().join("meetings");
@@ -3138,7 +3115,7 @@ mod tests {
             }
         }
 
-        // Seed stale .bak.tmp, 15d-old .bak (removed), 13d-old .bak (kept), and verify existing pre-v8.bak reuse.
+        // Seed stale .bak.tmp, 15d-old .bak (removed), 13d-old .bak (kept), and a pre-v8.bak to replace.
         let stale_tmp = mdir.join(".meetings.db.pre-v8.99999.0.bak.tmp");
         fs::write(&stale_tmp, b"partial-crash").unwrap();
         fs::OpenOptions::new()
@@ -3166,6 +3143,12 @@ mod tests {
             .unwrap();
 
         let pre_v8_bak = mdir.join("meetings.db.pre-v8.bak");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&pre_v8_bak)
+            .unwrap()
+            .set_modified(now - Duration::from_secs(86_400))
+            .unwrap();
         let mtime_before = fs::symlink_metadata(&pre_v8_bak)
             .unwrap()
             .modified()
@@ -3189,22 +3172,20 @@ mod tests {
             fresh_13d.is_file(),
             "13-day-old .bak must be kept at startup"
         );
-        let mtime_after = fs::symlink_metadata(&pre_v8_bak)
-            .unwrap()
-            .modified()
-            .unwrap();
-        assert_eq!(
-            mtime_after, mtime_before,
-            "existing pre-v8.bak mtime must be unchanged"
+        let replaced = fs::symlink_metadata(&pre_v8_bak).unwrap();
+        assert!(
+            replaced.modified().unwrap() > mtime_before,
+            "pre-v8.bak must have a fresh mtime"
         );
         #[cfg(unix)]
         {
-            use std::os::unix::fs::MetadataExt;
-            assert_eq!(
-                fs::symlink_metadata(&pre_v8_bak).unwrap().ino(),
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            assert_ne!(
+                replaced.ino(),
                 ino_before,
-                "existing pre-v8.bak inode must be reused without rewrite"
+                "pre-v8.bak must be replaced rather than rewritten in place"
             );
+            assert_eq!(replaced.permissions().mode() & 0o777, 0o600);
         }
     }
 
