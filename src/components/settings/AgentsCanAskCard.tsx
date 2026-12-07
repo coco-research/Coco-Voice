@@ -1,7 +1,7 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { useSettings } from "../../hooks/useSettings";
-import { sidebarVisible } from "../meetings/meetingsVisibility";
+import { useMeetingsUi } from "../meetings/gate";
 import { SettingsGroup } from "../ui/SettingsGroup";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
 
@@ -79,7 +79,7 @@ export const AgentsCanAskCard: React.FC = () => {
   const enabled = Boolean(
     settings?.agents_can_ask_enabled ?? settings?.agent_ask_enabled,
   );
-  const meetingsVisible = sidebarVisible(settings);
+  const meetingsVisible = useMeetingsUi() !== null;
 
   return (
     <AgentsCanAskSection

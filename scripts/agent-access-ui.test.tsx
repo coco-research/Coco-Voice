@@ -7,6 +7,7 @@ import i18next from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import en from "../src/i18n/locales/en/translation.json";
 import { AgentAccessActiveNotice } from "../src/components/meetings/AgentAccessActiveNotice";
+import type { MeetingsUi } from "../src/components/meetings/gate";
 
 const i18n = i18next.createInstance();
 await i18n
@@ -23,6 +24,13 @@ mock.module("../src/i18n", () => ({
   syncLanguageFromSettings: async () => {},
   getLanguageDirection: () => "ltr",
   isRTLLanguage: () => false,
+}));
+let meetingsUi: MeetingsUi | null = null;
+mock.module("../src/components/meetings/gate", () => ({
+  SPEAKER_SPLIT_ENABLED: false,
+  useMeetingsUi: () => meetingsUi,
+  useSpeakerSplitSection: () => null,
+  buildSpeakerNameMapFromSlots: () => ({}),
 }));
 
 const { Sidebar: MainSidebar } = await import("../src/components/Sidebar");
@@ -418,7 +426,7 @@ describe("Agent access page is restored with V1-V4 copy and default-off guards",
     }
   });
 
-  test("H4: AgentsCanAskCard switches copy by Meetings visibility and aligns with AgentAccessView title", () => {
+  test("H4: AgentsCanAskCard switches copy by Meetings build and aligns with AgentAccessView title", () => {
     const expectedWithMeetings =
       "When enabled, local coding agents on this Mac can show a short question in the pill so you can answer by voice. To let them read your meetings too, turn on Meetings → Agent access.";
     expect(en.settings.agentsCanAsk.descriptionWithMeetings).toBe(
@@ -438,7 +446,7 @@ describe("Agent access page is restored with V1-V4 copy and default-off guards",
         next;
     };
     try {
-      // Meetings visible: macOS >= 14.4 + meetings_enabled true -> new text
+      meetingsUi = {} as MeetingsUi;
       g.window = {
         __TAURI_OS_PLUGIN_INTERNALS__: {
           platform: "macos",
@@ -454,17 +462,15 @@ describe("Agent access page is restored with V1-V4 copy and default-off guards",
       const visibleHtml = wrap(<AgentsCanAskCard />).replaceAll("&#x27;", "'");
       expect(visibleHtml).toContain(expectedWithMeetings);
 
-      // Meetings disabled -> old text
       setMockSettings({
         ...(prevSettings ?? {}),
         meetings_enabled: false,
         agents_can_ask_enabled: false,
       });
       const disabledHtml = wrap(<AgentsCanAskCard />).replaceAll("&#x27;", "'");
-      expect(disabledHtml).toContain(en.settings.agentsCanAsk.description);
-      expect(disabledHtml).not.toContain(expectedWithMeetings);
+      expect(disabledHtml).toContain(expectedWithMeetings);
 
-      // Non-macOS OS -> old text even if meetings_enabled is true
+      meetingsUi = null;
       g.window = {
         __TAURI_OS_PLUGIN_INTERNALS__: {
           platform: "windows",
@@ -520,6 +526,7 @@ describe("Agent access page is restored with V1-V4 copy and default-off guards",
       );
       expect(pageHtml).toContain(`>${en.sidebar.agentAccess}</h2>`);
     } finally {
+      meetingsUi = null;
       useSettingsStore.setState({ settings: prevSettings });
       (useSettingsStore.getInitialState() as { settings: unknown }).settings =
         prevInitialSettings;
