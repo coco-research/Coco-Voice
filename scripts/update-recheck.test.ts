@@ -1,5 +1,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import en from "../src/i18n/locales/en/translation.json";
+import { UPDATE_RECHECK_INTERVAL_MS } from "../src/components/update-checker/updateRecheck";
 import { useUpdateStore } from "../src/stores/updateStore";
 
 function fakeTimers() {
@@ -36,6 +38,33 @@ const idle = {
   pendingUpdate: null,
   isInstalling: false,
 };
+
+test("the online disclosure names the scheduled update interval", () => {
+  const hours = UPDATE_RECHECK_INTERVAL_MS / 3_600_000;
+  const intervalCopy = (locale: typeof en) => [
+    locale.settings.online.githubWhen,
+    locale.v022.about.everyLaunchTitle,
+    locale.v022.about.everyLaunchDesc,
+  ];
+  for (const text of intervalCopy(en)) {
+    expect(text).toContain(`${hours} hours`);
+  }
+  expect(en.settings.online.githubLeaves).not.toContain("if you install");
+
+  const locales = new URL("../src/i18n/locales/", import.meta.url);
+  for (const entry of readdirSync(locales, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const locale: typeof en = JSON.parse(
+      readFileSync(new URL(`${entry.name}/translation.json`, locales), "utf8"),
+    );
+    const localizedHours = new Intl.NumberFormat(entry.name).format(hours);
+    for (const text of intervalCopy(locale)) {
+      expect(
+        text.includes(String(hours)) || text.includes(localizedHours),
+      ).toBe(true);
+    }
+  }
+});
 
 test("the updater stops scheduled rechecks in the settings effect cleanup", () => {
   const source = readFileSync(
