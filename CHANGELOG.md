@@ -6,6 +6,19 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.26.0](https://github.com/coco-research/Coco-Voice/compare/v0.25.2...v0.26.0) (2026-12-06)
+
+
+### Added
+
+* **mcp:** add get_meeting_markdown ([#446](https://github.com/coco-research/Coco-Voice/issues/446)) ([c98eeff](https://github.com/coco-research/Coco-Voice/commit/c98eefff7a60abd383a1d908a9bba515d1338298))
+* **mcp:** page list_meetings and add a date range and a change token ([#447](https://github.com/coco-research/Coco-Voice/issues/447)) ([bfdf57a](https://github.com/coco-research/Coco-Voice/commit/bfdf57a1f05d35ba10b254996b7f26c05ace5c62))
+
+
+### Fixed
+
+* **meetings:** check an existing pre-update backup before reusing it ([#454](https://github.com/coco-research/Coco-Voice/issues/454)) ([7d951fe](https://github.com/coco-research/Coco-Voice/commit/7d951fe502a9377c86e6613d48d0867c5699ad73)), closes [#448](https://github.com/coco-research/Coco-Voice/issues/448)
+
 ## [0.25.2](https://github.com/coco-research/Coco-Voice/compare/v0.25.1...v0.25.2) (2026-12-02)
 
 
