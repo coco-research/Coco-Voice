@@ -1233,6 +1233,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "لمشاركة الاجتماع الجاري الآن فقط، أوقف «{{past}}» و«{{todos}}».",
+      "askIsSeparate": "السماح للوكلاء بطرح سؤال عليك بالصوت له مفتاح منفصل في الإعدادات → مزيد من الإعدادات.",
       "disabledSwitchesHint": "عندما يكون وصول الوكيل متوقفاً، تظهر هذه المفاتيح بلون باهت ولا يمكن تغييرها.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

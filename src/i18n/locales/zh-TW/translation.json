@@ -1233,6 +1233,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "如只想分享正在進行的會議，請關閉「{{past}}」和「{{todos}}」。",
+      "askIsSeparate": "是否允許代理程式透過語音向你提問，由設定 → 更多設定中的獨立開關控制。",
       "disabledSwitchesHint": "關閉代理程式存取時，這些開關會呈現灰色且無法變更。",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

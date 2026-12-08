@@ -1233,6 +1233,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Wil je alleen de lopende vergadering delen, schakel dan ‘{{past}}’ en ‘{{todos}}’ uit.",
+      "askIsSeparate": "Of agents je via spraak een vraag mogen stellen, regel je met een aparte schakelaar in Instellingen → Meer instellingen.",
       "disabledSwitchesHint": "Wanneer Agenttoegang uit staat, worden deze schakelaars grijs weergegeven en kunnen ze niet worden gewijzigd.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
