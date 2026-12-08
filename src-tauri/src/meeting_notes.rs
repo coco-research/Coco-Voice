@@ -281,10 +281,10 @@ fn split_custom_heading_prefix<'a>(
 /// or when its text is empty.
 ///
 /// An ACTION owner is the part before the first | or, without a pipe, a
-/// leading name followed by an arrow. Empty, dash and arrow owners are absent.
-/// A name is kept only when it appears in the text of a cited segment;
-/// otherwise the owner becomes `None` and the line is kept. Non-ACTION
-/// lines always have no owner.
+/// cited name of one to three capitalized words followed by an arrow.
+/// Unrecognized arrow owners stay in the action text. Pipe owners that are
+/// empty, a dash or an arrow are absent, and other pipe owners must appear
+/// in a cited segment. Non-ACTION lines always have no owner.
 pub fn parse_notes_reply(reply: &str, segments: &[PromptSegment]) -> Vec<NoteLine> {
     let mut lines: Vec<NoteLine> = Vec::new();
     for raw in reply.lines() {
@@ -298,22 +298,29 @@ pub fn parse_notes_reply(reply: &str, segments: &[PromptSegment]) -> Vec<NoteLin
         if text.is_empty() {
             continue;
         }
-        let (owner, text) = match kind {
-            NoteKind::Action => text
-                .split_once('|')
-                .or_else(|| {
-                    text.split_once(" -> ").filter(|(owner, _)| {
-                        let mut chars = owner.trim().chars();
-                        chars.next().is_some_and(char::is_alphabetic)
-                            && chars.all(|ch| {
-                                ch.is_alphabetic()
-                                    || ch.is_whitespace()
-                                    || matches!(ch, '\'' | '’' | '-' | '.')
-                            })
-                    })
-                })
-                .map_or(("", text), |(owner, body)| (owner.trim(), body.trim())),
-            _ => ("", text),
+        let (owner, text) = if kind != NoteKind::Action {
+            (None, text)
+        } else if let Some((name, body)) = text.split_once('|') {
+            (cited_owner(name.trim(), &citations, segments), body.trim())
+        } else if let Some((name, body)) = text.split_once(" -> ") {
+            let name = name.trim();
+            let mut words = name.split_whitespace();
+            let owner = if (1..=3).contains(&words.clone().count())
+                && words.all(|word| word.starts_with(char::is_uppercase))
+                && name.chars().all(|ch| {
+                    ch.is_alphabetic() || ch.is_whitespace() || matches!(ch, '\'' | '’' | '-' | '.')
+                }) {
+                cited_owner(name, &citations, segments)
+            } else {
+                None
+            };
+            if owner.is_some() {
+                (owner, body.trim())
+            } else {
+                (None, text)
+            }
+        } else {
+            (None, text)
         };
         if text.is_empty() {
             continue;
@@ -321,7 +328,7 @@ pub fn parse_notes_reply(reply: &str, segments: &[PromptSegment]) -> Vec<NoteLin
         lines.push(NoteLine {
             kind,
             text: text.to_string(),
-            owner: cited_owner(owner, &citations, segments),
+            owner,
             citations,
         });
     }
@@ -666,36 +673,63 @@ mod tests {
     #[test]
     fn arrow_owner_requires_a_leading_name_mentioned_in_its_citations() {
         let segments = [PromptSegment {
-            id: 7,
+            id: 1,
             channel: "mic".into(),
-            text: "Avery will check the sample. The old format was -> |.".into(),
+            text: "Avery will check the sample. The old format was -> |. Move staging is ready. \
+                   Avery O’Neil-Smith and North East South West are listed."
+                .into(),
         }];
         for (reply, text, owner) in [
             (
-                "ACTION: Avery -> Check the sample [S7]",
+                "ACTION: Move staging -> production cutover [S1]",
+                "Move staging -> production cutover",
+                None,
+            ),
+            (
+                "ACTION: Avery -> Send the draft [S1]",
+                "Send the draft",
+                Some("Avery"),
+            ),
+            (
+                "ACTION: Avery O’Neil-Smith -> Check the sample [S1]",
+                "Check the sample",
+                Some("Avery O’Neil-Smith"),
+            ),
+            (
+                "ACTION: North East South West -> Check the sample [S1]",
+                "North East South West -> Check the sample",
+                None,
+            ),
+            (
+                "ACTION: Move staging | production cutover [S1]",
+                "production cutover",
+                Some("Move staging"),
+            ),
+            (
+                "ACTION: Avery -> Check the sample [S1]",
                 "Check the sample",
                 Some("Avery"),
             ),
             (
-                "ACTION: Quinn -> Check the sample [S7]",
-                "Check the sample",
+                "ACTION: Quinn -> Check the sample [S1]",
+                "Quinn -> Check the sample",
                 None,
             ),
             (
-                "ACTION: Ave -> Check the sample [S7]",
-                "Check the sample",
+                "ACTION: Ave -> Check the sample [S1]",
+                "Ave -> Check the sample",
                 None,
             ),
             (
-                "ACTION: -> | Check the sample [S7]",
+                "ACTION: -> | Check the sample [S1]",
                 "Check the sample",
                 None,
             ),
-            ("ACTION: 5 -> 6 specimens [S7]", "5 -> 6 specimens", None),
+            ("ACTION: 5 -> 6 specimens [S1]", "5 -> 6 specimens", None),
         ] {
             assert_eq!(
                 parse_notes_reply(reply, &segments),
-                vec![line(NoteKind::Action, text, owner, &[7])]
+                vec![line(NoteKind::Action, text, owner, &[1])]
             );
         }
     }
