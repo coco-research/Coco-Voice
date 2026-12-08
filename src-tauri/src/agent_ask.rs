@@ -290,10 +290,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(reply_off["result"]["isError"], json!(true));
-        assert!(reply_off["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .starts_with("refused: agents_can_ask_disabled"));
+        assert_eq!(
+            reply_off["result"]["structuredContent"]["code"],
+            json!("agents_can_ask_disabled")
+        );
 
         fs::write(
             p.join("settings_store.json"),
@@ -358,13 +358,13 @@ mod tests {
         assert_eq!(prod_reply["result"]["isError"], json!(true));
         #[cfg(unix)]
         assert_eq!(
-            prod_reply["result"]["content"][0]["text"],
-            json!(crate::agent_ask_bridge::ERR_NOT_RUNNING)
+            prod_reply["result"]["structuredContent"]["code"],
+            json!("voice_app_not_running")
         );
         #[cfg(not(unix))]
         assert_eq!(
-            prod_reply["result"]["content"][0]["text"],
-            json!(crate::agent_ask_bridge::ERR_WINDOWS_UNSUPPORTED)
+            prod_reply["result"]["structuredContent"]["code"],
+            json!("voice_unsupported")
         );
     }
 }
