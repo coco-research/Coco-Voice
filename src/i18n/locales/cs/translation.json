@@ -1233,6 +1233,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Chcete-li sdílet jen právě probíhající schůzku, vypněte „{{past}}“ a „{{todos}}“.",
+      "askIsSeparate": "Hlasové otázky od agentů mají samostatný přepínač v Nastavení → Další nastavení.",
       "disabledSwitchesHint": "Když je Přístup agenta vypnutý, tyto přepínače jsou zašedlé a nelze je měnit.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
