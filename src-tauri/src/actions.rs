@@ -570,7 +570,18 @@ fn build_post_process_messages(
 
 /// The settings half of "can this provider run": it is registered, has a model,
 /// and has the API key it needs. The caller checks the platform and the machine.
-fn provider_configured(settings: &AppSettings, provider_id: &str) -> Result<(), SkipReason> {
+fn provider_needs_key(provider_id: &str) -> bool {
+    !matches!(
+        provider_id,
+        LOCAL_LLM_PROVIDER_ID | APPLE_INTELLIGENCE_PROVIDER_ID | "custom"
+    )
+}
+
+fn provider_configured(
+    settings: &AppSettings,
+    provider_id: &str,
+    has_key: impl FnOnce() -> bool,
+) -> Result<(), SkipReason> {
     if settings.post_process_provider(provider_id).is_none() {
         return Err(SkipReason::ProviderNotFound);
     }
@@ -583,11 +594,7 @@ fn provider_configured(settings: &AppSettings, provider_id: &str) -> Result<(), 
     }
 
     // The on-device providers and a custom (local server) endpoint take no key.
-    let keyless = matches!(
-        provider_id,
-        LOCAL_LLM_PROVIDER_ID | APPLE_INTELLIGENCE_PROVIDER_ID | "custom"
-    );
-    if !keyless && !is_set(settings.post_process_api_keys.get(provider_id)) {
+    if provider_needs_key(provider_id) && !has_key() {
         return Err(SkipReason::NoApiKey);
     }
 
@@ -721,7 +728,13 @@ async fn post_process_transcription_inner(
     };
 
     let provider_usable = |provider_id: &str| -> Result<(), SkipReason> {
-        provider_configured(settings, provider_id)?;
+        provider_configured(settings, provider_id, || {
+            settings
+                .post_process_api_key(provider_id)
+                .ok()
+                .flatten()
+                .is_some_and(|key| !key.trim().is_empty())
+        })?;
 
         if provider_id == APPLE_INTELLIGENCE_PROVIDER_ID {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -796,11 +809,24 @@ async fn post_process_transcription_inner(
         .await;
     }
 
-    let api_key = settings
-        .post_process_api_keys
-        .get(&provider_id)
-        .cloned()
-        .unwrap_or_default();
+    let api_key = if cfg!(target_os = "macos") && provider.id == APPLE_INTELLIGENCE_PROVIDER_ID {
+        // Apple Intelligence uses the native API, without a provider key.
+        String::new()
+    } else {
+        match settings.post_process_api_key(&provider_id) {
+            Ok(Some(key)) if !key.trim().is_empty() => key,
+            Ok(key) if !provider_needs_key(&provider_id) => key.unwrap_or_default(),
+            Ok(_) => {
+                *status_emitted |= skip_cleanup(app, &SkipReason::NoApiKey);
+                return None;
+            }
+            Err(code) => {
+                warn!("{code}");
+                *status_emitted |= skip_cleanup(app, &SkipReason::NoApiKey);
+                return None;
+            }
+        }
+    };
 
     // Disable reasoning for providers where post-processing rarely benefits from it.
     // - custom: top-level reasoning_effort (works for local OpenAI-compat servers)
@@ -910,6 +936,11 @@ async fn post_process_transcription_inner(
                             json.get(TRANSCRIPTION_FIELD).and_then(|t| t.as_str())
                         {
                             let result = strip_invisible_chars(transcription_value);
+                            #[cfg(target_os = "macos")]
+                            if crate::llm_client::reflects_key(&result, &api_key) {
+                                warn!("provider_response_contained_key");
+                                return None;
+                            }
                             debug!(
                                 "Structured output post-processing succeeded for provider '{}'. Output length: {} chars",
                                 provider.id,
@@ -955,7 +986,7 @@ async fn post_process_transcription_inner(
 
     match crate::llm_client::send_chat_completion(
         &provider,
-        api_key,
+        api_key.clone(),
         &model,
         processed_prompt,
         reasoning_effort,
@@ -965,6 +996,11 @@ async fn post_process_transcription_inner(
     {
         Ok(Some(content)) => {
             let content = strip_invisible_chars(&content);
+            #[cfg(target_os = "macos")]
+            if crate::llm_client::reflects_key(&content, &api_key) {
+                warn!("provider_response_contained_key");
+                return None;
+            }
             debug!(
                 "LLM post-processing succeeded for provider '{}'. Output length: {} chars",
                 provider.id,
@@ -2507,33 +2543,30 @@ mod tests {
         };
 
         assert_eq!(
-            provider_configured(&settings, "nope"),
+            provider_configured(&settings, "nope", || false),
             Err(SkipReason::ProviderNotFound)
         );
 
         // A hosted provider needs a model, then a key.
         assert_eq!(
-            provider_configured(&settings, "openai"),
+            provider_configured(&settings, "openai", || false),
             Err(SkipReason::NoModelConfigured)
         );
         set_model(&mut settings, "openai", "  ");
         assert_eq!(
-            provider_configured(&settings, "openai"),
+            provider_configured(&settings, "openai", || false),
             Err(SkipReason::NoModelConfigured)
         );
         set_model(&mut settings, "openai", "gpt-4o-mini");
         assert_eq!(
-            provider_configured(&settings, "openai"),
+            provider_configured(&settings, "openai", || false),
             Err(SkipReason::NoApiKey)
         );
-        settings
-            .post_process_api_keys
-            .insert("openai".into(), "sk-test".into());
-        assert_eq!(provider_configured(&settings, "openai"), Ok(()));
+        assert_eq!(provider_configured(&settings, "openai", || true), Ok(()));
 
         // A custom (local server) endpoint needs no key.
         set_model(&mut settings, "custom", "llama3");
-        assert_eq!(provider_configured(&settings, "custom"), Ok(()));
+        assert_eq!(provider_configured(&settings, "custom", || false), Ok(()));
     }
 
     #[cfg(target_os = "macos")]
@@ -2562,7 +2595,7 @@ mod tests {
     fn the_on_device_provider_is_configured_by_default_without_a_key() {
         let settings = crate::settings::get_default_settings();
         assert_eq!(
-            provider_configured(&settings, crate::settings::LOCAL_LLM_PROVIDER_ID),
+            provider_configured(&settings, crate::settings::LOCAL_LLM_PROVIDER_ID, || false),
             Ok(())
         );
     }

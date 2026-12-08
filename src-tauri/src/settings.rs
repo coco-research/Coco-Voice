@@ -10,7 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Set once a settings read fell back to defaults. After that, writes are
 /// refused so a read-modify-write can never save defaults over the user's file.
 static STORE_READ_FAILED: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "macos")]
+use crate::secret_store::{self, SecretStore, KEYCHAIN};
 use tauri::AppHandle;
+#[cfg(not(target_os = "macos"))]
 use tauri_plugin_store::StoreExt;
 
 pub const APPLE_INTELLIGENCE_PROVIDER_ID: &str = "apple_intelligence";
@@ -1512,6 +1515,35 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    pub(crate) fn post_process_api_key(
+        &self,
+        provider: &str,
+    ) -> Result<Option<String>, &'static str> {
+        #[cfg(target_os = "macos")]
+        {
+            KEYCHAIN.get(provider)
+        }
+        // ponytail: Windows and Linux retain this map until Windows Credential
+        // Manager and Linux Secret Service are implemented.
+        #[cfg(not(target_os = "macos"))]
+        {
+            Ok(self.post_process_api_keys.get(provider).cloned())
+        }
+    }
+
+    pub(crate) fn for_webview(self) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            let mut settings = self;
+            secret_store::mask_keys(&KEYCHAIN, &mut settings.post_process_api_keys);
+            settings
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self
+        }
+    }
+
     pub fn post_process_provider(&self, provider_id: &str) -> Option<&PostProcessProvider> {
         self.post_process_providers
             .iter()
@@ -1546,6 +1578,45 @@ pub fn get_settings<R: tauri::Runtime>(app: &AppHandle<R>) -> AppSettings {
     get_settings_from_store_path(app, crate::portable::store_path(SETTINGS_STORE_PATH))
 }
 
+#[cfg(target_os = "macos")]
+fn get_settings_from_store_path<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    store_path: std::path::PathBuf,
+) -> AppSettings {
+    static MIGRATION_ATTEMPTED: AtomicBool = AtomicBool::new(false);
+    let mut file = match open_private_settings(app, store_path) {
+        Ok(file) => file,
+        Err(code) => {
+            error!("{code}");
+            STORE_READ_FAILED.store(true, Ordering::SeqCst);
+            return get_default_settings();
+        }
+    };
+    let mut updated = false;
+    let mut settings =
+        load_settings_value(file.values.get("settings").cloned(), |_| updated = true);
+    let Some(legacy) = file.legacy_keys() else {
+        // Keep malformed legacy entries on disk for recovery instead of
+        // silently replacing a credential map with its deserialization default.
+        error!("settings_legacy_keys_invalid");
+        return settings;
+    };
+    settings
+        .post_process_api_keys
+        .extend(legacy.iter().map(|(id, value)| (id.clone(), value.clone())));
+    if legacy.values().any(|value| !value.is_empty())
+        && !MIGRATION_ATTEMPTED.swap(true, Ordering::SeqCst)
+    {
+        updated |= secret_store::migrate_legacy(&KEYCHAIN, &mut settings.post_process_api_keys);
+    }
+    if updated && file.save(&settings).is_err() {
+        error!("settings_save_failed");
+        settings.post_process_api_keys.extend(legacy.0);
+    }
+    settings
+}
+
+#[cfg(not(target_os = "macos"))]
 fn get_settings_from_store_path<R: tauri::Runtime>(
     app: &AppHandle<R>,
     store_path: std::path::PathBuf,
@@ -1560,14 +1631,23 @@ fn get_settings_from_store_path<R: tauri::Runtime>(
         }
     };
 
+    load_settings_value(store.get("settings"), |settings| {
+        store.set("settings", serde_json::to_value(settings).unwrap());
+    })
+}
+
+fn load_settings_value(
+    stored: Option<serde_json::Value>,
+    mut persist: impl FnMut(&AppSettings),
+) -> AppSettings {
     // Settings reads also persist one-time migrations. Migration helpers are
     // idempotent, so this converges after the first read of an older store.
-    let mut settings = if let Some(settings_value) = store.get("settings") {
+    let mut settings = if let Some(settings_value) = stored {
         let (mut settings, mut updated) =
             match serde_json::from_value::<AppSettings>(settings_value.clone()) {
                 Ok(settings) => (settings, false),
-                Err(e) => {
-                    warn!("Failed to parse stored settings ({e}); salvaging valid fields");
+                Err(_) => {
+                    warn!("settings_parse_failed");
                     (salvage_settings(&settings_value), true)
                 }
             };
@@ -1586,22 +1666,22 @@ fn get_settings_from_store_path<R: tauri::Runtime>(
         }
 
         if updated {
-            store.set("settings", serde_json::to_value(&settings).unwrap());
+            persist(&settings);
         }
 
         settings
     } else {
         let default_settings = get_default_settings();
-        store.set("settings", serde_json::to_value(&default_settings).unwrap());
+        persist(&default_settings);
         default_settings
     };
 
     if ensure_post_process_defaults(&mut settings) {
-        store.set("settings", serde_json::to_value(&settings).unwrap());
+        persist(&settings);
     }
 
     if ensure_voice_pages_seeded(&mut settings) {
-        store.set("settings", serde_json::to_value(&settings).unwrap());
+        persist(&settings);
     }
 
     settings
@@ -1650,6 +1730,9 @@ fn salvage_settings(stored: &serde_json::Value) -> AppSettings {
             .insert(key.clone(), value.clone());
         if serde_json::from_value::<AppSettings>(merged.clone()).is_err() {
             // Log only the key: values may hold secrets (e.g. API keys).
+            #[cfg(target_os = "macos")]
+            warn!("settings_field_invalid");
+            #[cfg(not(target_os = "macos"))]
             warn!("Dropping invalid settings field '{key}', keeping its default");
             let map = merged
                 .as_object_mut()
@@ -1661,8 +1744,8 @@ fn salvage_settings(stored: &serde_json::Value) -> AppSettings {
         }
     }
 
-    serde_json::from_value(merged).unwrap_or_else(|e| {
-        warn!("Failed to reassemble salvaged settings ({e}); falling back to defaults");
+    serde_json::from_value(merged).unwrap_or_else(|_| {
+        warn!("settings_salvage_failed");
         get_default_settings()
     })
 }
@@ -1812,6 +1895,181 @@ fn apply_settings_migrations(
     updated
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) const SETTINGS_WRITE_DIR: &str = ".settings-write";
+
+// The plugin store broadcasts changed values. macOS uses the same disk
+// document without that event path while a legacy key may remain in it.
+#[cfg(target_os = "macos")]
+struct PrivateSettingsFile {
+    path: std::path::PathBuf,
+    values: serde_json::Map<String, serde_json::Value>,
+    _lock: std::fs::File,
+}
+
+#[cfg(target_os = "macos")]
+fn open_private_settings<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    store_path: std::path::PathBuf,
+) -> Result<PrivateSettingsFile, &'static str> {
+    use std::fs;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    let path = if store_path.is_absolute() {
+        store_path
+    } else {
+        crate::portable::app_data_dir(app)
+            .map_err(|_| "settings_path_failed")?
+            .join(store_path)
+    };
+    let parent = path.parent().ok_or("settings_path_failed")?;
+    fs::create_dir_all(parent).map_err(|_| "settings_path_failed")?;
+    let scratch = parent.join(SETTINGS_WRITE_DIR);
+    match fs::DirBuilder::new().mode(0o700).create(&scratch) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return Err("settings_path_failed"),
+    }
+    if !crate::mcp_store::ensure_real_owned_dir(&scratch) {
+        return Err("settings_path_failed");
+    }
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(scratch.join("lock"))
+        .map_err(|_| "settings_lock_failed")?;
+    if !lock
+        .metadata()
+        .map_err(|_| "settings_lock_failed")?
+        .is_file()
+    {
+        return Err("settings_lock_failed");
+    }
+    // SAFETY: the descriptor remains open until the settings document is dropped.
+    while unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return Err("settings_lock_failed");
+        }
+    }
+    let values = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)
+    {
+        Ok(file)
+            if file
+                .metadata()
+                .map_err(|_| "settings_open_failed")?
+                .is_file() =>
+        {
+            serde_json::from_reader(std::io::BufReader::new(file))
+                .map_err(|_| "settings_parse_failed")?
+        }
+        Ok(_) => return Err("settings_open_failed"),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(_) => return Err("settings_open_failed"),
+    };
+    Ok(PrivateSettingsFile {
+        path,
+        values,
+        _lock: lock,
+    })
+}
+
+#[cfg(target_os = "macos")]
+impl PrivateSettingsFile {
+    fn legacy_keys(&self) -> Option<SecretMap> {
+        match self
+            .values
+            .get("settings")
+            .and_then(|value| value.get("post_process_api_keys"))
+        {
+            Some(keys) => serde_json::from_value(keys.clone()).ok(),
+            None => Some(default_post_process_api_keys()),
+        }
+    }
+
+    fn save(&mut self, settings: &AppSettings) -> Result<(), &'static str> {
+        use std::fs;
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::sync::atomic::AtomicU64;
+
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let parent = self.path.parent().ok_or("settings_path_failed")?;
+        let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let tmp = parent
+            .join(SETTINGS_WRITE_DIR)
+            .join(format!("{}-{seq}.tmp", std::process::id()));
+        self.values.insert(
+            "settings".to_string(),
+            serde_json::to_value(settings).map_err(|_| "settings_save_failed")?,
+        );
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|_| "settings_save_failed")?;
+        let result = (|| {
+            serde_json::to_writer_pretty(&file, &self.values)
+                .map_err(|_| "settings_save_failed")?;
+            file.sync_all().map_err(|_| "settings_save_failed")?;
+            fs::rename(&tmp, &self.path).map_err(|_| "settings_save_failed")?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        result
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn write_post_process_key<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    provider: &str,
+    value: &str,
+) -> Result<(), &'static str> {
+    let file = open_private_settings(app, crate::portable::store_path(SETTINGS_STORE_PATH))?;
+    let legacy = file.legacy_keys().ok_or("settings_legacy_keys_invalid")?;
+    if legacy.get(provider).is_some_and(|key| !key.is_empty()) {
+        // A delete must not succeed while a plaintext copy could be migrated
+        // back into the Keychain on the next launch.
+        return Err("keychain_migration_pending");
+    }
+    secret_store::update_key(&KEYCHAIN, provider, value)
+}
+
+#[cfg(target_os = "macos")]
+pub fn write_settings<R: tauri::Runtime>(app: &AppHandle<R>, mut settings: AppSettings) {
+    if STORE_READ_FAILED.load(Ordering::SeqCst) {
+        return;
+    }
+    let mut file =
+        match open_private_settings(app, crate::portable::store_path(SETTINGS_STORE_PATH)) {
+            Ok(file) => file,
+            Err(code) => {
+                error!("{code}");
+                return;
+            }
+        };
+    // Replace the stale snapshot's credential map with the current disk state.
+    let Some(legacy) = file.legacy_keys() else {
+        error!("settings_legacy_keys_invalid");
+        return;
+    };
+    settings.post_process_api_keys = legacy;
+    if let Err(code) = file.save(&settings) {
+        error!("{code}");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn write_settings<R: tauri::Runtime>(app: &AppHandle<R>, settings: AppSettings) {
     if STORE_READ_FAILED.load(Ordering::SeqCst) {
         error!("Settings were read as defaults this session; not saving over the store");
@@ -1845,6 +2103,12 @@ pub fn apply_agents_can_ask_setting(settings: &mut AppSettings, enabled: bool) -
 /// Flush the settings store to `settings_store.json` on disk immediately so
 /// external processes (such as `--mcp-ask-user` reading `AgentsCanAskPolicy::load`)
 /// observe the updated value without waiting for auto-save debounce.
+#[cfg(target_os = "macos")]
+pub fn save_settings_store<R: tauri::Runtime>(_: &AppHandle<R>) {
+    // The macOS file is written synchronously in write_settings.
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn save_settings_store<R: tauri::Runtime>(app: &AppHandle<R>) {
     if STORE_READ_FAILED.load(Ordering::SeqCst) {
         return;

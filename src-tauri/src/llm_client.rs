@@ -59,6 +59,22 @@ struct ChatMessageResponse {
     content: Option<String>,
 }
 
+fn request_error(message: &str, _error: impl std::fmt::Display) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        message.to_string()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        format!("{message}: {_error}")
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn reflects_key(value: &str, key: &str) -> bool {
+    !key.is_empty() && value.contains(key)
+}
+
 /// Build headers for API requests based on provider type
 fn build_headers(provider: &PostProcessProvider, api_key: &str) -> Result<HeaderMap, String> {
     let mut headers = HeaderMap::new();
@@ -78,18 +94,16 @@ fn build_headers(provider: &PostProcessProvider, api_key: &str) -> Result<Header
     // Provider-specific auth headers
     if !api_key.is_empty() {
         if provider.id == "anthropic" {
-            headers.insert(
-                "x-api-key",
-                HeaderValue::from_str(api_key)
-                    .map_err(|e| format!("Invalid API key header value: {}", e))?,
-            );
+            let mut header = HeaderValue::from_str(api_key)
+                .map_err(|e| request_error("Invalid API key header value", e))?;
+            header.set_sensitive(true);
+            headers.insert("x-api-key", header);
             headers.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
         } else {
-            headers.insert(
-                AUTHORIZATION,
-                HeaderValue::from_str(&format!("Bearer {}", api_key))
-                    .map_err(|e| format!("Invalid authorization header value: {}", e))?,
-            );
+            let mut header = HeaderValue::from_str(&format!("Bearer {}", api_key))
+                .map_err(|e| request_error("Invalid authorization header value", e))?;
+            header.set_sensitive(true);
+            headers.insert(AUTHORIZATION, header);
         }
     }
 
@@ -102,7 +116,7 @@ fn create_client(provider: &PostProcessProvider, api_key: &str) -> Result<reqwes
     reqwest::Client::builder()
         .default_headers(headers)
         .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))
+        .map_err(|e| request_error("Failed to build HTTP client", e))
 }
 
 /// Send a chat completion request to an OpenAI-compatible API
@@ -192,7 +206,7 @@ pub async fn send_chat_completion_with_schema(
         .json(&request_body)
         .send()
         .await
-        .map_err(|e| format!("HTTP request failed: {}", e))?;
+        .map_err(|e| request_error("HTTP request failed", e))?;
 
     let status = response.status();
     if !status.is_success() {
@@ -210,12 +224,21 @@ pub async fn send_chat_completion_with_schema(
     let completion: ChatCompletionResponse = response
         .json()
         .await
-        .map_err(|e| format!("Failed to parse API response: {}", e))?;
+        .map_err(|e| request_error("Failed to parse API response", e))?;
 
-    Ok(completion
+    let content = completion
         .choices
-        .first()
-        .and_then(|choice| choice.message.content.clone()))
+        .into_iter()
+        .next()
+        .and_then(|choice| choice.message.content);
+    #[cfg(target_os = "macos")]
+    if content
+        .as_deref()
+        .is_some_and(|text| reflects_key(text, &api_key))
+    {
+        return Err("provider_response_contained_key".to_string());
+    }
+    Ok(content)
 }
 
 /// Fetch available models from an OpenAI-compatible API
@@ -227,6 +250,9 @@ pub async fn fetch_models(
     let base_url = provider.base_url.trim_end_matches('/');
     let url = format!("{}/models", base_url);
 
+    #[cfg(target_os = "macos")]
+    debug!("Fetching provider models");
+    #[cfg(not(target_os = "macos"))]
     debug!("Fetching models from: {}", url);
 
     let client = create_client(provider, &api_key)?;
@@ -235,24 +261,29 @@ pub async fn fetch_models(
         .get(&url)
         .send()
         .await
-        .map_err(|e| format!("Failed to fetch models: {}", e))?;
+        .map_err(|e| request_error("Failed to fetch models", e))?;
 
     let status = response.status();
     if !status.is_success() {
-        let error_text = response
-            .text()
-            .await
-            .unwrap_or_else(|_| "Unknown error".to_string());
-        return Err(format!(
-            "Model list request failed ({}): {}",
-            status, error_text
-        ));
+        #[cfg(target_os = "macos")]
+        return Err(format!("Model list request failed ({status})"));
+        #[cfg(not(target_os = "macos"))]
+        {
+            let error_text = response
+                .text()
+                .await
+                .unwrap_or_else(|_| "Unknown error".to_string());
+            return Err(format!(
+                "Model list request failed ({}): {}",
+                status, error_text
+            ));
+        }
     }
 
     let parsed: serde_json::Value = response
         .json()
         .await
-        .map_err(|e| format!("Failed to parse response: {}", e))?;
+        .map_err(|e| request_error("Failed to parse response", e))?;
 
     let mut models = Vec::new();
 
@@ -275,5 +306,9 @@ pub async fn fetch_models(
         }
     }
 
+    #[cfg(target_os = "macos")]
+    if models.iter().any(|model| reflects_key(model, &api_key)) {
+        return Err("provider_response_contained_key".to_string());
+    }
     Ok(models)
 }

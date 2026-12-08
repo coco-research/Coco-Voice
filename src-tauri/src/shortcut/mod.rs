@@ -1616,11 +1616,23 @@ pub fn change_post_process_api_key_setting(
     provider_id: String,
     api_key: String,
 ) -> Result<(), String> {
-    settings::update_settings(&app, |settings| {
-        validate_provider_exists(settings, &provider_id)?;
-        settings.post_process_api_keys.insert(provider_id, api_key);
-        Ok(())
-    })
+    #[cfg(target_os = "macos")]
+    {
+        if api_key == crate::secret_store::SAVED_KEY_MASK {
+            return Ok(());
+        }
+        validate_provider_exists(&settings::get_settings(&app), &provider_id)
+            .map_err(|_| "provider_not_found".to_string())?;
+        settings::write_post_process_key(&app, &provider_id, &api_key).map_err(str::to_string)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        settings::update_settings(&app, |settings| {
+            validate_provider_exists(settings, &provider_id)?;
+            settings.post_process_api_keys.insert(provider_id, api_key);
+            Ok(())
+        })
+    }
 }
 
 #[tauri::command]
@@ -1749,9 +1761,8 @@ pub async fn fetch_post_process_models(
 
     // Get API key
     let api_key = settings
-        .post_process_api_keys
-        .get(&provider_id)
-        .cloned()
+        .post_process_api_key(&provider_id)
+        .map_err(str::to_string)?
         .unwrap_or_default();
 
     // Skip fetching if no API key for providers that typically need one
