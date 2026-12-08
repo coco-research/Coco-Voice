@@ -82,7 +82,7 @@ pub mod meetings_tap;
 mod overlay;
 pub mod portable;
 mod repo_words;
-#[cfg(test)]
+#[cfg(any(target_os = "macos", test))]
 mod secret_store;
 mod settings;
 mod shortcut;
@@ -1434,6 +1434,16 @@ pub fn run(cli_args: CliArgs) {
         .setup(move |app| {
             // Setup runs on the UI thread. Paste guards compare against this id.
             input::record_ui_thread();
+
+            #[cfg(target_os = "macos")]
+            {
+                use tauri_plugin_fs::FsExt;
+
+                let path = portable::resolve_app_data(app.handle(), settings::SETTINGS_STORE_PATH)?;
+                app.fs_scope()
+                    .forbid_directory(path.with_file_name(settings::SETTINGS_WRITE_DIR), true)?;
+                app.fs_scope().forbid_file(path)?;
+            }
 
             specta_builder.mount_events(app);
 

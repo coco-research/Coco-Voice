@@ -185,6 +185,50 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cleanup_reads_only_the_selected_usable_provider_once() {
+        use std::sync::atomic::Ordering;
+
+        let mut settings = crate::settings::get_default_settings();
+        for (provider, model, stored, expected) in [
+            (PROVIDER, "fixture-model", Some(CANARY), 1),
+            (PROVIDER, "fixture-model", None, 1),
+            (PROVIDER, "", Some(CANARY), 0),
+            ("custom", "fixture-model", None, 1),
+            ("custom", "fixture-model", Some(CANARY), 1),
+            (
+                crate::settings::LOCAL_LLM_PROVIDER_ID,
+                "fixture-model",
+                Some(CANARY),
+                0,
+            ),
+            (
+                crate::settings::APPLE_INTELLIGENCE_PROVIDER_ID,
+                "fixture-model",
+                Some(CANARY),
+                0,
+            ),
+            ("unknown-provider", "fixture-model", Some(CANARY), 0),
+        ] {
+            let store = MemoryStore::default();
+            let reads = store.reads.clone();
+            if let Some(value) = stored {
+                store.set(provider, value).unwrap();
+            }
+            settings.post_process_provider_id = provider.into();
+            settings
+                .post_process_models
+                .insert(provider.into(), model.into());
+            let key = tauri::async_runtime::block_on(crate::actions::read_selected_cleanup_key(
+                &settings, store,
+            ))
+            .unwrap();
+            assert_eq!(reads.load(Ordering::Relaxed), expected, "{provider}");
+            assert!(key.as_deref() == if expected == 1 { stored } else { None });
+        }
+    }
+
     #[test]
     fn migration_verifies_before_scrubbing_and_is_idempotent() {
         let store = MemoryStore::default();
