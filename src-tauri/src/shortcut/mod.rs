@@ -1759,11 +1759,17 @@ pub async fn fetch_post_process_models(
         return Ok(crate::catalog::local_llm_model_ids());
     }
 
-    // Get API key
-    let api_key = settings
-        .post_process_api_key(&provider_id)
-        .map_err(str::to_string)?
-        .unwrap_or_default();
+    // Read the key off the async worker: on macOS this asks the Keychain,
+    // which can wait on securityd or an unlock prompt.
+    let key_settings = settings.clone();
+    let key_provider = provider_id.clone();
+    let api_key = tauri::async_runtime::spawn_blocking(move || {
+        key_settings.post_process_api_key(&key_provider)
+    })
+    .await
+    .unwrap_or(Err("keychain_read_failed"))
+    .map_err(str::to_string)?
+    .unwrap_or_default();
 
     // Skip fetching if no API key for providers that typically need one
     if api_key.trim().is_empty() && provider.id != "custom" {
