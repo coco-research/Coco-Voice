@@ -358,7 +358,7 @@ fn split_citations(text: &str, segments: &[PromptSegment]) -> Option<(String, Ve
     while let Some((before, after)) = rest.split_once('[') {
         kept.push_str(before);
         let token = after.trim_start();
-        if !token.starts_with('S') {
+        if !matches!(token.as_bytes(), [b'S', b'0'..=b'9', ..]) {
             kept.push('[');
             rest = after;
             continue;
@@ -388,7 +388,7 @@ fn split_citations(text: &str, segments: &[PromptSegment]) -> Option<(String, Ve
     Some((kept, citations))
 }
 
-/// Keep a named owner only when a cited segment mentions it; `-` or empty is none.
+/// Keep a named owner only when a cited segment mentions it. Empty, `-`, and `->` mean no owner.
 fn cited_owner(owner: &str, citations: &[i64], segments: &[PromptSegment]) -> Option<String> {
     if matches!(owner, "" | "-" | "->") {
         return None;
@@ -601,6 +601,45 @@ mod tests {
         assert!(prompt.contains("ACTION: Priya | Send budget [S1]"));
         assert!(prompt.contains("NOTE: check pricing"));
         assert!(prompt.contains("KEEP ONLY the final decision"));
+    }
+
+    #[test]
+    fn bracketed_prose_stays_text_but_digit_started_citations_stay_strict() {
+        let segments = segs();
+        for text in [
+            "[Scope] agreed",
+            "[Standing agenda]",
+            "[Sure thing]",
+            "[Section 3",
+            "[S١] label",
+        ] {
+            let reply = format!("SUMMARY: {text} [S1]");
+            assert_eq!(
+                parse_notes_reply(&reply, &segments),
+                vec![line(NoteKind::Summary, text, None, &[1])]
+            );
+        }
+
+        for citations in ["[S1, S2]", "[S1,S2]", "[S1][S2]", "[ S1, S2 ]"] {
+            let reply = format!("SUMMARY: Fixture note {citations}");
+            assert_eq!(
+                parse_notes_reply(&reply, &segments),
+                vec![line(NoteKind::Summary, "Fixture note", None, &[1, 2])]
+            );
+        }
+
+        for citations in [
+            "[S1, Sx] [S2]",
+            "[S1, S99] [S2]",
+            "[S1,",
+            "[S1, S9223372036854775808] [S2]",
+        ] {
+            let reply = format!("SUMMARY: Fixture note {citations}");
+            assert!(
+                parse_notes_reply(&reply, &segments).is_empty(),
+                "{citations}"
+            );
+        }
     }
 
     #[test]
