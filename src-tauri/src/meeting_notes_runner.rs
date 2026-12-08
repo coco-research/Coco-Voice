@@ -302,6 +302,10 @@ fn normalise(text: &str) -> String {
         .join(" ")
 }
 
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub use crate::local_llm::release_model as release_local_llm_model;
+
 /// The on-device model adapter for meeting notes generation.
 #[cfg(target_os = "macos")]
 #[allow(dead_code)]

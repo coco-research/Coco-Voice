@@ -28,6 +28,11 @@ name = "meeting-ask"
 path = "examples/meeting-ask.rs"
 required-features = ["meetings"]
 
+[[example]]
+name = "notes_eval"
+path = "examples/notes_eval.rs"
+required-features = ["meetings"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 serde_json = "1"

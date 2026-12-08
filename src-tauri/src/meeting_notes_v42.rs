@@ -11,7 +11,9 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::managers::meetings::{MeetingSegment, MeetingsStore};
+use crate::managers::meetings::MeetingSegment;
+#[doc(hidden)]
+pub use crate::managers::meetings::{MeetingChannel, MeetingsStore};
 use crate::meeting_notes::{build_notes_prompt, parse_notes_reply, NoteKind, PromptSegment};
 use crate::meeting_notes_runner::{generate_meeting_notes_with_headings, NotesGenerator};
 
