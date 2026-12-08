@@ -83,15 +83,25 @@ pub fn rect_visible_on_monitors(
     if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
         return false;
     }
-    let (wx, wy) = (x as f64, y as f64);
-    monitors.iter().any(|&(mx, my, mw, mh)| {
-        if ![mx, my, mw, mh].into_iter().all(f64::is_finite) || mw <= 0.0 || mh <= 0.0 {
-            return false;
-        }
-        let overlap_w = (wx + w).min(mx + mw) - wx.max(mx);
-        let overlap_h = (wy + h).min(my + mh) - wy.max(my);
-        overlap_w >= MIN_VISIBLE_OVERLAP_W && overlap_h >= MIN_VISIBLE_OVERLAP_H
+    let window = (x as f64, y as f64, w, h);
+    monitors.iter().any(|&monitor| {
+        monitor_overlap(window, monitor).is_some_and(|(overlap_w, overlap_h)| {
+            overlap_w >= MIN_VISIBLE_OVERLAP_W && overlap_h >= MIN_VISIBLE_OVERLAP_H
+        })
     })
+}
+
+fn monitor_overlap(
+    (wx, wy, w, h): (f64, f64, f64, f64),
+    (mx, my, mw, mh): (f64, f64, f64, f64),
+) -> Option<(f64, f64)> {
+    if ![mx, my, mw, mh].into_iter().all(f64::is_finite) || mw <= 0.0 || mh <= 0.0 {
+        return None;
+    }
+    Some((
+        (wx + w).min(mx + mw) - wx.max(mx),
+        (wy + h).min(my + mh) - wy.max(my),
+    ))
 }
 
 fn clamp_dim(val: f64, default: f64, min: f64) -> f64 {
@@ -105,15 +115,35 @@ fn clamp_dim(val: f64, default: f64, min: f64) -> f64 {
 pub fn clamp_restored_state(
     saved: MainWindowState,
     monitors: &[(f64, f64, f64, f64)],
+    primary: Option<(f64, f64, f64, f64)>,
 ) -> MainWindowState {
-    let width = clamp_dim(saved.width, DEFAULT_WIDTH, MIN_WIDTH);
-    let height = clamp_dim(saved.height, DEFAULT_HEIGHT, MIN_HEIGHT);
+    let mut width = clamp_dim(saved.width, DEFAULT_WIDTH, MIN_WIDTH);
+    let mut height = clamp_dim(saved.height, DEFAULT_HEIGHT, MIN_HEIGHT);
     let (x, y) = match (saved.x, saved.y) {
         (Some(sx), Some(sy)) if rect_visible_on_monitors(sx, sy, width, height, monitors) => {
             (Some(sx), Some(sy))
         }
         _ => (None, None),
     };
+    let monitor = if let Some((wx, wy)) = x.zip(y) {
+        let window = (wx as f64, wy as f64, width, height);
+        monitors
+            .iter()
+            .filter_map(|&monitor| {
+                let (overlap_w, overlap_h) = monitor_overlap(window, monitor)?;
+                (overlap_w > 0.0 && overlap_h > 0.0).then_some((overlap_w * overlap_h, monitor))
+            })
+            .max_by(|(left, _), (right, _)| left.total_cmp(right))
+            .map(|(_, monitor)| monitor)
+    } else {
+        primary
+    };
+    if let Some((_, _, mw, mh)) =
+        monitor.filter(|&(_, _, mw, mh)| mw.is_finite() && mh.is_finite() && mw > 0.0 && mh > 0.0)
+    {
+        width = width.min(mw).max(MIN_WIDTH);
+        height = height.min(mh).max(MIN_HEIGHT);
+    }
     MainWindowState {
         width,
         height,
@@ -151,9 +181,14 @@ pub fn resolve_initial_geometry(app: &tauri::AppHandle) -> InitialGeometry {
         .iter()
         .filter_map(monitor_logical_rect)
         .collect();
+    let primary = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .and_then(|m| monitor_logical_rect(&m));
 
     if let Some(saved) = load_saved_state(app) {
-        let clamped = clamp_restored_state(saved, &monitors);
+        let clamped = clamp_restored_state(saved, &monitors, primary);
         return InitialGeometry {
             width: clamped.width,
             height: clamped.height,
@@ -162,11 +197,7 @@ pub fn resolve_initial_geometry(app: &tauri::AppHandle) -> InitialGeometry {
         };
     }
 
-    let (width, height) = app
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .and_then(|m| monitor_logical_rect(&m))
+    let (width, height) = primary
         .map(|(_, _, mw, mh)| default_size_for_logical_screen(mw, mh))
         .unwrap_or((DEFAULT_WIDTH, DEFAULT_HEIGHT));
 
@@ -302,11 +333,44 @@ mod tests {
         let monitors = [(0.0, 0.0, 1512.0, 900.0)];
         let offscreen = mk(500.0, 400.0, Some(2200), Some(120), true);
         assert_eq!(
-            clamp_restored_state(offscreen, &monitors),
+            clamp_restored_state(offscreen, &monitors, Some(monitors[0])),
             mk(680.0, 570.0, None, None, true)
         );
         let visible = mk(1100.0, 750.0, Some(150), Some(60), false);
-        assert_eq!(clamp_restored_state(visible.clone(), &monitors), visible);
+        assert_eq!(
+            clamp_restored_state(visible.clone(), &monitors, Some(monitors[0])),
+            visible
+        );
+    }
+
+    #[test]
+    fn restored_size_uses_the_destination_monitor_and_preserves_the_floor() {
+        let saved = mk(2560.0, 1440.0, Some(2200), Some(120), true);
+        let laptop = (0.0, 0.0, 1512.0, 982.0);
+        assert_eq!(
+            clamp_restored_state(saved.clone(), &[laptop], Some(laptop)),
+            mk(1512.0, 982.0, None, None, true)
+        );
+
+        let smaller = (0.0, 0.0, 600.0, 500.0);
+        assert_eq!(
+            clamp_restored_state(saved.clone(), &[smaller], Some(smaller)),
+            mk(680.0, 570.0, None, None, true)
+        );
+
+        // Even when the saved origin is on the primary, the external monitor
+        // wins when more of the saved rectangle overlaps it.
+        let external = (1512.0, 0.0, 1920.0, 1080.0);
+        let straddling = mk(2560.0, 1440.0, Some(1350), Some(120), false);
+        assert_eq!(
+            clamp_restored_state(straddling, &[laptop, external], Some(laptop)),
+            mk(1920.0, 1080.0, Some(1350), Some(120), false)
+        );
+
+        assert_eq!(
+            clamp_restored_state(saved, &[], None),
+            mk(2560.0, 1440.0, None, None, true)
+        );
     }
 
     #[test]
