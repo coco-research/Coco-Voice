@@ -6,6 +6,69 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.26.0](https://github.com/coco-research/Coco-Voice/compare/v0.25.2...v0.26.0) (2026-12-06)
+
+
+### Added
+
+* **mcp:** add get_meeting_markdown ([#446](https://github.com/coco-research/Coco-Voice/issues/446)) ([c98eeff](https://github.com/coco-research/Coco-Voice/commit/c98eefff7a60abd383a1d908a9bba515d1338298))
+* **mcp:** page list_meetings and add a date range and a change token ([#447](https://github.com/coco-research/Coco-Voice/issues/447)) ([bfdf57a](https://github.com/coco-research/Coco-Voice/commit/bfdf57a1f05d35ba10b254996b7f26c05ace5c62))
+
+
+### Fixed
+
+* **meetings:** check an existing pre-update backup before reusing it ([#454](https://github.com/coco-research/Coco-Voice/issues/454)) ([7d951fe](https://github.com/coco-research/Coco-Voice/commit/7d951fe502a9377c86e6613d48d0867c5699ad73)), closes [#448](https://github.com/coco-research/Coco-Voice/issues/448)
+
+## [0.25.2](https://github.com/coco-research/Coco-Voice/compare/v0.25.1...v0.25.2) (2026-12-02)
+
+
+### Fixed
+
+* **mcp:** name the switch and screen in every refusal and add agent_access_status ([#443](https://github.com/coco-research/Coco-Voice/issues/443)) ([0cbd772](https://github.com/coco-research/Coco-Voice/commit/0cbd772695633070cef8e85fb05b08fb853e5d14))
+
+## [0.25.1](https://github.com/coco-research/Coco-Voice/compare/v0.25.0...v0.25.1) (2026-12-02)
+
+
+### Fixed
+
+* **mcp:** drop unused queued_follow_up from ask_user so replies stay aligned with questions ([#439](https://github.com/coco-research/Coco-Voice/issues/439)) ([714427f](https://github.com/coco-research/Coco-Voice/commit/714427ffbec241726c1347d0b1adabde596ce15c))
+* **meetings:** bring back the Agent access page so agents can read meetings ([#441](https://github.com/coco-research/Coco-Voice/issues/441)) ([a91810f](https://github.com/coco-research/Coco-Voice/commit/a91810f403446f4316180549d43ca833d001fc94))
+
+## [0.25.0](https://github.com/coco-research/Coco-Voice/compare/v0.24.0...v0.25.0) (2026-12-02)
+
+
+### Added
+
+* **mcp:** unify stdio MCP server tool sets, ask_meetings/list_todos dispatch, and audit policy ([#433](https://github.com/coco-research/Coco-Voice/issues/433)) ([e79896c](https://github.com/coco-research/Coco-Voice/commit/e79896c2aaa3b0c43c3c64926d3b4eae86d7ff5f))
+
+## [0.24.0](https://github.com/coco-research/Coco-Voice/compare/v0.23.0...v0.24.0) (2026-12-02)
+
+
+### Added
+
+* **mcp:** add read_ask_meetings live re-check and sanitized agent-ask bridge revocation ([#432](https://github.com/coco-research/Coco-Voice/issues/432)) ([ebe1e66](https://github.com/coco-research/Coco-Voice/commit/ebe1e66a8a53311ea4b6b8689f97a11afcef17d1))
+
+## [0.23.0](https://github.com/coco-research/Coco-Voice/compare/v0.22.2...v0.23.0) (2026-12-02)
+
+
+### Added
+
+* **mcp:** fail-closed SQLite probes, audit sanitization, disk override, and read_todos ([#418](https://github.com/coco-research/Coco-Voice/issues/418)) ([c6c8c34](https://github.com/coco-research/Coco-Voice/commit/c6c8c3464cf97e45ab226a61783c848e3ed0690a))
+
+## [0.22.2](https://github.com/coco-research/Coco-Voice/compare/v0.22.1...v0.22.2) (2026-12-01)
+
+
+### Fixed
+
+* **mcp:** harden private dir/RO sqlite opens, add todos access scope, log bridge startup errors ([#414](https://github.com/coco-research/Coco-Voice/issues/414)) ([d0ce48c](https://github.com/coco-research/Coco-Voice/commit/d0ce48c6142b02dc05b2e12ca3c45491f3bd25f9))
+
+## [0.22.1](https://github.com/coco-research/Coco-Voice/compare/v0.22.0...v0.22.1) (2026-12-01)
+
+
+### Fixed
+
+* **docs:** keep at most one semver per release-please README line ([#423](https://github.com/coco-research/Coco-Voice/issues/423)) ([60df73f](https://github.com/coco-research/Coco-Voice/commit/60df73fd002690ec9a3631ea99f19b235bcb79bb))
+
 ## [0.22.0](https://github.com/coco-research/Coco-Voice/compare/v0.21.0...v0.22.0) (2026-12-01)
 
 

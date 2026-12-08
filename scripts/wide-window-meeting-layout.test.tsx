@@ -80,10 +80,11 @@ const SNAPSHOT: MeetingNotesSnapshot = {
 
 function assertSplitLayout(html: string) {
   expect(html).toContain(
-    "@[1280px]/page:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]",
+    "@[1080px]/page:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]",
   );
-  expect(html).toContain("@[1280px]/page:overflow-y-auto");
-  expect(html).toContain("@[1280px]/page:max-h-[calc(100vh-270px)]");
+  expect(html).toContain("@[1080px]/page:overflow-y-auto");
+  expect(html).toContain("@[1080px]/page:max-h-[calc(100vh-270px)]");
+  expect(html).not.toContain("@[1280px]/page");
   expect(html).toContain("@container/notes");
   expect(html).toContain("@[640px]/notes:grid-cols-2");
   expect(html).toContain("max-w-[70ch]");

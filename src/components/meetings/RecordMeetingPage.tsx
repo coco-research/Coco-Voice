@@ -13,6 +13,10 @@ import {
 } from "../../bindings.meetings";
 import { useSettings } from "../../hooks/useSettings";
 import { PageContainer } from "../ui";
+import {
+  AgentAccessActiveNotice,
+  useAgentAccessEnabled,
+} from "./AgentAccessActiveNotice";
 import { formatMeetingParticipantsLine } from "./channelLabels";
 import {
   LiveTranscriptSection,
@@ -141,6 +145,7 @@ export interface RecordMeetingSectionProps {
   offer: MeetingOffer | null;
   consentOpen: boolean;
   renderInlineConsent?: boolean;
+  agentAccessEnabled?: boolean;
   status: MeetingStatus;
   segments: MeetingSegmentView[];
   meetingWords: string[];
@@ -187,6 +192,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
   offer,
   consentOpen,
   renderInlineConsent = false,
+  agentAccessEnabled = false,
   status,
   segments,
   meetingWords: _meetingWords,
@@ -337,6 +343,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
         {renderInlineConsent ? (
           <ConsentDialog
             open={consentOpen}
+            agentAccessEnabled={agentAccessEnabled}
             onConfirmStart={onConfirmStart}
             onCancel={onCancelConsent}
           />
@@ -371,8 +378,8 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
           </section>
         ) : null}
 
-        <div className="grid grid-cols-1 @[1280px]/page:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-5 items-start">
-          <div className="min-w-0 space-y-3.5 @[1280px]/page:max-h-[calc(100vh-210px)] @[1280px]/page:overflow-y-auto @[1280px]/page:pe-1">
+        <div className="grid grid-cols-1 @[1080px]/page:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-5 items-start">
+          <div className="min-w-0 space-y-3.5 @[1080px]/page:max-h-[calc(100vh-210px)] @[1080px]/page:overflow-y-auto @[1080px]/page:pe-1">
             {status.state === "recording" && onRequestCatchUp ? (
               <CatchUpCard
                 lines={catchUpLines}
@@ -406,7 +413,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
             ) : null}
           </div>
 
-          <div className="min-w-0 @[1280px]/page:sticky @[1280px]/page:top-0">
+          <div className="min-w-0 @[1080px]/page:sticky @[1080px]/page:top-0">
             <LiveTranscriptSection
               status={status}
               segments={segments}
@@ -427,7 +434,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
                   : undefined
               }
               onSearchChange={segments.length > 3 ? setSearchQuery : undefined}
-              transcriptScrollClassName="max-h-72 @[1280px]/page:max-h-[calc(100vh-270px)]"
+              transcriptScrollClassName="max-h-72 @[1080px]/page:max-h-[calc(100vh-270px)]"
             />
           </div>
         </div>
@@ -441,6 +448,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
         {renderInlineConsent ? (
           <ConsentDialog
             open={consentOpen}
+            agentAccessEnabled={agentAccessEnabled}
             onConfirmStart={onConfirmStart}
             onCancel={onCancelConsent}
           />
@@ -492,6 +500,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
       {renderInlineConsent ? (
         <ConsentDialog
           open={consentOpen}
+          agentAccessEnabled={agentAccessEnabled}
           onConfirmStart={onConfirmStart}
           onCancel={onCancelConsent}
         />
@@ -509,6 +518,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
                 "Records you (Me) from your microphone and everyone else (Others) from the sound of the call. Transcribed on this Mac. You will be asked to tell the room first.",
               )}
             </p>
+            {agentAccessEnabled ? <AgentAccessActiveNotice /> : null}
             <button
               type="button"
               onClick={onOpenConsent}
@@ -1047,6 +1057,8 @@ export const RecordMeetingPage: React.FC = () => {
       });
   };
 
+  const agentAccessEnabled = useAgentAccessEnabled(true, consentOpen);
+
   return (
     <RecordMeetingSection
       offerEnabled={offerEnabled}
@@ -1056,6 +1068,7 @@ export const RecordMeetingPage: React.FC = () => {
         startRefusal === null
       }
       renderInlineConsent={true}
+      agentAccessEnabled={agentAccessEnabled}
       status={status}
       segments={segments}
       meetingWords={meetingWords}

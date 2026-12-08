@@ -956,8 +956,8 @@ export function MeetingsList({
             </div>
           </header>
         </div>
-        <div className="grid grid-cols-1 @[1280px]/page:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-5 items-start">
-          <div className="min-w-0 space-y-3 @[1280px]/page:max-h-[calc(100vh-220px)] @[1280px]/page:overflow-y-auto @[1280px]/page:pe-1">
+        <div className="grid grid-cols-1 @[1080px]/page:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-5 items-start">
+          <div className="min-w-0 space-y-3 @[1080px]/page:max-h-[calc(100vh-220px)] @[1080px]/page:overflow-y-auto @[1080px]/page:pe-1">
             <MeetingNotesSection
               recording={false}
               snapshot={detailNotes}
@@ -1050,7 +1050,7 @@ export function MeetingsList({
               />
             ) : null}
           </div>
-          <div className="min-w-0 @[1280px]/page:sticky @[1280px]/page:top-0">
+          <div className="min-w-0 @[1080px]/page:sticky @[1080px]/page:top-0">
             <LiveTranscriptSection
               status={{
                 state: "idle",
@@ -1074,7 +1074,7 @@ export function MeetingsList({
               searchQuery={transcriptQuery}
               selectedKeys={selectedSpanKeys}
               onSelectSegment={handleSelectSegment}
-              transcriptScrollClassName="max-h-72 @[1280px]/page:max-h-[calc(100vh-270px)]"
+              transcriptScrollClassName="max-h-72 @[1080px]/page:max-h-[calc(100vh-270px)]"
               childrenBelowHeader={
                 selectedSpanKeys.length > 0 || confirmDeletePart ? (
                   <div className="space-y-2">

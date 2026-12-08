@@ -113,10 +113,10 @@ describe("Group 4 (A7, A8, A9) screens", () => {
   test("renders A9 Page 5 Agent access off by default with child switches disabled & greyed out when off, stdio-only command, and audit log", () => {
     expect(MCP_STDIO_COMMAND).toBe("coco-voice mcp");
 
-    const defaultHtml = wrap(<AgentAccessView />);
+    const defaultHtml = wrap(<AgentAccessView />).replaceAll("&#x27;", "'");
     expect(defaultHtml).toContain("Off by default");
     expect(defaultHtml).toContain(
-      "Nothing leaves this Mac through Coco Voice.",
+      "When this is on, AI agents you connect can read your meeting transcripts and notes. Your agent may send them to its own cloud service, under that service's terms. Coco Voice itself sends nothing.",
     );
     expect(defaultHtml).toContain("opacity-50 pointer-events-none");
     expect(defaultHtml).toContain("Never · Not offered");

@@ -129,6 +129,9 @@ pub fn delete_all_in_store(store: &MeetingsStore) -> Result<DeleteAllMeetingsRes
             }
         }
     }
+    store
+        .remove_migration_backups()
+        .map_err(|e| e.to_string())?;
     Ok(DeleteAllMeetingsResult {
         deleted_count,
         audio_left_count,
@@ -676,5 +679,26 @@ mod tests {
             assert!(err.contains("symlink") || err.contains("outside"));
             assert_eq!(fs::read_to_string(&outside).unwrap(), "do-not-overwrite");
         }
+    }
+
+    #[test]
+    fn delete_all_removes_pre_migration_backups_beside_db() {
+        let dir = tempfile::tempdir().unwrap();
+        let mdir = dir.path().join("meetings");
+        fs::create_dir_all(&mdir).unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let (mid, _, _) = seed_meeting_with_audio(&store, dir.path(), "Delete all backup check");
+        let bak8 = mdir.join("meetings.db.pre-v8.bak");
+        let bak7 = mdir.join("meetings.db.pre-v7.bak");
+        let stale_tmp = mdir.join(".meetings.db.pre-v8.1.0.bak.tmp");
+        fs::write(&bak8, b"v8-backup-bytes").unwrap();
+        fs::write(&bak7, b"v7-backup-bytes").unwrap();
+        fs::write(&stale_tmp, b"tmp-bytes").unwrap();
+
+        let tok = request_delete_all_confirmation(&store).unwrap();
+        let res = delete_all_with_token(&store, Some(&tok)).unwrap();
+        assert_eq!(res.deleted_count, 1);
+        assert!(store.meeting(mid).is_err());
+        assert!(!bak8.exists() && !bak7.exists() && !stale_tmp.exists());
     }
 }
