@@ -759,6 +759,7 @@
       "title": "يمكن للوكلاء سؤالك",
       "label": "السماح للوكلاء المحليين بسؤالك بالصوت",
       "description": "عند التفعيل، يمكن لوكلاء البرمجة المحليين على هذا Mac عرض سؤال قصير في الشريط لتجيب بالصوت.",
+      "descriptionWithMeetings": "عند التفعيل، يمكن لوكلاء البرمجة المحليين على هذا Mac عرض سؤال قصير في الشريط لتجيب بالصوت. لتتيح لهم قراءة اجتماعاتك أيضاً، فعّل الاجتماعات ← وصول الوكيل.",
       "offByDefault": "متوقف افتراضيًا · يبقى على هذا Mac",
       "connectLabel": "أمر stdio المحلي لوكيلك",
       "copyCommand": "نسخ"
@@ -872,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "أُرسلت الإجابة إلى {{agent}}",
+      "answerSentTo": "تم إرسال الإجابة",
       "manyMoreWaiting": "{{count}} أسئلة أخرى بانتظار الإجابة",
       "meetingWaitingBadge": "? {{count}} بانتظار الرد",
       "oneMoreWaiting": "سؤال واحد آخر بانتظار الإجابة",
-      "promptLine": "يسأل {{agent}}: \"{{question}}\" · اضغط مطولاً على {{key}} للإجابة"
+      "promptLine": "يقول {{agent}} إنه يسأل: \"{{question}}\" · اضغط مطولاً على {{key}} للإجابة"
     },
     "meetingPill": {
       "recordingTime": "جارٍ التسجيل {{time}}",
@@ -935,6 +936,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -1219,7 +1221,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "subtitle": "اسمح لوكيل ذكاء اصطناعي على هذا Mac (Claude Code أو Cursor أو Codex) بقراءة اجتماعاتك أثناء عملك. متوقف حتى تشغّله. عند تشغيل هذا الخيار، يمكن لوكلاء الذكاء الاصطناعي الذين تربطهم قراءة نصوص اجتماعاتك وملاحظاتها. قد يرسل وكيلك هذه البيانات إلى خدمته السحابية وفق شروط تلك الخدمة. لا يرسل Coco Voice نفسه أي شيء.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1231,7 +1233,7 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "disabledSwitchesHint": "عندما يكون وصول الوكيل متوقفاً، تظهر هذه المفاتيح بلون باهت ولا يمكن تغييرها.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "تم النسخ",
@@ -1245,7 +1247,14 @@
       "saveError": "تعذّر الحفظ. حاول مجدداً.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "اليوم {{time}}",
-      "whenYesterday": "أمس {{time}}"
+      "whenYesterday": "أمس {{time}}",
+      "todosLabel": "المهام",
+      "todosDescription": "من اجتماعاتك خلال آخر 14 يوماً",
+      "readAskUser": "طرح {{agent}} عليك سؤالاً · {{when}}",
+      "readAskMeetings": "بحث {{agent}} في اجتماعاتك عن \"{{query}}\" · {{when}}",
+      "readAskMeetingsNoQuery": "بحث {{agent}} في اجتماعاتك · {{when}}",
+      "readTodos": "قرأ {{agent}} مهامك · {{when}}",
+      "activeBeforeCaptureNotice": "وصول الوكيل قيد التشغيل: يمكن لوكيل الذكاء الاصطناعي قراءة هذا الاجتماع أثناء تفريغه نصياً."
     },
     "upcoming": {
       "title": "Coming up",

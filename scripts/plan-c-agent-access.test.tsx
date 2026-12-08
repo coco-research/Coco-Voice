@@ -99,6 +99,15 @@ describe("Plan C Step P-a · Agent access (AC-P4, AC-P5, AC-P6)", () => {
     expect(formatAgentReadLine(rows[3], i18n.t, now.getTime(), "en")).toBe(
       "Claude Code listed your meetings · Tue 20 Oct 09:05",
     );
+    const q = `${"a".repeat(120)}x`;
+    const askRow = {
+      ...rows[0],
+      kind: "ask_meetings" as const,
+      target_title: q,
+    };
+    expect(formatAgentReadLine(askRow, i18n.t, now.getTime(), "en")).toContain(
+      "…",
+    );
 
     const rendered = wrap(
       <AgentAccessSection
@@ -147,12 +156,14 @@ describe("Plan C Step P-a · Agent access (AC-P4, AC-P5, AC-P6)", () => {
       enabled: false,
       allow_live_meeting: true,
       allow_past_meetings: true,
+      allow_todos: false,
       recent_reads: [],
     };
     const backendTruth: AgentAccessStateSnapshot = {
       enabled: true,
       allow_live_meeting: false,
       allow_past_meetings: true,
+      allow_todos: false,
       recent_reads: [],
     };
     // Mutation adopts the snapshot returned by the command, never a local guess.

@@ -1,6 +1,7 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { useSettings } from "../../hooks/useSettings";
+import { useMeetingsUi } from "../meetings/gate";
 import { SettingsGroup } from "../ui/SettingsGroup";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
 
@@ -9,12 +10,14 @@ export const MCP_ASK_USER_STDIO_COMMAND = "coco-voice --mcp-ask-user";
 export interface AgentsCanAskSectionProps {
   enabled: boolean;
   onToggleEnabled: (next: boolean) => void;
+  meetingsVisible?: boolean;
   onCopyCommand?: (cmd: string) => void;
 }
 
 export const AgentsCanAskSection: React.FC<AgentsCanAskSectionProps> = ({
   enabled,
   onToggleEnabled,
+  meetingsVisible = false,
   onCopyCommand,
 }) => {
   const { t } = useTranslation();
@@ -34,7 +37,11 @@ export const AgentsCanAskSection: React.FC<AgentsCanAskSectionProps> = ({
           checked={enabled}
           onChange={onToggleEnabled}
           label={t("settings.agentsCanAsk.label")}
-          description={t("settings.agentsCanAsk.description")}
+          description={
+            meetingsVisible
+              ? t("settings.agentsCanAsk.descriptionWithMeetings")
+              : t("settings.agentsCanAsk.description")
+          }
           descriptionMode="inline"
           grouped={true}
         />
@@ -72,10 +79,12 @@ export const AgentsCanAskCard: React.FC = () => {
   const enabled = Boolean(
     settings?.agents_can_ask_enabled ?? settings?.agent_ask_enabled,
   );
+  const meetingsVisible = useMeetingsUi() !== null;
 
   return (
     <AgentsCanAskSection
       enabled={enabled}
+      meetingsVisible={meetingsVisible}
       onToggleEnabled={(next) => {
         void updateSetting("agents_can_ask_enabled", next);
       }}

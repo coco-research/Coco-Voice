@@ -282,12 +282,7 @@ export const AgentAskPillView: React.FC<AgentAskPillProps> = ({
         >
           {CHECK_MARK}
         </span>
-        <span>
-          {t("overlay.agentAsk.answerSentTo", {
-            agent: answerSentTo,
-            defaultValue: `Answer sent to ${answerSentTo}`,
-          })}
-        </span>
+        <span>{t("overlay.agentAsk.answerSentTo", "Answer sent")}</span>
       </div>
     );
   }
@@ -310,7 +305,7 @@ export const AgentAskPillView: React.FC<AgentAskPillProps> = ({
             agent: agentName,
             question: cleanQuestion,
             key: keyLabel,
-            defaultValue: `${agentName} asks: "${cleanQuestion}" · hold ${keyLabel} to answer`,
+            defaultValue: `${agentName} says it is asking: "${cleanQuestion}" · hold ${keyLabel} to answer`,
           })}
         </span>
       </div>

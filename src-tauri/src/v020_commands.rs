@@ -426,6 +426,7 @@ pub mod meetings_ext {
         pub enabled: bool,
         pub allow_live_meeting: bool,
         pub allow_past_meetings: bool,
+        pub allow_todos: bool,
         pub recent_reads: Vec<AgentReadAuditDto>,
     }
 
@@ -449,7 +450,7 @@ pub mod meetings_ext {
         let kind =
             crate::mcp_store::audit_read_kind(&entry.tool, entry.kind.as_deref()).to_string();
         let target_title = match kind.as_str() {
-            "list" => String::new(),
+            "list" | "todos" | "ask_user" => String::new(),
             "live" if entry.target == "none" => String::new(),
             _ => entry.target,
         };
@@ -738,11 +739,11 @@ pub mod meetings_ext {
         format_mcp_command_line(std::env::current_exe().ok().as_deref())
     }
 
-    #[tauri::command(async)]
-    #[specta::specta]
-    pub fn agent_access_state(app: AppHandle) -> Result<AgentAccessSnapshotDto, String> {
-        let s = settings::get_settings(&app);
-        let data_dir = crate::portable::app_data_dir(&app).map_err(|e| e.to_string())?;
+    pub(crate) fn agent_access_state_impl<R: tauri::Runtime>(
+        app: &tauri::AppHandle<R>,
+    ) -> Result<AgentAccessSnapshotDto, String> {
+        let s = settings::get_settings(app);
+        let data_dir = crate::portable::app_data_dir(app).map_err(|e| e.to_string())?;
         let reads = crate::mcp_store::recent_reads(&data_dir)
             .into_iter()
             .take(5)
@@ -753,8 +754,43 @@ pub mod meetings_ext {
             enabled: s.agent_access_enabled,
             allow_live_meeting: s.agent_access_live,
             allow_past_meetings: s.agent_access_past,
+            allow_todos: s.agent_access_todos,
             recent_reads: reads,
         })
+    }
+
+    pub(crate) fn set_agent_access_enabled_impl<R: tauri::Runtime>(
+        app: &tauri::AppHandle<R>,
+        enabled: bool,
+    ) -> Result<AgentAccessSnapshotDto, String> {
+        settings::update_settings(app, |s| {
+            s.agent_access_enabled = enabled;
+        });
+        settings::save_settings_store(app);
+        agent_access_state_impl(app)
+    }
+
+    pub(crate) fn set_agent_access_scope_impl<R: tauri::Runtime>(
+        app: &tauri::AppHandle<R>,
+        allow_live_meeting: bool,
+        allow_past_meetings: bool,
+        allow_todos: Option<bool>,
+    ) -> Result<AgentAccessSnapshotDto, String> {
+        settings::update_settings(app, |s| {
+            s.agent_access_live = allow_live_meeting;
+            s.agent_access_past = allow_past_meetings;
+            if let Some(todos) = allow_todos {
+                s.agent_access_todos = todos;
+            }
+        });
+        settings::save_settings_store(app);
+        agent_access_state_impl(app)
+    }
+
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn agent_access_state(app: AppHandle) -> Result<AgentAccessSnapshotDto, String> {
+        agent_access_state_impl(&app)
     }
 
     #[tauri::command(async)]
@@ -763,10 +799,7 @@ pub mod meetings_ext {
         app: AppHandle,
         enabled: bool,
     ) -> Result<AgentAccessSnapshotDto, String> {
-        let mut s = settings::get_settings(&app);
-        s.agent_access_enabled = enabled;
-        settings::write_settings(&app, s);
-        agent_access_state(app)
+        set_agent_access_enabled_impl(&app, enabled)
     }
 
     #[tauri::command(async)]
@@ -775,12 +808,9 @@ pub mod meetings_ext {
         app: AppHandle,
         allow_live_meeting: bool,
         allow_past_meetings: bool,
+        allow_todos: Option<bool>,
     ) -> Result<AgentAccessSnapshotDto, String> {
-        let mut s = settings::get_settings(&app);
-        s.agent_access_live = allow_live_meeting;
-        s.agent_access_past = allow_past_meetings;
-        settings::write_settings(&app, s);
-        agent_access_state(app)
+        set_agent_access_scope_impl(&app, allow_live_meeting, allow_past_meetings, allow_todos)
     }
 
     #[tauri::command]
@@ -1172,5 +1202,64 @@ mod agents_can_ask_tests {
         assert!(!bridge.lock().unwrap().has_active_question());
         assert_eq!(bridge.lock().unwrap().waiting_count(), 0);
         assert!(bridge.lock().unwrap().current_overlay_event().is_none());
+    }
+}
+
+#[cfg(all(test, feature = "meetings"))]
+mod w49_h2_tests {
+    use super::meetings_ext;
+    use crate::mcp_store::AgentAccessPolicy;
+    use crate::settings::SETTINGS_STORE_PATH;
+
+    struct RemoveDirOnDrop(std::path::PathBuf);
+    impl Drop for RemoveDirOnDrop {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn h2_set_agent_access_enabled_reaches_mcp_policy_without_restart() {
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().identifier = "computer.cocovoice.test-w49-h2".into();
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .expect("mock app with store plugin");
+
+        let data_dir = crate::portable::app_data_dir(app.handle()).expect("mock app_data_dir");
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let _cleanup = RemoveDirOnDrop(data_dir.clone());
+
+        let on_snap = meetings_ext::set_agent_access_enabled_impl(app.handle(), true)
+            .expect("enable agent access");
+        assert!(on_snap.enabled);
+
+        let store_file = data_dir.join(SETTINGS_STORE_PATH);
+        assert!(
+            store_file.exists(),
+            "expected settings store at {}",
+            store_file.display()
+        );
+        let bytes = std::fs::read(&store_file).expect("read persisted settings_store.json");
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&bytes).expect("parse persisted settings_store.json");
+        assert_eq!(
+            parsed
+                .get("settings")
+                .and_then(|s| s.get("agent_access_enabled")),
+            Some(&serde_json::Value::Bool(true))
+        );
+
+        let policy_on = AgentAccessPolicy::load(&data_dir);
+        assert!(policy_on.enabled);
+        assert!(policy_on.past);
+
+        let off_snap = meetings_ext::set_agent_access_enabled_impl(app.handle(), false)
+            .expect("disable agent access");
+        assert!(!off_snap.enabled);
+
+        let policy_off = AgentAccessPolicy::load(&data_dir);
+        assert!(!policy_off.enabled);
     }
 }

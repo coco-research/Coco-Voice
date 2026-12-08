@@ -705,6 +705,9 @@ pub struct AppSettings {
     #[cfg(feature = "meetings")]
     #[serde(default = "default_agent_scope_past")]
     pub agent_access_past: bool,
+    #[cfg(feature = "meetings")]
+    #[serde(default)]
+    pub agent_access_todos: bool,
     /// Beta switch for Meetings. Only present when the crate is built with
     /// `--features meetings`. A default build has no field, so a stored
     /// `meetings_enabled` key is ignored.
@@ -1489,6 +1492,8 @@ pub fn get_default_settings() -> AppSettings {
         agent_access_live: default_agent_scope_live(),
         #[cfg(feature = "meetings")]
         agent_access_past: default_agent_scope_past(),
+        #[cfg(feature = "meetings")]
+        agent_access_todos: false,
         #[cfg(feature = "meetings")]
         meetings_enabled: default_meetings_enabled(),
         #[cfg(feature = "meetings")]
@@ -3357,15 +3362,17 @@ mod tests {
         assert!(!d.agent_access_enabled);
         assert!(d.agent_access_live);
         assert!(d.agent_access_past);
+        assert!(!d.agent_access_todos);
 
         // Stored live = false must stay false on deserialize.
         let parsed: AppSettings = serde_json::from_str(
-            r#"{"agent_access_enabled":true,"agent_access_live":false,"agent_access_past":true}"#,
+            r#"{"agent_access_enabled":true,"agent_access_live":false,"agent_access_past":true,"agent_access_todos":true}"#,
         )
         .unwrap();
         assert!(parsed.agent_access_enabled);
         assert!(!parsed.agent_access_live);
         assert!(parsed.agent_access_past);
+        assert!(parsed.agent_access_todos);
     }
 
     #[test]
