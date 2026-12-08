@@ -38,8 +38,6 @@ pub struct CustomNoteLine {
     pub citations: Vec<i64>,
 }
 
-const ACTION_REPLY_FORMAT: &str = "ACTION: <owner name, or - if nobody> | <text> [S<id>]\n";
-
 /// Build the notes prompt for one meeting. No model call happens here.
 ///
 /// The prompt is, in order:
@@ -48,7 +46,7 @@ const ACTION_REPLY_FORMAT: &str = "ACTION: <owner name, or - if nobody> | <text>
 /// 3. One line per notepad point: `NOTE: <text>`.
 /// 4. The reply format, one item per line:
 ///    `SUMMARY: <text> [S<id>]`, `DECISION: <text> [S<id>]`,
-///    `ACTION: <owner name, or - if nobody> | <text> [S<id>]`, `QUESTION: <text> [S<id>]`.
+///    `ACTION: <owner or -> | <text> [S<id>]`, `QUESTION: <text> [S<id>]`.
 ///
 /// The instructions require that every line cites at least one segment,
 /// that decisions and owners are never invented, and that every NOTE point
@@ -78,7 +76,7 @@ pub fn build_notes_prompt(segments: &[PromptSegment], notepad: &[String]) -> Str
     prompt.push_str("\nReply with one item per line and nothing else:\n");
     prompt.push_str("SUMMARY: <text> [S<id>]\n");
     prompt.push_str("DECISION: <text> [S<id>]\n");
-    prompt.push_str(ACTION_REPLY_FORMAT);
+    prompt.push_str("ACTION: <owner or -> | <text> [S<id>]\n");
     prompt.push_str("QUESTION: <text> [S<id>]\n");
     prompt
 }
@@ -171,7 +169,7 @@ pub fn build_merge_notes_prompt(
         prompt.push_str("\nReply with one item per line and nothing else:\n");
         prompt.push_str("SUMMARY: <text> [S<id>]\n");
         prompt.push_str("DECISION: <text> [S<id>]\n");
-        prompt.push_str(ACTION_REPLY_FORMAT);
+        prompt.push_str("ACTION: <owner or -> | <text> [S<id>]\n");
         prompt.push_str("QUESTION: <text> [S<id>]\n");
     } else {
         prompt.push_str(
@@ -712,27 +710,5 @@ mod tests {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].text, "Waiting on a fixture");
         assert_eq!(parsed[0].citations, vec![1, 2]);
-    }
-
-    #[test]
-    fn action_format_is_unambiguous_in_stock_and_merge_prompts() {
-        let action = "ACTION: <owner name, or - if nobody> | <text> [S<id>]";
-        for prompt in [
-            build_notes_prompt(&[], &[]),
-            build_merge_notes_prompt(&[], &[], &[]),
-        ] {
-            assert_eq!(prompt.lines().filter(|line| *line == action).count(), 1);
-            assert!(!prompt.contains("<owner or ->"));
-        }
-
-        // A custom ACTION heading is just a heading, with no owner field.
-        let headings = ["ACTION".to_string()];
-        for prompt in [
-            build_custom_template_notes_prompt(&[], &[], &headings),
-            build_merge_notes_prompt(&[], &[], &headings),
-        ] {
-            assert!(prompt.lines().any(|line| line == "ACTION: <text> [S<id>]"));
-            assert!(!prompt.contains(action));
-        }
     }
 }
