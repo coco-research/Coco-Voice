@@ -109,6 +109,7 @@ use signal_hook::consts::{SIGUSR1, SIGUSR2};
 use signal_hook::iterator::Signals;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::image::Image;
 pub use transcription_coordinator::TranscriptionCoordinator;
 
@@ -536,6 +537,128 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     utils::create_recording_overlay(app_handle);
     #[cfg(feature = "meetings")]
     meeting_offer_panel::create_meeting_offer_panel(app_handle);
+}
+
+const UPDATE_QUIT_LIMIT: Duration = Duration::from_secs(15);
+const INSTALL_ON_QUIT_EVENT: &str = "install-ready-update-on-quit";
+
+#[derive(Default)]
+struct UpdateQuitGate {
+    ready: bool,
+    phase: UpdateQuitPhase,
+}
+
+#[derive(Default)]
+enum UpdateQuitPhase {
+    #[default]
+    Idle,
+    Waiting {
+        deadline: Instant,
+        claimed: bool,
+    },
+    ExitAllowed,
+    Exiting,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum QuitRequest {
+    Pass,
+    Start(Instant),
+    Hold,
+}
+
+impl UpdateQuitGate {
+    fn request(&mut self, now: Instant, limit: Duration) -> QuitRequest {
+        match self.phase {
+            UpdateQuitPhase::Idle if self.ready => {
+                let deadline = now + limit;
+                self.phase = UpdateQuitPhase::Waiting {
+                    deadline,
+                    claimed: false,
+                };
+                QuitRequest::Start(deadline)
+            }
+            UpdateQuitPhase::Idle | UpdateQuitPhase::ExitAllowed => {
+                self.phase = UpdateQuitPhase::Exiting;
+                QuitRequest::Pass
+            }
+            UpdateQuitPhase::Waiting { .. } | UpdateQuitPhase::Exiting => QuitRequest::Hold,
+        }
+    }
+
+    fn claim(&mut self, now: Instant) -> bool {
+        if let UpdateQuitPhase::Waiting { deadline, claimed } = &mut self.phase {
+            if now < *deadline && !*claimed {
+                *claimed = true;
+                return true;
+            }
+        }
+        false
+    }
+
+    fn finish(&mut self, reply: bool) -> bool {
+        if matches!(self.phase, UpdateQuitPhase::Waiting { claimed, .. } if !reply || claimed) {
+            self.phase = UpdateQuitPhase::ExitAllowed;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn complete_update_quit(app: &AppHandle, reply: bool) {
+    let gate = app.state::<Mutex<UpdateQuitGate>>();
+    let mut gate = gate.lock().unwrap_or_else(|err| err.into_inner());
+    let timed_out = matches!(gate.phase, UpdateQuitPhase::Waiting { deadline, .. } if Instant::now() >= deadline);
+    if !gate.finish(reply) {
+        return;
+    }
+    drop(gate);
+    if timed_out {
+        log::warn!("update_install_on_quit_timed_out");
+    }
+    app.exit(0);
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+enum UpdateQuitMessage {
+    Ready,
+    Cleared,
+    Claim,
+    Finished,
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+fn report_update_quit(window: tauri::WebviewWindow, message: UpdateQuitMessage) -> bool {
+    if window.label() != "main" {
+        return false;
+    }
+    let app = window.app_handle();
+    let gate = app.state::<Mutex<UpdateQuitGate>>();
+    match message {
+        UpdateQuitMessage::Ready | UpdateQuitMessage::Cleared => {
+            let mut gate = gate.lock().unwrap_or_else(|err| err.into_inner());
+            // The Windows installer has its own run-after-install behavior.
+            gate.ready = matches!(message, UpdateQuitMessage::Ready)
+                && !cfg!(target_os = "windows")
+                && !portable::is_portable();
+            true
+        }
+        UpdateQuitMessage::Claim => {
+            if !settings::get_settings(app).update_checks_enabled || portable::is_portable() {
+                complete_update_quit(app, false);
+                return false;
+            }
+            let mut gate = gate.lock().unwrap_or_else(|err| err.into_inner());
+            gate.claim(Instant::now())
+        }
+        UpdateQuitMessage::Finished => {
+            complete_update_quit(app, true);
+            true
+        }
+    }
 }
 
 #[tauri::command]
@@ -1228,6 +1351,7 @@ pub fn run(cli_args: CliArgs) {
             shortcut::coco_keys::start_coco_keys_recording,
             shortcut::coco_keys::stop_coco_keys_recording,
             trigger_update_check,
+            report_update_quit,
             show_main_window_command,
             commands::cancel_operation,
             commands::is_portable,
@@ -1418,6 +1542,7 @@ pub fn run(cli_args: CliArgs) {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(Mutex::new(UpdateQuitGate::default()))
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_macos_permissions::init())
@@ -1632,6 +1757,34 @@ pub fn run(cli_args: CliArgs) {
             tauri::RunEvent::Reopen { .. } => {
                 show_main_window(app);
             }
+            // Tray Quit requests code 0. Native quits, including system
+            // shutdown when delivered here, may have no code. Other exits
+            // (including the explicit manual update restart) keep their path.
+            tauri::RunEvent::ExitRequested { code, api, .. } if matches!(code, None | Some(0)) => {
+                let gate = app.state::<Mutex<UpdateQuitGate>>();
+                let request = gate
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .request(Instant::now(), UPDATE_QUIT_LIMIT);
+                match request {
+                    QuitRequest::Pass => {}
+                    QuitRequest::Hold => api.prevent_exit(),
+                    QuitRequest::Start(deadline) => {
+                        api.prevent_exit();
+                        let quit_app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            tokio::time::sleep_until(tokio::time::Instant::from_std(deadline))
+                                .await;
+                            complete_update_quit(&quit_app, false);
+                        });
+                        if app.get_webview_window("main").is_none()
+                            || app.emit_to("main", INSTALL_ON_QUIT_EVENT, ()).is_err()
+                        {
+                            complete_update_quit(app, false);
+                        }
+                    }
+                }
+            }
             // Teardown transcribe.cpp before exit
             tauri::RunEvent::Exit => {
                 #[cfg(feature = "meetings")]
@@ -1642,6 +1795,58 @@ pub fn run(cli_args: CliArgs) {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod update_quit_tests {
+    use super::{QuitRequest, UpdateQuitGate, UPDATE_QUIT_LIMIT};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn quit_without_ready_update_passes_once_without_waiting() {
+        let now = Instant::now();
+        let mut gate = UpdateQuitGate::default();
+        assert_eq!(gate.request(now, UPDATE_QUIT_LIMIT), QuitRequest::Pass);
+        assert_eq!(gate.request(now, UPDATE_QUIT_LIMIT), QuitRequest::Hold);
+        assert!(!gate.claim(now));
+        assert!(!gate.finish(true));
+    }
+
+    #[test]
+    fn quit_reply_and_timeout_allow_one_exit_in_either_order() {
+        assert_eq!(UPDATE_QUIT_LIMIT, Duration::from_secs(15));
+        for reply_first in [true, false] {
+            let now = Instant::now();
+            let limit = Duration::from_millis(10);
+            let mut gate = UpdateQuitGate {
+                ready: true,
+                ..Default::default()
+            };
+            assert_eq!(gate.request(now, limit), QuitRequest::Start(now + limit));
+            assert_eq!(gate.request(now, limit), QuitRequest::Hold);
+            assert!(!gate.finish(true)); // An unsolicited answer cannot end the wait.
+            assert!(gate.claim(now));
+            assert!(!gate.claim(now));
+            assert!(gate.finish(reply_first));
+            assert!(!gate.finish(!reply_first));
+            assert_eq!(gate.request(now + limit, limit), QuitRequest::Pass);
+            assert_eq!(gate.request(now + limit, limit), QuitRequest::Hold);
+        }
+    }
+
+    #[test]
+    fn quit_ignores_an_install_request_after_the_deadline() {
+        let now = Instant::now();
+        let limit = Duration::from_millis(10);
+        let mut gate = UpdateQuitGate {
+            ready: true,
+            ..Default::default()
+        };
+        assert_eq!(gate.request(now, limit), QuitRequest::Start(now + limit));
+        assert!(!gate.claim(now + limit));
+        assert!(gate.finish(false));
+        assert_eq!(gate.request(now + limit, limit), QuitRequest::Pass);
+    }
 }
 
 #[cfg(test)]

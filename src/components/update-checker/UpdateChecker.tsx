@@ -8,6 +8,7 @@ import { ProgressBar } from "../shared";
 import { useSettings } from "../../hooks/useSettings";
 import { commands } from "../../bindings";
 import {
+  canInstallOnQuit,
   closeUpdateHandleOnce,
   isInstallableUpdate,
   useUpdateStore,
@@ -90,9 +91,11 @@ export async function runGuardedUpdateCheck(deps: {
     return { status: "uninstallable" };
   }
 
+  let downloadedForQuit = false;
   if (typeof update.download === "function") {
     try {
       await update.download();
+      downloadedForQuit = true;
     } catch (downloadErr) {
       console.error("Failed to pre-download update:", downloadErr);
       await closeUpdateHandleOnce(update);
@@ -111,11 +114,29 @@ export async function runGuardedUpdateCheck(deps: {
   }
 
   const version = update.version?.trim() ?? "";
-  if (version && useUpdateStore.getState().setReady(version, update, epoch)) {
+  if (
+    version &&
+    useUpdateStore
+      .getState()
+      .setReady(version, update, epoch, downloadedForQuit)
+  ) {
     return { status: "ready", version };
   }
   await closeUpdateHandleOnce(update);
   return { status: "aborted" };
+}
+
+// Serialize readiness reports so a late clear cannot overwrite a newer ready
+// report. This also orders unsubscribe cleanup with a subsequent mount.
+let quitReadinessReport = Promise.resolve();
+function reportQuitReadiness(ready: boolean) {
+  quitReadinessReport = quitReadinessReport
+    .then(async () => {
+      await commands.reportUpdateQuit(ready ? "ready" : "cleared");
+    })
+    .catch(() => {
+      console.error("update_quit_readiness_failed");
+    });
 }
 
 interface UpdateCheckerProps {
@@ -141,6 +162,49 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
   const isManualCheckRef = useRef(false);
   const downloadedBytesRef = useRef(0);
   const contentLengthRef = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    let stopReporting: (() => void) | undefined;
+    const registration = listen("install-ready-update-on-quit", () => {
+      if (!active) return;
+      void (async () => {
+        if (!(await commands.reportUpdateQuit("claim"))) return;
+        await useUpdateStore.getState().installOnQuit(async () => {
+          await commands.reportUpdateQuit("finished");
+        });
+      })().catch(() => {
+        console.error("update_quit_reply_failed");
+      });
+    });
+
+    void registration
+      .then(() => {
+        if (!active) return;
+        let lastReady: boolean | undefined;
+        const publish = () => {
+          const ready = canInstallOnQuit(useUpdateStore.getState());
+          if (ready !== lastReady) {
+            lastReady = ready;
+            reportQuitReadiness(ready);
+          }
+        };
+        stopReporting = useUpdateStore.subscribe(publish);
+        publish();
+      })
+      .catch(() => {
+        console.error("update_quit_listener_failed");
+      });
+
+    return () => {
+      active = false;
+      if (stopReporting) {
+        stopReporting();
+        reportQuitReadiness(false);
+      }
+      void registration.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, []);
 
   useEffect(() => {
     // Wait for settings to load before doing anything
