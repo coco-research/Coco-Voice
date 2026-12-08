@@ -759,6 +759,7 @@
       "title": "Los agentes pueden preguntarte",
       "label": "Permitir que agentes locales te pregunten por voz",
       "description": "Al activarlo, los agentes locales en este Mac pueden mostrar una pregunta breve en la píldora para que respondas con tu voz.",
+      "descriptionWithMeetings": "Al activarlo, los agentes locales en este Mac pueden mostrar una pregunta breve en la píldora para que respondas con tu voz. Para que también puedan leer tus reuniones, activa Reuniones → Acceso para agentes.",
       "offByDefault": "Desactivado por defecto · Permanece en este Mac",
       "connectLabel": "Comando stdio local para tu agente",
       "copyCommand": "Copiar"
@@ -872,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Respuesta enviada a {{agent}}",
+      "answerSentTo": "Respuesta enviada",
       "manyMoreWaiting": "{{count}} preguntas más en espera",
       "meetingWaitingBadge": "? {{count}} en espera",
       "oneMoreWaiting": "1 pregunta más en espera",
-      "promptLine": "{{agent}} pregunta: \"{{question}}\" · mantén {{key}} para responder"
+      "promptLine": "{{agent}} dice que pregunta: \"{{question}}\" · mantén {{key}} para responder"
     },
     "meetingPill": {
       "recordingTime": "Grabando {{time}}",
@@ -935,6 +936,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -1219,7 +1221,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "subtitle": "Permite que un agente de IA en este Mac (Claude Code, Cursor, Codex) consulte tus reuniones mientras trabajas. Desactivado hasta que lo actives. Cuando está activado, los agentes de IA que conectes pueden leer las transcripciones y notas de tus reuniones. Tu agente puede enviarlas a su propio servicio en la nube, bajo los términos de ese servicio. Coco Voice en sí no envía nada.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1231,7 +1233,7 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "disabledSwitchesHint": "Cuando Acceso para agentes está desactivado, estos interruptores aparecen atenuados y no se pueden cambiar.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Copiado",
@@ -1245,7 +1247,14 @@
       "saveError": "No se pudo guardar. Inténtalo de nuevo.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Hoy {{time}}",
-      "whenYesterday": "Ayer {{time}}"
+      "whenYesterday": "Ayer {{time}}",
+      "todosLabel": "Tareas",
+      "todosDescription": "De tus reuniones de los últimos 14 días",
+      "readAskUser": "{{agent}} te hizo una pregunta · {{when}}",
+      "readAskMeetings": "{{agent}} buscó \"{{query}}\" en tus reuniones · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} buscó en tus reuniones · {{when}}",
+      "readTodos": "{{agent}} leyó tus tareas · {{when}}",
+      "activeBeforeCaptureNotice": "El acceso para agentes está activado: tu agente de IA puede leer esta reunión a medida que se transcribe."
     },
     "upcoming": {
       "title": "Coming up",
