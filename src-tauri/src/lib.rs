@@ -82,6 +82,8 @@ pub mod meetings_tap;
 mod overlay;
 pub mod portable;
 mod repo_words;
+#[cfg(test)]
+mod secret_store;
 mod settings;
 mod shortcut;
 mod signal_handle;
