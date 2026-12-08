@@ -13,6 +13,10 @@ import {
 } from "../../bindings.meetings";
 import { useSettings } from "../../hooks/useSettings";
 import { PageContainer } from "../ui";
+import {
+  AgentAccessActiveNotice,
+  useAgentAccessEnabled,
+} from "./AgentAccessActiveNotice";
 import { formatMeetingParticipantsLine } from "./channelLabels";
 import {
   LiveTranscriptSection,
@@ -141,6 +145,7 @@ export interface RecordMeetingSectionProps {
   offer: MeetingOffer | null;
   consentOpen: boolean;
   renderInlineConsent?: boolean;
+  agentAccessEnabled?: boolean;
   status: MeetingStatus;
   segments: MeetingSegmentView[];
   meetingWords: string[];
@@ -187,6 +192,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
   offer,
   consentOpen,
   renderInlineConsent = false,
+  agentAccessEnabled = false,
   status,
   segments,
   meetingWords: _meetingWords,
@@ -337,6 +343,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
         {renderInlineConsent ? (
           <ConsentDialog
             open={consentOpen}
+            agentAccessEnabled={agentAccessEnabled}
             onConfirmStart={onConfirmStart}
             onCancel={onCancelConsent}
           />
@@ -449,6 +456,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
         {renderInlineConsent ? (
           <ConsentDialog
             open={consentOpen}
+            agentAccessEnabled={agentAccessEnabled}
             onConfirmStart={onConfirmStart}
             onCancel={onCancelConsent}
           />
@@ -500,6 +508,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
       {renderInlineConsent ? (
         <ConsentDialog
           open={consentOpen}
+          agentAccessEnabled={agentAccessEnabled}
           onConfirmStart={onConfirmStart}
           onCancel={onCancelConsent}
         />
@@ -517,6 +526,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
                 "Records you (Me) from your microphone and everyone else (Others) from the sound of the call. Transcribed on this Mac. You will be asked to tell the room first.",
               )}
             </p>
+            {agentAccessEnabled ? <AgentAccessActiveNotice /> : null}
             <button
               type="button"
               onClick={onOpenConsent}
@@ -1055,6 +1065,8 @@ export const RecordMeetingPage: React.FC = () => {
       });
   };
 
+  const agentAccessEnabled = useAgentAccessEnabled(true, consentOpen);
+
   return (
     <RecordMeetingSection
       offerEnabled={offerEnabled}
@@ -1064,6 +1076,7 @@ export const RecordMeetingPage: React.FC = () => {
         startRefusal === null
       }
       renderInlineConsent={true}
+      agentAccessEnabled={agentAccessEnabled}
       status={status}
       segments={segments}
       meetingWords={meetingWords}

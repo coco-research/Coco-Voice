@@ -759,6 +759,7 @@
       "title": "Агентите могат да те питат",
       "label": "Позволи на локални агенти да те питат с глас",
       "description": "Когато е включено, локалните кодинг агенти на този Mac могат да покажат кратък въпрос в лентата, за да отговорите с глас.",
+      "descriptionWithMeetings": "Когато е включено, локалните кодинг агенти на този Mac могат да покажат кратък въпрос в лентата, за да отговорите с глас. За да им позволите да четат и срещите ви, включете Срещи → Достъп за агенти.",
       "offByDefault": "Изключено по подразбиране · Остава на този Mac",
       "connectLabel": "Локална stdio команда за вашия агент",
       "copyCommand": "Копирай"
@@ -872,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Отговорът е изпратен до {{agent}}",
+      "answerSentTo": "Отговорът е изпратен",
       "manyMoreWaiting": "Още {{count}} въпроса чакат",
       "meetingWaitingBadge": "? {{count}} чакат",
       "oneMoreWaiting": "Още 1 въпрос чака",
-      "promptLine": "{{agent}} пита: „{{question}}“ · задръжте {{key}} за отговор"
+      "promptLine": "{{agent}} казва, че пита: „{{question}}“ · задръжте {{key}} за отговор"
     },
     "meetingPill": {
       "recordingTime": "Запис {{time}}",
@@ -935,6 +936,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -1219,7 +1221,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "subtitle": "Позволете на AI агент на този Mac (Claude Code, Cursor, Codex) да чете срещите ви, докато работите. Изключено, докато не го включите. Когато е включено, свързаните от вас AI агенти могат да четат транскриптите и бележките от срещите ви. Агентът ви може да ги изпрати към собствената си облачна услуга съгласно нейните условия. Самият Coco Voice не изпраща нищо.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1231,7 +1233,7 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "disabledSwitchesHint": "Когато Достъп за агенти е изключен, тези превключватели са неактивни и не могат да се променят.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Копирано",
@@ -1245,7 +1247,14 @@
       "saveError": "Неуспешно запазване. Опитайте отново.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Днес {{time}}",
-      "whenYesterday": "Вчера {{time}}"
+      "whenYesterday": "Вчера {{time}}",
+      "todosLabel": "Задачи",
+      "todosDescription": "От срещите ви през последните 14 дни",
+      "readAskUser": "{{agent}} ви зададе въпрос · {{when}}",
+      "readAskMeetings": "{{agent}} потърси в срещите ви за „{{query}}“ · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} потърси в срещите ви · {{when}}",
+      "readTodos": "{{agent}} прочете задачите ви · {{when}}",
+      "activeBeforeCaptureNotice": "Достъпът за агенти е включен: вашият AI агент може да чете тази среща, докато се транскрибира."
     },
     "upcoming": {
       "title": "Coming up",

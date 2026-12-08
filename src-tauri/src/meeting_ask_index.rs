@@ -172,17 +172,25 @@ impl AskCitation {
         let Some(c) = open_ro(&data_dir.join("meetings/meetings.db")) else {
             return false;
         };
+        let cols = table_cols(&c, "meetings");
+        let mut where_parts = vec!["id = ?1", "status != 'trashed'"];
+        if cols.iter().any(|col| col == "trashed_at") {
+            where_parts.push("trashed_at IS NULL");
+        }
         if has_table(&c, "meeting_trash") {
-            let trashed: bool = c
-                .query_row(
-                    "SELECT COUNT(*) > 0 FROM meeting_trash WHERE meeting_id = ?1",
-                    params![self.meeting_id],
-                    |r| r.get(0),
-                )
-                .unwrap_or(false);
-            if trashed {
-                return false;
-            }
+            where_parts.push(
+                "NOT EXISTS (SELECT 1 FROM meeting_trash t WHERE t.meeting_id = meetings.id)",
+            );
+        }
+        let active_sql = format!(
+            "SELECT COUNT(*) > 0 FROM meetings WHERE {}",
+            where_parts.join(" AND ")
+        );
+        let active: bool = c
+            .query_row(&active_sql, params![self.meeting_id], |r| r.get(0))
+            .unwrap_or(false);
+        if !active {
+            return false;
         }
         if self.segment_id < 0 {
             let note_id = -self.segment_id;
@@ -495,8 +503,23 @@ pub(crate) fn open_ro(path: &Path) -> Option<Connection> {
     if m.file_type().is_symlink() || !m.is_file() {
         return None;
     }
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let c = Connection::open_with_flags(path, flags).ok()?;
+    let parent = path.parent()?;
+    let file_name = path.file_name()?;
+    let parent_before = fs::symlink_metadata(parent).ok()?;
+    let canonical_parent = fs::canonicalize(parent).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let parent_after = fs::symlink_metadata(&canonical_parent).ok()?;
+        if (parent_before.dev(), parent_before.ino()) != (parent_after.dev(), parent_after.ino()) {
+            return None;
+        }
+    }
+    let open_path = canonical_parent.join(file_name);
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    let c = Connection::open_with_flags(&open_path, flags).ok()?;
     let _ = c.busy_timeout(Duration::from_secs(1));
     let _ = c.execute_batch("PRAGMA query_only = ON;");
     Some(c)
@@ -1001,5 +1024,48 @@ pub(crate) mod tests {
             ) && prod.contains("LIMIT ?"),
             "production query must bound rows in SQL with ORDER BY ... DESC LIMIT ?"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_ro_rejects_symlink_parent_and_resolves_in_rejects_trashed_status() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let real_dir = dir.path().join("meetings");
+        fs::create_dir_all(&real_dir).unwrap();
+        let db_path = real_dir.join("meetings.db");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE meetings (id INTEGER PRIMARY KEY, title TEXT, status TEXT, trashed_at INTEGER);
+             CREATE TABLE meeting_segments (id INTEGER PRIMARY KEY, meeting_id INTEGER, start_ms INTEGER, text TEXT);
+             INSERT INTO meetings (id, title, status, trashed_at) VALUES (1, 'Active', 'ended', NULL);
+             INSERT INTO meetings (id, title, status, trashed_at) VALUES (2, 'Trashed', 'trashed', NULL);
+             INSERT INTO meeting_segments (id, meeting_id, start_ms, text) VALUES (10, 1, 1000, 'active quote');
+             INSERT INTO meeting_segments (id, meeting_id, start_ms, text) VALUES (20, 2, 2000, 'trashed quote');",
+        )
+        .unwrap();
+        drop(conn);
+
+        assert!(open_ro(&db_path).is_some());
+        let link_parent = dir.path().join("meetings-link");
+        symlink(&real_dir, &link_parent).unwrap();
+        assert!(
+            open_ro(&link_parent.join("meetings.db")).is_none(),
+            "open_ro must refuse a database reached through a symlinked parent"
+        );
+
+        let mk = |mid: i64, sid: i64, start_ms: i64| AskCitation {
+            meeting_id: mid,
+            meeting_title: String::new(),
+            started_at: 0,
+            segment_id: sid,
+            start_ms,
+            end_ms: start_ms + 500,
+            timestamp: "00:01".into(),
+            channel: "mic".into(),
+            quote: "q".into(),
+        };
+        assert!(mk(1, 10, 1000).resolves_in(dir.path()));
+        assert!(!mk(2, 20, 2000).resolves_in(dir.path()));
     }
 }
