@@ -21,7 +21,7 @@ mod macos {
     use anyhow::{bail, Context, Result};
     use clap::Parser;
     use coco_voice_lib::meeting_notes_runner::{
-        release_local_llm_model, LocalLlmNotes, NotesGenerator,
+        release_local_llm_model, LocalLlmError, LocalLlmNotes, NotesGenerator,
     };
     use coco_voice_lib::meeting_notes_v42::{
         run_notes_with_quality_and_words, MeetingChannel, MeetingsStore, ScoredNoteLine,
@@ -156,11 +156,10 @@ mod macos {
             match &result {
                 Ok(reply) => self.counts.observe(reply),
                 Err(err) => {
-                    if err.chain().any(|cause| {
-                        cause
-                            .to_string()
-                            .starts_with("Local LLM stopped without an end-of-sequence token;")
-                    }) {
+                    if matches!(
+                        err.downcast_ref::<LocalLlmError>(),
+                        Some(LocalLlmError::StoppedEarly)
+                    ) {
                         self.counts.stopped_early += 1;
                     }
                 }
@@ -408,18 +407,24 @@ mod macos {
 
         #[test]
         fn counts_early_stops_in_synthetic_generator_errors() {
-            struct Stopped;
-            impl NotesGenerator for Stopped {
+            struct Failing(Option<anyhow::Error>);
+            impl NotesGenerator for Failing {
                 fn generate(&mut self, _: &str) -> Result<String> {
-                    bail!("Local LLM stopped without an end-of-sequence token; pasting the raw transcript");
+                    Err(self.0.take().expect("one synthetic call"))
                 }
             }
-            let mut recorder = Recorder {
-                inner: Stopped,
-                counts: ReplyCounts::default(),
-            };
-            assert!(recorder.generate("Synthetic prompt").is_err());
-            assert_eq!(recorder.counts.stopped_early, 1);
+
+            let stopped = LocalLlmError::StoppedEarly;
+            let text_only = anyhow::Error::msg(stopped.to_string());
+            let typed = anyhow::Error::new(stopped).context("synthetic generator failure");
+            for (error, expected) in [(typed, 1), (text_only, 0)] {
+                let mut recorder = Recorder {
+                    inner: Failing(Some(error)),
+                    counts: ReplyCounts::default(),
+                };
+                assert!(recorder.generate("Synthetic prompt").is_err());
+                assert_eq!(recorder.counts.stopped_early, expected);
+            }
         }
     }
 }

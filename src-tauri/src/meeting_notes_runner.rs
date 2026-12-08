@@ -304,7 +304,7 @@ fn normalise(text: &str) -> String {
 
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
-pub use crate::local_llm::release_model as release_local_llm_model;
+pub use crate::local_llm::{release_model as release_local_llm_model, LocalLlmError};
 
 /// The on-device model adapter for meeting notes generation.
 #[cfg(target_os = "macos")]
@@ -352,7 +352,7 @@ impl NotesGenerator for LocalLlmNotes {
             None,
             None,
         ))
-        .map_err(|err| anyhow!("{}", err))
+        .map_err(anyhow::Error::new)
     }
 }
 

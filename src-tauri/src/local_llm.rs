@@ -27,11 +27,18 @@ use llama_cpp_2::sampling::LlamaSampler;
 use log::{debug, warn};
 use tokio::sync::mpsc;
 
+/// Why a local LLM run returned no usable text. Callers match the variant
+/// (for example with `anyhow::Error::downcast_ref`), never the message.
 #[derive(Debug, PartialEq)]
-pub(crate) enum LocalLlmError {
+pub enum LocalLlmError {
+    /// The prompt did not fit the context budget, so nothing was generated.
     OverBudget,
+    /// Generation stopped (token cap, full context or receiver gone) before an
+    /// end-of-sequence token, so the text is partial.
     StoppedEarly,
+    /// The run was cancelled before it finished.
     Cancelled,
+    /// Any other model or runtime failure.
     Other(String),
 }
 
@@ -51,6 +58,8 @@ impl std::fmt::Display for LocalLlmError {
         }
     }
 }
+
+impl std::error::Error for LocalLlmError {}
 
 /// Context window used for local post-processing. A prompt that does not fit
 /// in `N_CTX - max_tokens` is refused so the raw transcript is pasted.
@@ -326,8 +335,8 @@ const GRANITE42_NO_THINK_TAIL: &str = "<think></think>";
 const GEMMA4_TURN_END: &str = "<turn|>";
 
 /// Deterministic anti-loop penalty parameters for MiniCPM5 and Granite 4.2.
-const MINICPM5_REPEAT_PENALTY_LAST_N: i32 = 64;
-const MINICPM5_REPEAT_PENALTY: f32 = 1.10;
+const REPEAT_PENALTY_LAST_N: i32 = 64;
+const REPEAT_PENALTY: f32 = 1.10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LocalLlmFamily {
@@ -432,11 +441,15 @@ fn sampler_config_for_family(family: LocalLlmFamily) -> SamplerConfig {
     match family {
         LocalLlmFamily::MiniCpm5 | LocalLlmFamily::Granite42 => {
             SamplerConfig::RepeatPenaltyThenGreedy {
-                last_n: MINICPM5_REPEAT_PENALTY_LAST_N,
-                repeat_penalty: MINICPM5_REPEAT_PENALTY,
+                last_n: REPEAT_PENALTY_LAST_N,
+                repeat_penalty: REPEAT_PENALTY,
             }
         }
-        _ => SamplerConfig::GreedyOnly,
+        LocalLlmFamily::Qwen3
+        | LocalLlmFamily::Qwen3Instruct
+        | LocalLlmFamily::Mistral3
+        | LocalLlmFamily::Gemma4
+        | LocalLlmFamily::Plain => SamplerConfig::GreedyOnly,
     }
 }
 
@@ -932,8 +945,8 @@ mod tests {
         clamped_max_gen_for_ctx, detect_family, idle_should_unload, is_minicpm5, is_qwen3,
         prompt_budget, prompt_budget_for_ctx, prompt_over_budget, qwen3_needs_no_think,
         sampler_config_for_family, stop_outcome, strip_think_blocks, tokenize_prompt_parts,
-        LocalLlmError, LocalLlmFamily, SamplerConfig, BACKEND, MINICPM5_REPEAT_PENALTY,
-        MINICPM5_REPEAT_PENALTY_LAST_N, N_CTX,
+        LocalLlmError, LocalLlmFamily, SamplerConfig, BACKEND, N_CTX, REPEAT_PENALTY,
+        REPEAT_PENALTY_LAST_N,
     };
     use llama_cpp_2::llama_backend::LlamaBackend;
     use llama_cpp_2::model::params::LlamaModelParams;
@@ -1303,12 +1316,12 @@ mod tests {
         assert_eq!(
             sampler_config_for_family(LocalLlmFamily::MiniCpm5),
             SamplerConfig::RepeatPenaltyThenGreedy {
-                last_n: MINICPM5_REPEAT_PENALTY_LAST_N,
-                repeat_penalty: MINICPM5_REPEAT_PENALTY,
+                last_n: REPEAT_PENALTY_LAST_N,
+                repeat_penalty: REPEAT_PENALTY,
             }
         );
-        assert_eq!(MINICPM5_REPEAT_PENALTY_LAST_N, 64);
-        assert!((MINICPM5_REPEAT_PENALTY - 1.10).abs() < f32::EPSILON);
+        assert_eq!(REPEAT_PENALTY_LAST_N, 64);
+        assert!((REPEAT_PENALTY - 1.10).abs() < f32::EPSILON);
 
         // Pin: Qwen3 (both hybrid-thinking and Instruct-2507) and Plain MUST stay greedy-only.
         assert_eq!(
