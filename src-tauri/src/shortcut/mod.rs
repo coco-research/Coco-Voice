@@ -1621,8 +1621,6 @@ pub fn change_post_process_api_key_setting(
         if api_key == crate::secret_store::SAVED_KEY_MASK {
             return Ok(());
         }
-        validate_provider_exists(&settings::get_settings(&app), &provider_id)
-            .map_err(|_| "provider_not_found".to_string())?;
         settings::write_post_process_key(&app, &provider_id, &api_key).map_err(str::to_string)
     }
     #[cfg(not(target_os = "macos"))]

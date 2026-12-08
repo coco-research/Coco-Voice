@@ -1531,19 +1531,6 @@ impl AppSettings {
         }
     }
 
-    pub(crate) fn for_webview(self) -> Self {
-        #[cfg(target_os = "macos")]
-        {
-            let mut settings = self;
-            secret_store::mask_keys(&KEYCHAIN, &mut settings.post_process_api_keys);
-            settings
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            self
-        }
-    }
-
     pub fn post_process_provider(&self, provider_id: &str) -> Option<&PostProcessProvider> {
         self.post_process_providers
             .iter()
@@ -1579,9 +1566,27 @@ pub fn get_settings<R: tauri::Runtime>(app: &AppHandle<R>) -> AppSettings {
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) fn get_settings_for_webview(app: &AppHandle) -> AppSettings {
+    let store_path = crate::portable::store_path(SETTINGS_STORE_PATH);
+    // Masking is presence-only. The regular settings loader owns migration.
+    let mut settings = load_private_settings(app, store_path, false);
+    secret_store::mask_keys(&KEYCHAIN, &mut settings.post_process_api_keys);
+    settings
+}
+
+#[cfg(target_os = "macos")]
 fn get_settings_from_store_path<R: tauri::Runtime>(
     app: &AppHandle<R>,
     store_path: std::path::PathBuf,
+) -> AppSettings {
+    load_private_settings(app, store_path, true)
+}
+
+#[cfg(target_os = "macos")]
+fn load_private_settings<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    store_path: std::path::PathBuf,
+    migrate_keys: bool,
 ) -> AppSettings {
     static MIGRATION_ATTEMPTED: AtomicBool = AtomicBool::new(false);
     let mut file = match open_private_settings(app, store_path) {
@@ -1604,7 +1609,8 @@ fn get_settings_from_store_path<R: tauri::Runtime>(
     settings
         .post_process_api_keys
         .extend(legacy.iter().map(|(id, value)| (id.clone(), value.clone())));
-    if legacy.values().any(|value| !value.is_empty())
+    if migrate_keys
+        && legacy.values().any(|value| !value.is_empty())
         && !MIGRATION_ATTEMPTED.swap(true, Ordering::SeqCst)
     {
         updated |= secret_store::migrate_legacy(&KEYCHAIN, &mut settings.post_process_api_keys);
@@ -1995,6 +2001,14 @@ impl PrivateSettingsFile {
     }
 
     fn save(&mut self, settings: &AppSettings) -> Result<(), &'static str> {
+        self.values.insert(
+            "settings".to_string(),
+            serde_json::to_value(settings).map_err(|_| "settings_save_failed")?,
+        );
+        self.save_document()
+    }
+
+    fn save_document(&self) -> Result<(), &'static str> {
         use std::fs;
         use std::os::unix::fs::OpenOptionsExt;
         use std::sync::atomic::AtomicU64;
@@ -2005,10 +2019,6 @@ impl PrivateSettingsFile {
         let tmp = parent
             .join(SETTINGS_WRITE_DIR)
             .join(format!("{}-{seq}.tmp", std::process::id()));
-        self.values.insert(
-            "settings".to_string(),
-            serde_json::to_value(settings).map_err(|_| "settings_save_failed")?,
-        );
         let file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -2035,14 +2045,24 @@ pub(crate) fn write_post_process_key<R: tauri::Runtime>(
     provider: &str,
     value: &str,
 ) -> Result<(), &'static str> {
-    let file = open_private_settings(app, crate::portable::store_path(SETTINGS_STORE_PATH))?;
-    let legacy = file.legacy_keys().ok_or("settings_legacy_keys_invalid")?;
-    if legacy.get(provider).is_some_and(|key| !key.is_empty()) {
-        // A delete must not succeed while a plaintext copy could be migrated
-        // back into the Keychain on the next launch.
-        return Err("keychain_migration_pending");
+    let mut file = open_private_settings(app, crate::portable::store_path(SETTINGS_STORE_PATH))?;
+    // Validate against the locked document without starting a legacy migration.
+    let settings = load_settings_value(file.values.get("settings").cloned(), |_| {});
+    if settings.post_process_provider(provider).is_none() {
+        return Err("provider_not_found");
     }
-    secret_store::update_key(&KEYCHAIN, provider, value)
+    let mut legacy = file.legacy_keys().ok_or("settings_legacy_keys_invalid")?;
+    if secret_store::update_key(&KEYCHAIN, &mut legacy, provider, value)? {
+        let slot = file
+            .values
+            .get_mut("settings")
+            .and_then(|settings| settings.get_mut("post_process_api_keys"))
+            .and_then(|keys| keys.get_mut(provider))
+            .ok_or("settings_legacy_keys_invalid")?;
+        *slot = serde_json::Value::String(String::new());
+        file.save_document()?;
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]

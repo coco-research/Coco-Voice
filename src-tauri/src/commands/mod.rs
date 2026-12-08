@@ -3,7 +3,7 @@ pub mod history;
 pub mod models;
 pub mod transcription;
 
-use crate::settings::{get_settings, update_settings, AppSettings, LogLevel};
+use crate::settings::{update_settings, AppSettings, LogLevel};
 use crate::utils::cancel_current_operation;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
@@ -29,10 +29,20 @@ pub fn get_app_dir_path(app: AppHandle) -> Result<String, String> {
     Ok(app_data_dir.to_string_lossy().to_string())
 }
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+#[specta::specta]
+pub async fn get_app_settings(app: AppHandle) -> Result<AppSettings, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::settings::get_settings_for_webview(&app))
+        .await
+        .map_err(|_| "settings_read_failed".to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
 #[tauri::command]
 #[specta::specta]
 pub fn get_app_settings(app: AppHandle) -> Result<AppSettings, String> {
-    Ok(get_settings(&app).for_webview())
+    Ok(crate::settings::get_settings(&app))
 }
 
 #[tauri::command]

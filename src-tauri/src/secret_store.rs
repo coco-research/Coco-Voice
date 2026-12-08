@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) const SAVED_KEY_MASK: &str = "••••••••";
 
 pub(crate) trait SecretStore {
+    fn saved_providers(&self) -> Result<HashSet<String>, &'static str>;
     fn get(&self, provider: &str) -> Result<Option<String>, &'static str>;
     fn set(&self, provider: &str, value: &str) -> Result<(), &'static str>;
     fn delete(&self, provider: &str) -> Result<(), &'static str>;
@@ -20,6 +21,26 @@ const ITEM_NOT_FOUND: i32 = -25300;
 
 #[cfg(target_os = "macos")]
 impl SecretStore for Keychain {
+    fn saved_providers(&self) -> Result<HashSet<String>, &'static str> {
+        use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
+
+        let results = ItemSearchOptions::new()
+            .class(ItemClass::generic_password())
+            .service(self.0)
+            .load_attributes(true)
+            .load_data(false)
+            .limit(Limit::All)
+            .search();
+        match results {
+            Ok(items) => Ok(items
+                .into_iter()
+                .filter_map(|item| item.simplify_dict()?.remove("acct"))
+                .collect()),
+            Err(error) if error.code() == ITEM_NOT_FOUND => Ok(HashSet::new()),
+            Err(_) => Err("keychain_list_failed"),
+        }
+    }
+
     fn get(&self, provider: &str) -> Result<Option<String>, &'static str> {
         match security_framework::passwords::get_generic_password(self.0, provider) {
             Ok(bytes) => String::from_utf8(bytes)
@@ -74,29 +95,39 @@ pub(crate) fn migrate_legacy(store: &impl SecretStore, keys: &mut HashMap<String
 }
 
 pub(crate) fn mask_keys(store: &impl SecretStore, keys: &mut HashMap<String, String>) {
+    let saved = store.saved_providers().unwrap_or_else(|_| {
+        log::warn!("keychain_list_failed");
+        HashSet::new()
+    });
     for (provider, value) in keys {
-        if !value.is_empty()
-            || store
-                .get(provider)
-                .ok()
-                .flatten()
-                .is_some_and(|key| !key.is_empty())
-        {
+        if !value.is_empty() || saved.contains(provider) {
             *value = SAVED_KEY_MASK.to_string();
         }
     }
 }
 
+/// Apply an explicit change and report whether the legacy map needs saving.
 pub(crate) fn update_key(
     store: &impl SecretStore,
+    legacy: &mut HashMap<String, String>,
     provider: &str,
     value: &str,
-) -> Result<(), &'static str> {
+) -> Result<bool, &'static str> {
     match value {
-        SAVED_KEY_MASK => Ok(()),
-        "" => store.delete(provider),
-        _ => store.set(provider, value),
+        SAVED_KEY_MASK => return Ok(false),
+        "" => store.delete(provider)?,
+        _ => {
+            store.set(provider, value)?;
+            if store.get(provider)?.as_deref() != Some(value) {
+                return Err("keychain_verify_failed");
+            }
+        }
     }
+    if let Some(plaintext) = legacy.get_mut(provider).filter(|value| !value.is_empty()) {
+        plaintext.clear();
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -110,8 +141,9 @@ mod tests {
 
     #[derive(Default)]
     struct MemoryStore {
-        #[cfg(target_os = "macos")]
         reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        lists: Cell<usize>,
+        fail_list: Cell<bool>,
         values: RefCell<HashMap<String, String>>,
         fail_write: Cell<bool>,
         fail_verify: Cell<bool>,
@@ -119,8 +151,15 @@ mod tests {
     }
 
     impl SecretStore for MemoryStore {
+        fn saved_providers(&self) -> Result<HashSet<String>, &'static str> {
+            self.lists.set(self.lists.get() + 1);
+            if self.fail_list.get() {
+                return Err("keychain_list_failed");
+            }
+            Ok(self.values.borrow().keys().cloned().collect())
+        }
+
         fn get(&self, provider: &str) -> Result<Option<String>, &'static str> {
-            #[cfg(target_os = "macos")]
             self.reads
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if self.fail_verify.get() && self.writes.get() > 0 {
@@ -238,7 +277,8 @@ mod tests {
         assert!(settings.post_process_api_keys["custom"].is_empty());
         assert!(!serde_json::to_string(&settings).unwrap().contains(CANARY));
 
-        update_key(&store, PROVIDER, CANARY).unwrap();
+        let mut legacy = HashMap::new();
+        assert!(!update_key(&store, &mut legacy, PROVIDER, CANARY).unwrap());
         settings
             .post_process_api_keys
             .get_mut(PROVIDER)
@@ -247,11 +287,74 @@ mod tests {
         mask_keys(&store, &mut settings.post_process_api_keys);
         assert!(settings.post_process_api_keys[PROVIDER] == SAVED_KEY_MASK);
         assert!(!serde_json::to_string(&settings).unwrap().contains(CANARY));
-        update_key(&store, PROVIDER, SAVED_KEY_MASK).unwrap();
+        assert!(!update_key(&store, &mut legacy, PROVIDER, SAVED_KEY_MASK).unwrap());
         assert_eq!(store.writes.get(), 1);
         assert!(store.get(PROVIDER).unwrap().as_deref() == Some(CANARY));
-        update_key(&store, PROVIDER, "").unwrap();
+        assert!(!update_key(&store, &mut legacy, PROVIDER, "").unwrap());
         assert!(store.get(PROVIDER).unwrap().is_none());
+    }
+
+    #[test]
+    fn webview_mask_lists_saved_items_once_without_getting_secrets() {
+        use std::sync::atomic::Ordering;
+
+        for fail_list in [false, true] {
+            let store = MemoryStore::default();
+            store.set(PROVIDER, CANARY).unwrap();
+            store.set("unrecognized-account", OTHER).unwrap();
+            store.fail_list.set(fail_list);
+            let mut keys = HashMap::from([
+                (PROVIDER.into(), String::new()),
+                ("legacy-fixture".into(), OTHER.into()),
+                ("missing-fixture".into(), String::new()),
+            ]);
+            mask_keys(&store, &mut keys);
+
+            assert_eq!(store.lists.get(), 1);
+            assert_eq!(store.reads.load(Ordering::Relaxed), 0);
+            assert_eq!(keys[PROVIDER], if fail_list { "" } else { SAVED_KEY_MASK });
+            assert_eq!(keys["legacy-fixture"], SAVED_KEY_MASK);
+            assert!(keys["missing-fixture"].is_empty());
+            assert!(!keys.contains_key("unrecognized-account"));
+        }
+    }
+
+    #[test]
+    fn explicit_key_update_resolves_conflict_only_after_keychain_success() {
+        const REPLACEMENT: &str = "invented-f13-replacement";
+        for (value, fail_write, fail_verify, expected, saved) in [
+            (REPLACEMENT, false, false, Ok(true), Some(REPLACEMENT)),
+            ("", false, false, Ok(true), None),
+            (SAVED_KEY_MASK, false, false, Ok(false), Some(OTHER)),
+            (
+                REPLACEMENT,
+                true,
+                false,
+                Err("keychain_write_failed"),
+                Some(OTHER),
+            ),
+            (
+                REPLACEMENT,
+                false,
+                true,
+                Err("keychain_read_failed"),
+                Some(REPLACEMENT),
+            ),
+        ] {
+            let store = MemoryStore::default();
+            store.set(PROVIDER, OTHER).unwrap();
+            store.fail_write.set(fail_write);
+            store.fail_verify.set(fail_verify);
+            let mut legacy = HashMap::from([
+                (PROVIDER.into(), CANARY.into()),
+                ("other-fixture".into(), OTHER.into()),
+            ]);
+
+            assert_eq!(update_key(&store, &mut legacy, PROVIDER, value), expected);
+            assert!(legacy[PROVIDER] == if expected == Ok(true) { "" } else { CANARY });
+            assert!(legacy["other-fixture"] == OTHER);
+            assert!(store.values.borrow().get(PROVIDER).map(String::as_str) == saved);
+        }
     }
 
     #[test]
@@ -264,8 +367,9 @@ mod tests {
             .lines()
             .filter(|line| line.contains("log::"))
             .collect();
-        assert_eq!(log_lines.len(), 1);
+        assert_eq!(log_lines.len(), 2);
         assert!(log_lines[0].contains("log::warn!(\"{code}\")"));
+        assert!(log_lines[1].contains("log::warn!(\"keychain_list_failed\")"));
         let invocations =
             regex::Regex::new(r"(?s)\b(?:debug|error|info|trace|warn)!\s*\(.*?\);").unwrap();
         let value_ref = regex::Regex::new(r"\b(?:api_key|legacy_key|stored_key)\b").unwrap();
