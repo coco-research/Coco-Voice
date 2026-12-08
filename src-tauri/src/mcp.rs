@@ -331,9 +331,12 @@ where
                 }
             }
             let info = json!({ "name": "coco-voice", "version": env!("CARGO_PKG_VERSION") });
-            let instructions = format!(
-                "Read switches are in Coco Voice: {AGENT_ACCESS_WHERE}. Changes take effect without reconnecting. In the full Meetings tool set, call agent_access_status to see the current switches."
-            );
+            let instructions = match tool_set {
+                McpToolSet::Full => format!(
+                    "Read switches are in Coco Voice: {AGENT_ACCESS_WHERE}. Changes take effect without reconnecting. In the full Meetings tool set, call agent_access_status to see the current switches."
+                ),
+                McpToolSet::AskUserOnly => "Control voice questions with \"Agents can ask you\" in Coco Voice: Settings → More settings. Changes take effect without reconnecting.".to_string(),
+            };
             rpc_ok(
                 id,
                 json!({
@@ -485,9 +488,9 @@ where
     let asking_pill = queue.pill_state();
     let spoken = match voice_fn(&agent, &clean_q) {
         Ok(ans) => ans,
-        Err(code) => {
+        Err(diagnostic) => {
             let _ = queue.pending.pop_front();
-            return tool_err(code.as_ref());
+            return bridge_tool_err(diagnostic.as_ref());
         }
     };
     match queue.answer_current(&spoken) {
@@ -704,17 +707,75 @@ fn serialize_bounded_payload(payload: Value) -> String {
     fallback
 }
 
-// Translate existing internal reasons only at the MCP boundary, leaving audit targets intact.
-fn refusal_details(reason: &str) -> (&str, &'static str) {
+enum RefusalOrigin {
+    Local,
+    Bridge,
+}
+
+const BRIDGE_REFUSAL: (&str, &str) = (
+    "voice_bridge_error",
+    "Reopen Coco Voice and try the voice question again if you still need an answer.",
+);
+
+// Bridge errors include socket and decoder text. Accept only exact known
+// bridge reasons before considering any code from a local refusal.
+fn refusal_details(reason: &str, origin: RefusalOrigin) -> (&str, &'static str) {
     let reason = match reason {
         agent_ask_bridge::ERR_QUESTIONS_OFF => switch_refusal(SwitchRefusal::AgentsCanAsk),
         agent_ask_bridge::ERR_EMPTY_QUESTION => "refused: empty_question",
-        agent_ask_bridge::ERR_INVALID_REQUEST => "refused: invalid_arguments",
-        _ => reason,
+        "refused: peer uid mismatch" => {
+            return (
+                "peer_uid_mismatch",
+                "Run the agent and Coco Voice under the same local user account.",
+            );
+        }
+        "refused: agent-ask socket path is a symlink"
+        | "refused: non-socket file exists at agent-ask socket path" => {
+            return (
+                "unsafe_socket_path",
+                "Ask Coco Voice support to check the local voice-question socket before retrying.",
+            );
+        }
+        agent_ask_bridge::ERR_DECLINED => {
+            return (
+                "voice_question_declined",
+                "Continue without the voice answer because the person declined to answer.",
+            );
+        }
+        agent_ask_bridge::ERR_TIMEOUT => {
+            return (
+                "voice_question_timeout",
+                "Continue without the voice answer or ask again if you still need it.",
+            );
+        }
+        agent_ask_bridge::ERR_NOT_RUNNING => {
+            return (
+                "voice_app_not_running",
+                "Open Coco Voice before trying the voice question again.",
+            );
+        }
+        agent_ask_bridge::ERR_APP_QUIT => {
+            return (
+                "voice_app_quit",
+                "Reopen Coco Voice before asking another voice question.",
+            );
+        }
+        agent_ask_bridge::ERR_WINDOWS_UNSUPPORTED => {
+            return (
+                "voice_unsupported",
+                "Use Coco Voice on a platform that supports voice questions.",
+            );
+        }
+        _ if matches!(origin, RefusalOrigin::Local) => reason,
+        _ => return BRIDGE_REFUSAL,
     };
-    let code = reason.strip_prefix("refused: ").map_or(reason, |raw| {
-        raw.split_once(". ").map_or(raw, |(code, _)| code)
-    });
+    let code = if reason == UPDATE_PENDING_REFUSAL {
+        "update_pending"
+    } else if let Some(code) = reason.strip_prefix("refused: ") {
+        code
+    } else {
+        return BRIDGE_REFUSAL;
+    };
     let fix = match code {
         "agent_access_disabled" => {
             "Agent access is off. Turn it on in Coco Voice: Meetings → Agent access. It takes effect right away, no reconnect needed."
@@ -754,40 +815,31 @@ fn refusal_details(reason: &str) -> (&str, &'static str) {
         "empty_voice_answer" => "Continue without the answer or ask again if you still need it.",
         "changes_since_conflict" => "Call list_meetings with changes_since and omit query, from, to, and cursor.",
         "not offered" => "Call tools/list and choose one of the tools offered by Coco Voice.",
-        "peer uid mismatch" => {
-            return ("peer", "Run the agent and Coco Voice under the same local user account.");
+        _ if code.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && code.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+            }) =>
+        {
+            "Reopen Coco Voice and try the request again."
         }
-        "agent-ask socket path is a symlink" | "non-socket file exists at agent-ask socket path" => {
-            return ("unsafe_socket_path", "Ask Coco Voice support to check the local voice-question socket before retrying.");
-        }
-        agent_ask_bridge::ERR_DECLINED => {
-            return ("voice_question_declined", "Continue without the voice answer because the person declined to answer.");
-        }
-        agent_ask_bridge::ERR_TIMEOUT => {
-            return ("voice_question_timeout", "Continue without the voice answer or ask again if you still need it.");
-        }
-        agent_ask_bridge::ERR_NOT_RUNNING => {
-            return ("voice_app_not_running", "Open Coco Voice before trying the voice question again.");
-        }
-        agent_ask_bridge::ERR_APP_QUIT => {
-            return ("voice_app_quit", "Reopen Coco Voice before asking another voice question.");
-        }
-        agent_ask_bridge::ERR_WINDOWS_UNSUPPORTED => {
-            return ("voice_unsupported", "Use Coco Voice on a platform that supports voice questions.");
-        }
-        _ => {
-            return ("voice_bridge_error", "Reopen Coco Voice and try the voice question again if you still need an answer.");
-        }
+        _ => return BRIDGE_REFUSAL,
     };
     (code, fix)
 }
 
-fn tool_err(reason: &str) -> Value {
-    let (code, fix) = refusal_details(reason);
+fn tool_err(reason: &'static str) -> Value {
+    refusal_response(refusal_details(reason, RefusalOrigin::Local))
+}
+
+fn bridge_tool_err(diagnostic: &str) -> Value {
+    refusal_response(refusal_details(diagnostic, RefusalOrigin::Bridge))
+}
+
+fn refusal_response((code, fix): (&str, &str)) -> Value {
     json!({
         "content": [{ "type": "text", "text": format!("{fix} (code: {code})") }],
         "isError": true,
-        "structuredContent": { "code": code },
+        "structuredContent": { "code": code, "fix": fix },
     })
 }
 
@@ -1526,12 +1578,15 @@ mod tests {
 
     fn assert_refusal<'a>(result: &'a Value, code: &str) -> &'a str {
         assert_eq!(result["isError"], json!(true), "{code}");
-        assert_eq!(result["structuredContent"], json!({"code": code}));
         let text = result["content"][0]["text"].as_str().unwrap();
         let suffix = format!(" (code: {code})");
         let fix = text
             .strip_suffix(suffix.as_str())
             .unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(
+            result["structuredContent"],
+            json!({"code": code, "fix": fix})
+        );
         assert!(
             fix.starts_with(char::is_uppercase) && fix.ends_with('.'),
             "{text}"
@@ -1553,12 +1608,18 @@ mod tests {
                     continue;
                 }
                 let code = match reason.split_once(". ").map_or(reason, |(code, _)| code) {
-                    "peer uid mismatch" => "peer",
+                    "peer uid mismatch" => "peer_uid_mismatch",
                     "agent-ask socket path is a symlink"
                     | "non-socket file exists at agent-ask socket path" => "unsafe_socket_path",
                     code => code,
                 };
-                assert_refusal(&tool_err(&format!("refused: {reason}")), code);
+                let reason = format!("refused: {reason}");
+                let reply = if label == "agent_ask_bridge.rs" {
+                    bridge_tool_err(&reason)
+                } else {
+                    refusal_response(refusal_details(&reason, RefusalOrigin::Local))
+                };
+                assert_refusal(&reply, code);
             }
         }
 
@@ -1590,18 +1651,58 @@ mod tests {
             ),
             (
                 crate::agent_ask_bridge::ERR_INVALID_REQUEST,
-                "invalid_arguments",
+                "voice_bridge_error",
             ),
         ] {
-            assert_refusal(&tool_err(reason), code);
+            assert_refusal(&bridge_tool_err(reason), code);
         }
-
-        let unexpected = "synthetic unclassified bridge diagnostic";
-        assert!(!assert_refusal(&tool_err(unexpected), "voice_bridge_error").contains(unexpected));
     }
 
     #[test]
-    fn initialize_points_to_read_switches_and_full_tool_status() {
+    fn only_code_shaped_local_refusals_keep_unlisted_codes() {
+        let local = tool_err("refused: some_future_code");
+        assert_refusal(&local, "some_future_code");
+        assert_eq!(
+            local["structuredContent"]["fix"],
+            json!("Reopen Coco Voice and try the request again.")
+        );
+        assert_refusal(&tool_err("refused: not offered"), "not offered");
+
+        for reason in [
+            "refused: some_future_code. synthetic details",
+            "refused: synthetic details",
+            "refused: ",
+        ] {
+            let reply = tool_err(reason);
+            assert_refusal(&reply, "voice_bridge_error");
+            assert!(!reply.to_string().contains(reason));
+            assert!(!reply.to_string().contains("some_future_code"));
+        }
+    }
+
+    #[test]
+    fn raw_bridge_diagnostics_never_supply_a_refusal_code_or_fix() {
+        for diagnostic in [
+            "synthetic unclassified bridge diagnostic",
+            "refused: some_future_code",
+            "refused: some_future_code. synthetic details",
+            "refused: agent_access_disabled",
+        ] {
+            let reply = bridge_tool_err(diagnostic);
+            assert_refusal(&reply, "voice_bridge_error");
+            assert_eq!(
+                reply["structuredContent"]["fix"],
+                json!("Reopen Coco Voice and try the voice question again if you still need an answer.")
+            );
+            assert!(!reply.to_string().contains(diagnostic));
+            assert!(!reply.to_string().contains("some_future_code"));
+            assert!(!reply.to_string().contains("synthetic details"));
+            assert!(!reply.to_string().contains("agent_access_disabled"));
+        }
+    }
+
+    #[test]
+    fn initialize_points_each_tool_set_to_its_settings() {
         let dir = tempfile::tempdir().unwrap();
         for tool_set in [McpToolSet::Full, McpToolSet::AskUserOnly] {
             let replies = run_stream(
@@ -1610,19 +1711,38 @@ mod tests {
                 &[json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"})],
             );
             let instructions = replies[0]["result"]["instructions"].as_str().unwrap();
-            assert!(instructions.contains(AGENT_ACCESS_WHERE), "{instructions}");
             assert!(
                 instructions.contains("without reconnecting"),
                 "{instructions}"
             );
-            assert!(
-                instructions.contains("full Meetings tool set"),
-                "{instructions}"
-            );
-            assert!(
-                instructions.contains("agent_access_status"),
-                "{instructions}"
-            );
+            match tool_set {
+                McpToolSet::Full => {
+                    assert!(instructions.contains(AGENT_ACCESS_WHERE), "{instructions}");
+                    assert!(
+                        instructions.contains("full Meetings tool set"),
+                        "{instructions}"
+                    );
+                    assert!(
+                        instructions.contains("agent_access_status"),
+                        "{instructions}"
+                    );
+                }
+                McpToolSet::AskUserOnly => {
+                    assert!(
+                        instructions.contains("Settings → More settings"),
+                        "{instructions}"
+                    );
+                    assert!(
+                        instructions.contains("Agents can ask you"),
+                        "{instructions}"
+                    );
+                    assert!(!instructions.contains(AGENT_ACCESS_WHERE), "{instructions}");
+                    assert!(
+                        !instructions.contains("agent_access_status"),
+                        "{instructions}"
+                    );
+                }
+            }
         }
     }
 
