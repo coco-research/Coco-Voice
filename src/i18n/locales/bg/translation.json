@@ -903,6 +903,7 @@
       "appleOff": "Без постобработка: Apple AI е изключен",
       "tooLong": "Твърде дълго, поставено както е",
       "stoppedEarly": "Поставено както е",
+      "timedOut": "Pasted as said",
       "modelFailed": "Моделът не се зареди, поставено както е",
       "fallbackNeedsYou": "Без постобработка",
       "fallbackThisTake": "Поставено както е"
@@ -916,6 +917,7 @@
       "appleOff": "Постобработката е изключена: Apple Intelligence не е налична на този Mac.",
       "tooLong": "Постобработката не се изпълни този път: текстът е твърде дълъг за локалния модел.",
       "stoppedEarly": "Постобработката не се изпълни този път: локалният модел спря рано.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "Постобработката не се изпълни този път: локалният модел не се зареди."
     },
     "announce": "{{sentence}} Текстът е поставен както е.",

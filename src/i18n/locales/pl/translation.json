@@ -903,6 +903,7 @@
       "appleOff": "Nie ulepszono: Apple AI wyłączone",
       "tooLong": "Za długie, wklejono bez zmian",
       "stoppedEarly": "Wklejono bez zmian",
+      "timedOut": "Pasted as said",
       "modelFailed": "Nie wczytano modelu, wklejono bez zmian",
       "fallbackNeedsYou": "Nie ulepszono",
       "fallbackThisTake": "Wklejono bez zmian"
@@ -916,6 +917,7 @@
       "appleOff": "Postproces jest wyłączony: Apple Intelligence nie jest dostępne na tym Macu.",
       "tooLong": "Postproces tym razem nie został uruchomiony: tekst był zbyt długi dla modelu na urządzeniu.",
       "stoppedEarly": "Postproces tym razem nie został uruchomiony: model na urządzeniu zatrzymał się za wcześnie.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "Postproces tym razem nie został uruchomiony: model na urządzeniu się nie załadował."
     },
     "announce": "{{sentence}} Wklejono bez zmian.",

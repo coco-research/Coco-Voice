@@ -903,6 +903,7 @@
       "appleOff": "Not cleaned: Apple AI off",
       "tooLong": "Too long, pasted as said",
       "stoppedEarly": "Pasted as said",
+      "timedOut": "Pasted as said",
       "modelFailed": "Model didn't load, pasted as said",
       "fallbackNeedsYou": "Not cleaned",
       "fallbackThisTake": "Pasted as said"
@@ -916,6 +917,7 @@
       "appleOff": "Cleanup is off: Apple Intelligence isn't available on this Mac.",
       "tooLong": "Cleanup didn't run this time: the text was too long for the on-device model.",
       "stoppedEarly": "Cleanup didn't run this time: the on-device model stopped early.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "Cleanup didn't run this time: the on-device model didn't load."
     },
     "announce": "{{sentence}} Pasted as said.",

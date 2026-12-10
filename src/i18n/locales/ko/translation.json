@@ -903,6 +903,7 @@
       "appleOff": "다듬지 않음: Apple AI 꺼짐",
       "tooLong": "너무 길어 그대로 붙여넣음",
       "stoppedEarly": "그대로 붙여넣음",
+      "timedOut": "Pasted as said",
       "modelFailed": "모델 로드 실패, 그대로 붙여넣음",
       "fallbackNeedsYou": "다듬지 않음",
       "fallbackThisTake": "그대로 붙여넣음"
@@ -916,6 +917,7 @@
       "appleOff": "후처리가 꺼져 있습니다: 이 Mac에서는 Apple Intelligence를 사용할 수 없습니다.",
       "tooLong": "이번에는 후처리가 실행되지 않았습니다: 텍스트가 기기 내 모델에 비해 너무 깁니다.",
       "stoppedEarly": "이번에는 후처리가 실행되지 않았습니다: 기기 내 모델이 일찍 중단되었습니다.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "이번에는 후처리가 실행되지 않았습니다: 기기 내 모델을 불러오지 못했습니다."
     },
     "announce": "{{sentence}} 그대로 붙여넣었습니다.",

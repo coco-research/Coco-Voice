@@ -903,6 +903,7 @@
       "appleOff": "Chưa chỉnh sửa: Apple AI đang tắt",
       "tooLong": "Quá dài, đã dán nguyên văn",
       "stoppedEarly": "Đã dán nguyên văn",
+      "timedOut": "Pasted as said",
       "modelFailed": "Lỗi tải mô hình, đã dán nguyên văn",
       "fallbackNeedsYou": "Chưa chỉnh sửa",
       "fallbackThisTake": "Đã dán nguyên văn"
@@ -916,6 +917,7 @@
       "appleOff": "Xử lý sau đang tắt: Apple Intelligence không khả dụng trên Mac này.",
       "tooLong": "Lần này xử lý sau không chạy: văn bản quá dài so với mô hình trên thiết bị.",
       "stoppedEarly": "Lần này xử lý sau không chạy: mô hình trên thiết bị đã dừng sớm.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "Lần này xử lý sau không chạy: mô hình trên thiết bị không tải được."
     },
     "announce": "{{sentence}} Đã dán nguyên văn.",
