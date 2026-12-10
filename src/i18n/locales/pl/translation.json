@@ -1233,6 +1233,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Aby udostępniać tylko trwające spotkanie, wyłącz „{{past}}” i „{{todos}}”.",
+      "askIsSeparate": "Osobny przełącznik umożliwiający agentom zadawanie Ci pytań głosowo znajdziesz w menu Ustawienia → Więcej ustawień.",
       "disabledSwitchesHint": "Gdy Dostęp agenta jest wyłączony, te przełączniki są wyszarzone i nie można ich zmienić.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
