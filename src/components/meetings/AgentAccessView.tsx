@@ -426,7 +426,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
       </div>
 
       <p className="max-w-[70ch] text-[13px] leading-[19px] text-mid-gray">
-        {t("meetings.agent.subtitle")}
+        {`${t("meetings.agent.subtitle")} ${t("meetings.agent.askIsSeparate")}`}
       </p>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch">
@@ -521,6 +521,12 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
               {t("meetings.agent.audioNever")}
             </span>
           </div>
+          <p className="max-w-[70ch] px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
+            {t("meetings.agent.liveOnlyHint", {
+              past: t("meetings.agent.pastMeetingsLabel"),
+              todos: t("meetings.agent.todosLabel"),
+            })}
+          </p>
           <p className="max-w-[70ch] px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
             {t(
               "meetings.agent.disabledSwitchesHint",
