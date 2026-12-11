@@ -611,7 +611,18 @@ fn build_post_process_messages(
 
 /// The settings half of "can this provider run": it is registered, has a model,
 /// and has the API key it needs. The caller checks the platform and the machine.
-fn provider_configured(settings: &AppSettings, provider_id: &str) -> Result<(), SkipReason> {
+fn provider_needs_key(provider_id: &str) -> bool {
+    !matches!(
+        provider_id,
+        LOCAL_LLM_PROVIDER_ID | APPLE_INTELLIGENCE_PROVIDER_ID | "custom"
+    )
+}
+
+fn provider_configured(
+    settings: &AppSettings,
+    provider_id: &str,
+    has_key: impl FnOnce() -> bool,
+) -> Result<(), SkipReason> {
     if settings.post_process_provider(provider_id).is_none() {
         return Err(SkipReason::ProviderNotFound);
     }
@@ -624,15 +635,53 @@ fn provider_configured(settings: &AppSettings, provider_id: &str) -> Result<(), 
     }
 
     // The on-device providers and a custom (local server) endpoint take no key.
-    let keyless = matches!(
-        provider_id,
-        LOCAL_LLM_PROVIDER_ID | APPLE_INTELLIGENCE_PROVIDER_ID | "custom"
-    );
-    if !keyless && !is_set(settings.post_process_api_keys.get(provider_id)) {
+    if provider_needs_key(provider_id) && !has_key() {
         return Err(SkipReason::NoApiKey);
     }
 
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) async fn read_selected_cleanup_key(
+    settings: &AppSettings,
+    store: impl crate::secret_store::SecretStore + Send + 'static,
+) -> Result<Option<String>, &'static str> {
+    let provider = &settings.post_process_provider_id;
+    if matches!(
+        provider.as_str(),
+        LOCAL_LLM_PROVIDER_ID | APPLE_INTELLIGENCE_PROVIDER_ID
+    ) || provider_configured(settings, provider, || true).is_err()
+    {
+        return Ok(None);
+    }
+
+    // Ask the Keychain once, outside the async worker. Eligibility and the
+    // outbound request use this same value.
+    let provider = provider.clone();
+    tauri::async_runtime::spawn_blocking(move || store.get(&provider))
+        .await
+        .unwrap_or(Err("keychain_read_failed"))
+}
+
+#[cfg(target_os = "macos")]
+fn report_cleanup_key_echo<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
+    warn!("provider_response_contained_key");
+    CleanupStatus::stopped_early().emit(app).is_ok()
+}
+
+#[cfg(target_os = "macos")]
+fn discard_cleanup_key_echo<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    output: &str,
+    key: &str,
+    status_emitted: &mut bool,
+) -> bool {
+    if !crate::llm_client::reflects_key(output, key) {
+        return false;
+    }
+    *status_emitted |= report_cleanup_key_echo(app);
+    true
 }
 
 /// Logs why cleanup was skipped and tells the UI. Returns whether the UI was told.
@@ -772,8 +821,18 @@ async fn post_process_transcription_inner(
             .unwrap_or_default()
     };
 
+    #[cfg(target_os = "macos")]
+    let selected_key = read_selected_cleanup_key(settings, crate::secret_store::KEYCHAIN).await;
+    #[cfg(not(target_os = "macos"))]
+    let selected_key = settings.post_process_api_key(&settings.post_process_provider_id);
+
     let provider_usable = |provider_id: &str| -> Result<(), SkipReason> {
-        provider_configured(settings, provider_id)?;
+        provider_configured(settings, provider_id, || {
+            provider_id == settings.post_process_provider_id.as_str()
+                && selected_key
+                    .as_ref()
+                    .is_ok_and(|key| key.as_ref().is_some_and(|value| !value.trim().is_empty()))
+        })?;
 
         if provider_id == APPLE_INTELLIGENCE_PROVIDER_ID {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -849,11 +908,14 @@ async fn post_process_transcription_inner(
         .await;
     }
 
-    let api_key = settings
-        .post_process_api_keys
-        .get(&provider_id)
-        .cloned()
-        .unwrap_or_default();
+    let api_key = match selected_key {
+        Ok(key) => key.unwrap_or_default(),
+        Err(code) => {
+            warn!("{code}");
+            *status_emitted |= skip_cleanup(app, &SkipReason::NoApiKey);
+            return None;
+        }
+    };
 
     // Disable reasoning for providers where post-processing rarely benefits from it.
     // - custom: top-level reasoning_effort (works for local OpenAI-compat servers)
@@ -973,28 +1035,44 @@ async fn post_process_transcription_inner(
                             json.get(TRANSCRIPTION_FIELD).and_then(|t| t.as_str())
                         {
                             let result = strip_invisible_chars(transcription_value);
+                            // JSON decoding and normalization can reveal an echo the client missed.
+                            #[cfg(target_os = "macos")]
+                            if discard_cleanup_key_echo(app, &result, &api_key, status_emitted) {
+                                return None;
+                            }
                             debug!(
                                 "Structured output post-processing succeeded for provider '{}'. Output length: {} chars",
                                 provider.id,
                                 result.len()
                             );
                             return Some(result);
-                        } else {
-                            error!("Structured output response missing 'transcription' field");
-                            return Some(strip_invisible_chars(&content));
                         }
+                        error!("Structured output response missing 'transcription' field");
                     }
-                    Err(e) => {
+                    Err(_error) => {
+                        #[cfg(target_os = "macos")]
+                        error!("Failed to parse structured output JSON");
+                        #[cfg(not(target_os = "macos"))]
                         error!(
                             "Failed to parse structured output JSON: {}. Returning raw content.",
-                            e
+                            _error
                         );
-                        return Some(strip_invisible_chars(&content));
                     }
                 }
+                let content = strip_invisible_chars(&content);
+                #[cfg(target_os = "macos")]
+                if discard_cleanup_key_echo(app, &content, &api_key, status_emitted) {
+                    return None;
+                }
+                return Some(content);
             }
             Ok(None) => {
                 error!("LLM API response has no content");
+                return None;
+            }
+            #[cfg(target_os = "macos")]
+            Err(e) if e == crate::llm_client::PROVIDER_RESPONSE_CONTAINED_KEY => {
+                *status_emitted |= report_cleanup_key_echo(app);
                 return None;
             }
             Err(e) => {
@@ -1018,7 +1096,7 @@ async fn post_process_transcription_inner(
 
     match crate::llm_client::send_chat_completion(
         &provider,
-        api_key,
+        api_key.clone(),
         &model,
         processed_prompt,
         reasoning_effort,
@@ -1028,6 +1106,11 @@ async fn post_process_transcription_inner(
     {
         Ok(Some(content)) => {
             let content = strip_invisible_chars(&content);
+            // Check the normalized legacy output again before returning it.
+            #[cfg(target_os = "macos")]
+            if discard_cleanup_key_echo(app, &content, &api_key, status_emitted) {
+                return None;
+            }
             debug!(
                 "LLM post-processing succeeded for provider '{}'. Output length: {} chars",
                 provider.id,
@@ -1037,6 +1120,11 @@ async fn post_process_transcription_inner(
         }
         Ok(None) => {
             error!("LLM API response has no content");
+            None
+        }
+        #[cfg(target_os = "macos")]
+        Err(e) if e == crate::llm_client::PROVIDER_RESPONSE_CONTAINED_KEY => {
+            *status_emitted |= report_cleanup_key_echo(app);
             None
         }
         Err(e) => {
@@ -2613,33 +2701,30 @@ mod tests {
         };
 
         assert_eq!(
-            provider_configured(&settings, "nope"),
+            provider_configured(&settings, "nope", || false),
             Err(SkipReason::ProviderNotFound)
         );
 
         // A hosted provider needs a model, then a key.
         assert_eq!(
-            provider_configured(&settings, "openai"),
+            provider_configured(&settings, "openai", || false),
             Err(SkipReason::NoModelConfigured)
         );
         set_model(&mut settings, "openai", "  ");
         assert_eq!(
-            provider_configured(&settings, "openai"),
+            provider_configured(&settings, "openai", || false),
             Err(SkipReason::NoModelConfigured)
         );
         set_model(&mut settings, "openai", "gpt-4o-mini");
         assert_eq!(
-            provider_configured(&settings, "openai"),
+            provider_configured(&settings, "openai", || false),
             Err(SkipReason::NoApiKey)
         );
-        settings
-            .post_process_api_keys
-            .insert("openai".into(), "sk-test".into());
-        assert_eq!(provider_configured(&settings, "openai"), Ok(()));
+        assert_eq!(provider_configured(&settings, "openai", || true), Ok(()));
 
         // A custom (local server) endpoint needs no key.
         set_model(&mut settings, "custom", "llama3");
-        assert_eq!(provider_configured(&settings, "custom"), Ok(()));
+        assert_eq!(provider_configured(&settings, "custom", || false), Ok(()));
     }
 
     #[cfg(target_os = "macos")]
@@ -2668,8 +2753,54 @@ mod tests {
     fn the_on_device_provider_is_configured_by_default_without_a_key() {
         let settings = crate::settings::get_default_settings();
         assert_eq!(
-            provider_configured(&settings, crate::settings::LOCAL_LLM_PROVIDER_ID),
+            provider_configured(&settings, crate::settings::LOCAL_LLM_PROVIDER_ID, || false),
             Ok(())
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn reflected_cleanup_key_is_discarded_and_announces_this_take_only() {
+        use tauri::Listener;
+
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        tauri_specta::Builder::<tauri::test::MockRuntime>::new()
+            .events(tauri_specta::collect_events![
+                crate::cleanup_resolver::CleanupStatus
+            ])
+            .mount_events(&app);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.listen("cleanup-status", move |event| {
+            let _ = tx.send(event.payload().to_string());
+        });
+
+        let key = "test-key-reflected-by-provider";
+        let mut status_emitted = false;
+        assert!(!super::discard_cleanup_key_echo(
+            app.handle(),
+            "synthetic clean output",
+            key,
+            &mut status_emitted,
+        ));
+        assert!(!status_emitted);
+        assert!(rx.try_recv().is_err());
+
+        assert!(super::discard_cleanup_key_echo(
+            app.handle(),
+            "echo of test-key-reflected-by-provider",
+            key,
+            &mut status_emitted,
+        ));
+        assert!(status_emitted);
+        let payload = rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("cleanup status");
+        assert!(!payload.contains(key));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&payload).unwrap(),
+            serde_json::json!({"reason": "stopped_early", "needs_action": false})
         );
     }
 
