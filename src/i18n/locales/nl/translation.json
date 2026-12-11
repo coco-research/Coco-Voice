@@ -903,6 +903,8 @@
       "appleOff": "Niet verbeterd: Apple AI uit",
       "tooLong": "Te lang, ongewijzigd geplakt",
       "stoppedEarly": "Ongewijzigd geplakt",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Model niet geladen, ongewijzigd geplakt",
       "fallbackNeedsYou": "Niet verbeterd",
       "fallbackThisTake": "Ongewijzigd geplakt"
@@ -916,6 +918,8 @@
       "appleOff": "Naverwerking staat uit: Apple Intelligence is niet beschikbaar op deze Mac.",
       "tooLong": "Naverwerking is deze keer niet uitgevoerd: de tekst was te lang voor het lokale model.",
       "stoppedEarly": "Naverwerking is deze keer niet uitgevoerd: het lokale model stopte te vroeg.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Naverwerking is deze keer niet uitgevoerd: het lokale model is niet geladen."
     },
     "announce": "{{sentence}} Ongewijzigd geplakt.",
@@ -1097,6 +1101,7 @@
       "notesSoFarPending": "Notities verschijnen na enkele minuten.",
       "nothingLeftOut": "Er is niets weggelaten.",
       "nothingWasSaid": "Er is niets gezegd, dus er zijn geen notities.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice werd afgesloten tijdens het maken van de notities.",
       "reasonNoModel": "Geen opschoonmodel gedownload. Download er een onder Modellen.",
       "reasonUnavailable": "Notities zijn nog niet beschikbaar op dit systeem.",

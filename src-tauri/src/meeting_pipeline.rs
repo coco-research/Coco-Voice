@@ -34,7 +34,10 @@ use crate::meeting_notes_merge::merge_pieces;
 use crate::meeting_notes_pieces::{
     estimate_tokens, is_one_shot, piece_budget, plan_pieces, SEGMENT_TAG_TOKENS,
 };
-use crate::meeting_notes_runner::{NotesGenerator, DEFAULT_LOCAL_NOTES_N_CTX, NOTEPAD_KIND};
+use crate::meeting_notes_runner::{
+    log_notes_stage, DeadlineNotes, NotesGenerator, NotesTimedOut, DEFAULT_LOCAL_NOTES_N_CTX,
+    NOTEPAD_KIND,
+};
 use crate::meeting_notes_v42::{
     generate_left_out_reasons, load_left_out_spans, parse_template_headings,
     run_notes_with_quality_and_words_with_progress, save_left_out_spans,
@@ -78,6 +81,8 @@ pub enum NotesFailReason {
     Unavailable,
     Interrupted,
     Failed,
+    TimedOut,
+    TranscriptionFailed,
 }
 
 impl NotesFailReason {
@@ -87,6 +92,8 @@ impl NotesFailReason {
             Self::Unavailable => "unavailable",
             Self::Interrupted => "interrupted",
             Self::Failed => "failed",
+            Self::TimedOut => "timed_out",
+            Self::TranscriptionFailed => "transcription_failed",
         }
     }
 }
@@ -583,12 +590,27 @@ pub fn build_meeting_notes_snapshot(
     let is_running = job.as_ref().map(|j| j.running).unwrap_or(false);
     let state = if is_running {
         "running".to_string()
-    } else if meeting.status == "notes_failed" {
+    } else if meeting.status == "notes_failed"
+        || job
+            .as_ref()
+            .is_some_and(|j| j.last_failure_reason.is_some())
+    {
         "failed".to_string()
     } else if meeting.status == "notes_ready" || !lines.is_empty() {
         "ready".to_string()
     } else {
         "idle".to_string()
+    };
+
+    let failure_reason = if state == "failed" {
+        let reason = match job.as_ref().and_then(|j| j.last_failure_reason) {
+            Some(reason) => reason,
+            None if store.all_chunks_failed(meeting_id)? => NotesFailReason::TranscriptionFailed,
+            None => NotesFailReason::Failed,
+        };
+        Some(reason.as_str().to_string())
+    } else {
+        None
     };
 
     let (
@@ -598,7 +620,6 @@ pub fn build_meeting_notes_snapshot(
         elapsed_secs,
         estimate_secs,
         time_to_notes_secs,
-        failure_reason,
     ) = if let Some(j) = job {
         let label = if j.running {
             Some(format_finishing_label(j.elapsed_secs, j.estimate_secs))
@@ -615,13 +636,6 @@ pub fn build_meeting_notes_snapshot(
         } else {
             None
         };
-        let reason = if state == "failed" {
-            j.last_failure_reason
-                .map(|r| r.as_str().to_string())
-                .or_else(|| Some(NotesFailReason::Failed.as_str().to_string()))
-        } else {
-            None
-        };
         (
             label,
             step,
@@ -629,15 +643,9 @@ pub fn build_meeting_notes_snapshot(
             j.elapsed_secs,
             j.estimate_secs,
             j.time_to_notes_secs,
-            reason,
         )
     } else {
-        let reason = if state == "failed" {
-            Some(NotesFailReason::Failed.as_str().to_string())
-        } else {
-            None
-        };
-        (None, None, None, 0, None, None, reason)
+        (None, None, None, 0, None, None)
     };
 
     let left_out: Vec<LeftOutRecordDto> = load_left_out_spans(store, meeting_id)
@@ -1168,9 +1176,9 @@ pub fn run_after_stop_with_hooks<G, F, R, S>(
     meeting_id: i64,
     config: &AfterStopConfig,
     generator_result: Result<G, NotesFailReason>,
-    mut on_progress: F,
-    mut on_notes_ready: R,
-    mut run_speakers: S,
+    on_progress: F,
+    on_notes_ready: R,
+    run_speakers: S,
 ) -> Result<AfterStopOutcome>
 where
     G: NotesGenerator,
@@ -1178,7 +1186,91 @@ where
     R: FnMut(&str, u64),
     S: FnMut() -> Result<usize>,
 {
-    let mut raw_segments = store.segments(meeting_id)?;
+    run_after_stop_with_hooks_inner(
+        store,
+        pipeline,
+        meeting_id,
+        config,
+        generator_result,
+        on_progress,
+        on_notes_ready,
+        run_speakers,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_after_stop_with_hooks_inner<G, F, R, S>(
+    store: &MeetingsStore,
+    pipeline: &MeetingPipelineState,
+    meeting_id: i64,
+    config: &AfterStopConfig,
+    generator_result: Result<G, NotesFailReason>,
+    on_progress: F,
+    on_notes_ready: R,
+    run_speakers: S,
+    job_claimed: bool,
+) -> Result<AfterStopOutcome>
+where
+    G: NotesGenerator,
+    F: FnMut(NotesProgressPayload),
+    R: FnMut(&str, u64),
+    S: FnMut() -> Result<usize>,
+{
+    let job_started = Instant::now();
+    // The dispatcher logs the lifetime of an already claimed job, including
+    // failures before these steps start. Direct callers own their own stages.
+    if !job_claimed {
+        log_notes_stage(meeting_id, "job_start", job_started);
+    }
+    let result = run_after_stop_steps(
+        store,
+        pipeline,
+        meeting_id,
+        config,
+        generator_result,
+        on_progress,
+        on_notes_ready,
+        run_speakers,
+        job_claimed,
+        job_started,
+    );
+    if !job_claimed {
+        let end_stage = match &result {
+            Ok(AfterStopOutcome::Ready { .. }) => "job_end_ready",
+            Ok(AfterStopOutcome::Empty) => "job_end_empty",
+            Ok(AfterStopOutcome::Failed {
+                reason: NotesFailReason::TimedOut,
+            }) => "job_end_timed_out",
+            _ => "job_end_failed",
+        };
+        log_notes_stage(meeting_id, end_stage, job_started);
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_after_stop_steps<G, F, R, S>(
+    store: &MeetingsStore,
+    pipeline: &MeetingPipelineState,
+    meeting_id: i64,
+    config: &AfterStopConfig,
+    generator_result: Result<G, NotesFailReason>,
+    mut on_progress: F,
+    mut on_notes_ready: R,
+    mut run_speakers: S,
+    job_claimed: bool,
+    job_started: Instant,
+) -> Result<AfterStopOutcome>
+where
+    G: NotesGenerator,
+    F: FnMut(NotesProgressPayload),
+    R: FnMut(&str, u64),
+    S: FnMut() -> Result<usize>,
+{
+    let mut raw_segments = store.segments(meeting_id).inspect_err(|_| {
+        log_notes_stage(meeting_id, "segments_read_failed", job_started);
+    })?;
     raw_segments.sort_by_key(|s| (s.start_ms, s.id));
     let spoken: Vec<MeetingSegment> = raw_segments
         .into_iter()
@@ -1186,11 +1278,25 @@ where
         .collect();
     if spoken.is_empty() {
         apply_fallback_title_if_default(store, pipeline, meeting_id);
+        let all_failed = store.all_chunks_failed(meeting_id).inspect_err(|_| {
+            log_notes_stage(meeting_id, "chunk_status_read_failed", job_started);
+        })?;
+        if all_failed {
+            let reason = NotesFailReason::TranscriptionFailed;
+            return Ok(finish_notes_failure(
+                store,
+                pipeline,
+                meeting_id,
+                reason,
+                job_started,
+            ));
+        }
         pipeline.finish_job_empty(meeting_id);
         return Ok(AfterStopOutcome::Empty);
     }
 
-    let notepad_points: Vec<String> = read_notepad_points(store, meeting_id)?
+    let notepad_points: Vec<String> = read_notepad_points(store, meeting_id)
+        .inspect_err(|_| log_notes_stage(meeting_id, "notepad_read_failed", job_started))?
         .into_iter()
         .map(|(_, t)| t)
         .collect();
@@ -1202,17 +1308,21 @@ where
             .unwrap_or_else(|| (Vec::new(), 0, DEFAULT_TOKENS_PER_SEC))
     };
 
-    let mut generator_result = generator_result;
+    let mut generator_result = generator_result
+        .map(|generator| DeadlineNotes::new(generator).for_meeting(meeting_id, job_started));
     let n_ctx = match &mut generator_result {
         Ok(g) => match g.context_window() {
             Ok(v) => v,
-            Err(_) => {
+            Err(err) => {
                 apply_fallback_title_if_default(store, pipeline, meeting_id);
-                let _ = store.set_status(meeting_id, "notes_failed");
-                pipeline.finish_job_failed(meeting_id, NotesFailReason::Failed);
-                return Ok(AfterStopOutcome::Failed {
-                    reason: NotesFailReason::Failed,
-                });
+                return Ok(finish_failed_model_call(
+                    store,
+                    pipeline,
+                    meeting_id,
+                    &err,
+                    "context_failed",
+                    job_started,
+                ));
             }
         },
         Err(_) => DEFAULT_LOCAL_NOTES_N_CTX,
@@ -1239,7 +1349,9 @@ where
     };
     let estimate_secs = Some(estimate_seconds_remaining(tokens_left, tok_per_sec));
 
-    if !pipeline.try_begin_job(meeting_id, estimate_secs) {
+    if job_claimed {
+        pipeline.update_progress(meeting_id, 0, estimate_secs, 0, 1);
+    } else if !pipeline.try_begin_job(meeting_id, estimate_secs) {
         return Ok(AfterStopOutcome::Empty);
     }
 
@@ -1262,9 +1374,14 @@ where
         Ok(g) => g,
         Err(reason) => {
             apply_fallback_title_if_default(store, pipeline, meeting_id);
-            let _ = store.set_status(meeting_id, "notes_failed");
-            pipeline.finish_job_failed(meeting_id, reason);
-            return Ok(AfterStopOutcome::Failed { reason });
+            log_notes_stage(meeting_id, reason.as_str(), job_started);
+            return Ok(finish_notes_failure(
+                store,
+                pipeline,
+                meeting_id,
+                reason,
+                job_started,
+            ));
         }
     };
 
@@ -1302,15 +1419,20 @@ where
         match run {
             Ok(report) => {
                 oversized_segments = report.oversized_segments;
-                saved_notes = store.notes(meeting_id)?;
+                saved_notes = store.notes(meeting_id).inspect_err(|_| {
+                    log_notes_stage(meeting_id, "saved_notes_read_failed", job_started);
+                })?;
             }
-            Err(_) => {
+            Err(err) => {
                 apply_fallback_title_if_default(store, pipeline, meeting_id);
-                let _ = store.set_status(meeting_id, "notes_failed");
-                pipeline.finish_job_failed(meeting_id, NotesFailReason::Failed);
-                return Ok(AfterStopOutcome::Failed {
-                    reason: NotesFailReason::Failed,
-                });
+                return Ok(finish_failed_model_call(
+                    store,
+                    pipeline,
+                    meeting_id,
+                    &err,
+                    "generation_failed",
+                    job_started,
+                ));
             }
         }
     } else {
@@ -1319,7 +1441,9 @@ where
             spoken.into_iter().filter(|s| s.id > last_seg_id).collect();
         let mut combined_pieces = existing_pieces;
 
-        if !tail_segs.is_empty() {
+        if tail_segs.is_empty() {
+            generator.set_job_piece_count(0);
+        } else {
             let tail_prompt_segs = prompt_segments(&tail_segs);
             let tail_tokens: Vec<usize> = tail_prompt_segs
                 .iter()
@@ -1337,6 +1461,7 @@ where
                     })
                     .collect();
 
+            generator.set_job_piece_count(tail_ranges.len());
             let total_calls = tail_ranges.len().max(1) as u32;
             for (idx, range) in tail_ranges.iter().enumerate() {
                 let slice = &tail_prompt_segs[range.clone()];
@@ -1355,12 +1480,15 @@ where
                 }
                 let reply = match generator.generate(&prompt) {
                     Ok(r) => r,
-                    Err(_) => {
-                        let _ = store.set_status(meeting_id, "notes_failed");
-                        pipeline.finish_job_failed(meeting_id, NotesFailReason::Failed);
-                        return Ok(AfterStopOutcome::Failed {
-                            reason: NotesFailReason::Failed,
-                        });
+                    Err(err) => {
+                        return Ok(finish_failed_model_call(
+                            store,
+                            pipeline,
+                            meeting_id,
+                            &err,
+                            "tail_generation_failed",
+                            job_started,
+                        ));
                     }
                 };
                 let parsed: Vec<MappedPieceLine> = parse_notes_reply(&reply, slice)
@@ -1414,20 +1542,34 @@ where
             }
         }
 
-        if store.save_notes(meeting_id, &merged_notes).is_err()
-            || store.set_status(meeting_id, "notes_ready").is_err()
-        {
-            let _ = store.set_status(meeting_id, "notes_failed");
-            pipeline.finish_job_failed(meeting_id, NotesFailReason::Failed);
-            return Ok(AfterStopOutcome::Failed {
-                reason: NotesFailReason::Failed,
-            });
+        if store.save_notes(meeting_id, &merged_notes).is_err() {
+            log_notes_stage(meeting_id, "notes_save_failed", job_started);
+            return Ok(finish_notes_failure(
+                store,
+                pipeline,
+                meeting_id,
+                NotesFailReason::Failed,
+                job_started,
+            ));
+        }
+        if store.set_status(meeting_id, "notes_ready").is_err() {
+            log_notes_stage(meeting_id, "ready_status_write_failed", job_started);
+            return Ok(finish_notes_failure(
+                store,
+                pipeline,
+                meeting_id,
+                NotesFailReason::Failed,
+                job_started,
+            ));
         }
         saved_notes = merged_notes;
     }
 
+    log_notes_stage(meeting_id, "notes_saved", job_started);
     // Step 4: Title (skip if already renamed by the user).
-    let meeting = store.meeting(meeting_id)?;
+    let meeting = store.meeting(meeting_id).inspect_err(|_| {
+        log_notes_stage(meeting_id, "meeting_read_failed", job_started);
+    })?;
     let final_title =
         if pipeline.is_renamed(meeting_id) || !is_default_meeting_title(&meeting.title) {
             meeting.title.clone()
@@ -1440,15 +1582,18 @@ where
         {
             store
                 .rename_meeting(meeting_id, event_title)
+                .inspect_err(|_| log_notes_stage(meeting_id, "title_write_failed", job_started))
                 .unwrap_or_else(|_| event_title.to_string())
         } else {
             let candidate = generate_short_title(&saved_notes, &mut generator)
                 .unwrap_or_else(|| fallback_meeting_title(meeting.started_at));
             store
                 .rename_meeting(meeting_id, &candidate)
+                .inspect_err(|_| log_notes_stage(meeting_id, "title_write_failed", job_started))
                 .unwrap_or(candidate)
         };
 
+    log_notes_stage(meeting_id, "title_done", job_started);
     let time_to_notes_secs = started.elapsed().as_secs();
     pipeline.finish_job_ready(meeting_id, time_to_notes_secs);
 
@@ -1456,17 +1601,18 @@ where
     on_notes_ready(&final_title, time_to_notes_secs);
 
     // Step 6: Optional speaker split runs BEFORE audio retention so `system.wav` still exists.
-    if let Err(err) = run_speakers() {
-        log::warn!("meeting {meeting_id}: speaker split skipped: {err:#}");
+    if run_speakers().is_err() {
+        log::warn!("meeting {meeting_id}: speaker split skipped");
     }
 
     // Step 7: Persist left-out spans with numbered-excerpt-only reasons (`AC-X26`, `AC-X27`).
-    if let Ok(records) =
-        generate_left_out_reasons(store, meeting_id, &oversized_segments, Some(&mut generator))
-    {
-        if let Err(err) = save_left_out_spans(store, meeting_id, &records) {
-            log::warn!("meeting {meeting_id}: failed to persist left-out spans: {err:#}");
+    match generate_left_out_reasons(store, meeting_id, &oversized_segments, Some(&mut generator)) {
+        Ok(records) => {
+            if save_left_out_spans(store, meeting_id, &records).is_err() {
+                log_notes_stage(meeting_id, "left_out_write_failed", job_started);
+            }
         }
+        Err(_) => log_notes_stage(meeting_id, "left_out_generation_failed", job_started),
     }
 
     // Step 8: Audio retention cleanup (ONLY after notes + optional speaker split succeed).
@@ -1479,21 +1625,21 @@ where
         config.save_notes_as_markdown,
         config.notes_markdown_folder.as_deref(),
     )
-    .unwrap_or_else(|err| {
-        log::warn!("meeting {meeting_id}: markdown sync skipped: {err}");
+    .unwrap_or_else(|_| {
+        log::warn!("meeting {meeting_id}: markdown sync skipped");
         None
     });
 
     // Step 10: Refresh cross-meeting to-dos and Ask index (best-effort).
     if let Some(app_data_dir) = store.db_path().parent().and_then(|p| p.parent()) {
         if let Ok(todo_store) = crate::meeting_todos::MeetingTodoStore::open(app_data_dir) {
-            if let Err(err) = todo_store.sync() {
-                log::warn!("meeting {meeting_id}: todo sync skipped: {err:#}");
+            if todo_store.sync().is_err() {
+                log::warn!("meeting {meeting_id}: todo sync skipped");
             }
         }
         if let Ok(ask_index) = crate::meeting_ask_index::MeetingAskIndex::open(app_data_dir) {
-            if let Err(err) = ask_index.sync() {
-                log::warn!("meeting {meeting_id}: ask index sync skipped: {err:#}");
+            if ask_index.sync().is_err() {
+                log::warn!("meeting {meeting_id}: ask index sync skipped");
             }
         }
     }
@@ -1505,6 +1651,37 @@ where
         markdown_path,
         time_to_notes_secs,
     })
+}
+
+fn finish_failed_model_call(
+    store: &MeetingsStore,
+    pipeline: &MeetingPipelineState,
+    meeting_id: i64,
+    error: &anyhow::Error,
+    error_stage: &'static str,
+    started: Instant,
+) -> AfterStopOutcome {
+    let reason = if error.is::<NotesTimedOut>() {
+        NotesFailReason::TimedOut
+    } else {
+        NotesFailReason::Failed
+    };
+    log_notes_stage(meeting_id, error_stage, started);
+    finish_notes_failure(store, pipeline, meeting_id, reason, started)
+}
+
+fn finish_notes_failure(
+    store: &MeetingsStore,
+    pipeline: &MeetingPipelineState,
+    meeting_id: i64,
+    reason: NotesFailReason,
+    started: Instant,
+) -> AfterStopOutcome {
+    if store.set_status(meeting_id, "notes_failed").is_err() {
+        log_notes_stage(meeting_id, "failed_status_write_failed", started);
+    }
+    pipeline.finish_job_failed(meeting_id, reason);
+    AfterStopOutcome::Failed { reason }
 }
 
 /// Resolve the on-device clean-up model path on macOS only.
@@ -1563,8 +1740,8 @@ fn config_from_settings(
     let template_body = match store.meeting_template_body(meeting_id) {
         Ok(Some(body)) if !body.trim().is_empty() => Some(body),
         Ok(_) => None,
-        Err(err) => {
-            log::warn!("meeting {meeting_id}: failed to load template body: {err:#}");
+        Err(_) => {
+            log::warn!("meeting {meeting_id}: template_read_failed");
             None
         }
     };
@@ -1631,12 +1808,134 @@ pub fn start_rolling_if_managed(app: &AppHandle, meeting_id: i64) {
                     let _ = app_handle.emit(MEETING_NOTES_SO_FAR_EVENT, payload);
                 }
                 Ok(None) => {}
-                Err(err) => {
-                    log::warn!("meeting {meeting_id}: rolling piece skipped: {err:#}");
+                Err(_) => {
+                    log::warn!("meeting {meeting_id}: rolling piece skipped");
                 }
             }
         }
     });
+}
+
+/// Run the worker shared by Stop and Retry. The progress ticker is joined before
+/// any failed event is published, including when the store or generator panics.
+fn run_after_stop_job(
+    pipeline: &MeetingPipelineState,
+    meeting_id: i64,
+    open_store: impl Fn() -> Result<MeetingsStore>,
+    run: impl FnOnce(&MeetingsStore) -> Result<AfterStopOutcome>,
+    mut on_tick: impl FnMut(NotesProgressPayload) + Send,
+    on_failed: impl FnOnce(NotesFailedPayload),
+) -> Option<usize> {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+
+    if !pipeline.try_begin_job(meeting_id, None) {
+        return None;
+    }
+
+    let job_started = Instant::now();
+    log_notes_stage(meeting_id, "job_start", job_started);
+    let mut store = None;
+    let outcome = std::thread::scope(|scope| {
+        let (stop_ticker, ticker_stop) = channel::<()>();
+        let ticker = std::thread::Builder::new().spawn_scoped(scope, move || {
+            let started = Instant::now();
+            while ticker_stop.recv_timeout(Duration::from_secs(1)) == Err(RecvTimeoutError::Timeout)
+            {
+                let Some(job) = pipeline.snapshot_job(meeting_id) else {
+                    return;
+                };
+                if !job.running {
+                    return;
+                }
+                let elapsed = started.elapsed().as_secs();
+                pipeline.update_progress(
+                    meeting_id,
+                    elapsed,
+                    job.estimate_secs,
+                    job.calls_done,
+                    job.calls_total,
+                );
+                on_tick(NotesProgressPayload {
+                    meeting_id,
+                    phase: "finishing".to_string(),
+                    elapsed_secs: elapsed,
+                    estimate_secs: job.estimate_secs,
+                    progress_label: format_finishing_label(elapsed, job.estimate_secs),
+                    calls_done: job.calls_done,
+                    calls_total: job.calls_total.max(1),
+                });
+            }
+        });
+
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            let opened = open_store().map_err(|_| "store_open_failed")?;
+            let opened = store.insert(opened);
+            match run(opened).map_err(|_| "notes_job_failed")? {
+                AfterStopOutcome::Empty => Ok((None, None)),
+                AfterStopOutcome::Failed { reason } => Ok((None, Some(reason))),
+                AfterStopOutcome::Ready { .. } => {
+                    let left_out_count = load_left_out_spans(opened, meeting_id)
+                        .map(|rows| rows.len())
+                        .unwrap_or(0);
+                    Ok((Some(left_out_count), None))
+                }
+            }
+        }));
+        drop(stop_ticker);
+        if let Ok(ticker) = ticker {
+            let _ = ticker.join();
+        }
+        outcome
+    });
+
+    let reason = match outcome {
+        Ok(Ok((left_out_count, None))) => {
+            let end_stage = if left_out_count.is_some() {
+                "job_end_ready"
+            } else {
+                "job_end_empty"
+            };
+            log_notes_stage(meeting_id, end_stage, job_started);
+            return left_out_count;
+        }
+        Ok(Ok((_, Some(reason)))) => reason,
+        failure => {
+            let code = match failure {
+                Ok(Err(code)) => code,
+                _ => "notes_job_panicked",
+            };
+            log::warn!("meeting {meeting_id}: {code}");
+            // A transient open failure may have cleared. A still inaccessible
+            // database cannot be changed, so the live snapshot uses job state.
+            let persisted = catch_unwind(AssertUnwindSafe(|| {
+                if store.is_none() {
+                    store = open_store().ok();
+                }
+                store
+                    .as_ref()
+                    .is_some_and(|store| store.set_status(meeting_id, "notes_failed").is_ok())
+            }))
+            .unwrap_or(false);
+            if !persisted {
+                log::warn!("meeting {meeting_id}: notes_failure_status_not_saved");
+            }
+            pipeline.finish_job_failed(meeting_id, NotesFailReason::Failed);
+            NotesFailReason::Failed
+        }
+    };
+
+    let end_stage = if reason == NotesFailReason::TimedOut {
+        "job_end_timed_out"
+    } else {
+        "job_end_failed"
+    };
+    log_notes_stage(meeting_id, end_stage, job_started);
+    on_failed(NotesFailedPayload {
+        meeting_id,
+        reason: reason.as_str().to_string(),
+    });
+    None
 }
 
 /// Stop any active rolling ticker and spawn the after-Stop notes job (with a 1-second
@@ -1653,115 +1952,52 @@ pub fn stop_rolling_and_run_after_stop(app: &AppHandle, meeting_id: i64) {
 
     let app_handle = app.clone();
     std::thread::spawn(move || {
-        let Ok(store) = MeetingsStore::open_app(&app_handle) else {
-            log::warn!("meeting {meeting_id}: cannot open store for after-stop notes");
-            return;
-        };
-        let config = config_from_app(&app_handle, &store, meeting_id);
-        let gen_result = resolve_local_notes_generator(&app_handle);
-
-        let ticker_done = Arc::new(AtomicBool::new(false));
-        let ticker_flag = Arc::clone(&ticker_done);
-        let ticker_app = app_handle.clone();
-        let ticker_pipeline = Arc::clone(&pipeline);
-        let ticker = std::thread::spawn(move || {
-            let started = Instant::now();
-            loop {
-                std::thread::sleep(Duration::from_secs(1));
-                if ticker_flag.load(Ordering::Relaxed) {
-                    return;
-                }
-                let Some(job) = ticker_pipeline.snapshot_job(meeting_id) else {
-                    continue;
-                };
-                if !job.running {
-                    return;
-                }
-                let elapsed = started.elapsed().as_secs();
-                ticker_pipeline.update_progress(
-                    meeting_id,
-                    elapsed,
-                    job.estimate_secs,
-                    job.calls_done,
-                    job.calls_total,
-                );
-                let _ = ticker_app.emit(
-                    MEETING_NOTES_PROGRESS_EVENT,
-                    NotesProgressPayload {
-                        meeting_id,
-                        phase: "finishing".to_string(),
-                        elapsed_secs: elapsed,
-                        estimate_secs: job.estimate_secs,
-                        progress_label: format_finishing_label(elapsed, job.estimate_secs),
-                        calls_done: job.calls_done,
-                        calls_total: job.calls_total.max(1),
-                    },
-                );
-            }
-        });
-
-        let progress_app = app_handle.clone();
-        let ready_app = app_handle.clone();
-        let speakers_app = app_handle.clone();
-        let outcome = run_after_stop_with_hooks(
-            &store,
+        let extras = run_after_stop_job(
             &pipeline,
             meeting_id,
-            &config,
-            gen_result,
-            move |payload| {
-                let _ = progress_app.emit(MEETING_NOTES_PROGRESS_EVENT, payload);
-            },
-            move |title, time_to_notes_secs| {
-                let _ = ready_app.emit(
-                    MEETING_NOTES_READY_EVENT,
-                    NotesReadyPayload {
-                        meeting_id,
-                        time_to_notes_secs,
-                        title: title.to_string(),
+            || MeetingsStore::open_app(&app_handle),
+            |store| {
+                let config = config_from_app(&app_handle, store, meeting_id);
+                let generator = resolve_local_notes_generator(&app_handle);
+                run_after_stop_with_hooks_inner(
+                    store,
+                    &pipeline,
+                    meeting_id,
+                    &config,
+                    generator,
+                    |payload| {
+                        let _ = app_handle.emit(MEETING_NOTES_PROGRESS_EVENT, payload);
                     },
-                );
+                    |title, time_to_notes_secs| {
+                        let _ = app_handle.emit(
+                            MEETING_NOTES_READY_EVENT,
+                            NotesReadyPayload {
+                                meeting_id,
+                                time_to_notes_secs,
+                                title: title.to_string(),
+                            },
+                        );
+                    },
+                    || maybe_run_speaker_split_for_app(&app_handle, meeting_id),
+                    true,
+                )
             },
-            move || maybe_run_speaker_split_for_app(&speakers_app, meeting_id),
+            |payload| {
+                let _ = app_handle.emit(MEETING_NOTES_PROGRESS_EVENT, payload);
+            },
+            |payload| {
+                let _ = app_handle.emit(MEETING_NOTES_FAILED_EVENT, payload);
+            },
         );
-        ticker_done.store(true, Ordering::Relaxed);
-        let _ = ticker.join();
 
-        match outcome {
-            Ok(AfterStopOutcome::Empty) => {}
-            Ok(AfterStopOutcome::Ready { .. }) => {
-                let left_out_count = load_left_out_spans(&store, meeting_id)
-                    .map(|rows| rows.len())
-                    .unwrap_or(0);
-                let _ = app_handle.emit(
-                    MEETING_EXTRAS_READY_EVENT,
-                    ExtrasReadyPayload {
-                        meeting_id,
-                        left_out_count,
-                    },
-                );
-            }
-            Ok(AfterStopOutcome::Failed { reason }) => {
-                let _ = app_handle.emit(
-                    MEETING_NOTES_FAILED_EVENT,
-                    NotesFailedPayload {
-                        meeting_id,
-                        reason: reason.as_str().to_string(),
-                    },
-                );
-            }
-            Err(err) => {
-                log::warn!("meeting {meeting_id}: after-stop notes error: {err:#}");
-                let _ = store.set_status(meeting_id, "notes_failed");
-                pipeline.finish_job_failed(meeting_id, NotesFailReason::Failed);
-                let _ = app_handle.emit(
-                    MEETING_NOTES_FAILED_EVENT,
-                    NotesFailedPayload {
-                        meeting_id,
-                        reason: NotesFailReason::Failed.as_str().to_string(),
-                    },
-                );
-            }
+        if let Some(left_out_count) = extras {
+            let _ = app_handle.emit(
+                MEETING_EXTRAS_READY_EVENT,
+                ExtrasReadyPayload {
+                    meeting_id,
+                    left_out_count,
+                },
+            );
         }
     });
 }
@@ -1811,8 +2047,8 @@ pub fn sweep_interrupted_on_startup(app: &AppHandle) {
     let Ok(store) = MeetingsStore::open_app(app) else {
         return;
     };
-    if let Err(err) = sweep_interrupted_meetings(&store, pipeline.inner()) {
-        log::warn!("meeting startup sweep failed: {err:#}");
+    if sweep_interrupted_meetings(&store, pipeline.inner()).is_err() {
+        log::warn!("meeting startup sweep failed");
     }
 }
 
@@ -1945,6 +2181,154 @@ mod tests {
     }
 
     #[test]
+    fn after_stop_panic_stops_progress_and_retry_completes() {
+        struct PanicGen(std::sync::mpsc::Receiver<()>);
+
+        impl NotesGenerator for PanicGen {
+            fn generate(&mut self, _: &str) -> Result<String> {
+                self.0.recv_timeout(Duration::from_secs(5)).unwrap();
+                panic!("synthetic generator panic");
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let pipeline = MeetingPipelineState::new();
+        let (id, _, audio) = seed_meeting_with_audio(&store, dir.path());
+        let cfg = AfterStopConfig::default();
+        let (tick_send, tick_recv) = std::sync::mpsc::channel();
+        let ticked = AtomicBool::new(false);
+        let ticker_seen = &ticked;
+        let mut failed = Vec::new();
+
+        assert_eq!(
+            run_after_stop_job(
+                &pipeline,
+                id,
+                || Ok(store.clone()),
+                |store| {
+                    run_after_stop_with_hooks_inner(
+                        store,
+                        &pipeline,
+                        id,
+                        &cfg,
+                        Ok(PanicGen(tick_recv)),
+                        |_| {},
+                        |_, _| {},
+                        || Ok(0),
+                        true,
+                    )
+                },
+                move |payload| {
+                    assert_eq!(payload.meeting_id, id);
+                    ticker_seen.store(true, Ordering::Relaxed);
+                    let _ = tick_send.send(());
+                },
+                |event| failed.push(event),
+            ),
+            None
+        );
+        assert!(ticked.load(Ordering::Relaxed));
+        assert_eq!(store.meeting(id).unwrap().status, "notes_failed");
+        let snapshot = build_meeting_notes_snapshot(&store, Some(&pipeline), id).unwrap();
+        assert_eq!(snapshot.state, "failed");
+        assert_eq!(snapshot.failure_reason.as_deref(), Some("failed"));
+        assert!(!pipeline.is_running(id));
+        assert!(audio.exists());
+        assert_eq!(
+            failed,
+            vec![NotesFailedPayload {
+                meeting_id: id,
+                reason: "failed".into(),
+            }]
+        );
+
+        // Retry enters the same job dispatcher as the after-stop command.
+        let mut ready = 0;
+        let extras = run_after_stop_job(
+            &pipeline,
+            id,
+            || Ok(store.clone()),
+            |store| {
+                run_after_stop_with_hooks_inner(
+                    store,
+                    &pipeline,
+                    id,
+                    &cfg,
+                    Ok(FakeGen::ok("Retry Recovery")),
+                    |_| {},
+                    |_, _| ready += 1,
+                    || Ok(0),
+                    true,
+                )
+            },
+            |_| {},
+            |event| failed.push(event),
+        );
+        assert!(extras.is_some());
+        assert_eq!(ready, 1);
+        assert_eq!(failed.len(), 1);
+        assert_eq!(store.meeting(id).unwrap().status, "notes_ready");
+        let snapshot = build_meeting_notes_snapshot(&store, Some(&pipeline), id).unwrap();
+        assert_eq!(snapshot.state, "ready");
+        assert!(snapshot.failure_reason.is_none());
+        assert!(!pipeline.is_running(id));
+    }
+
+    #[test]
+    fn after_stop_store_open_error_releases_job_and_emits_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let (id, _, _) = seed_meeting_with_audio(&store, dir.path());
+        let unavailable = dir.path().join("not-a-directory");
+        fs::write(&unavailable, b"fixture").unwrap();
+
+        for recover_for_status_write in [false, true] {
+            let pipeline = MeetingPipelineState::new();
+            store.set_status(id, "transcript_ready").unwrap();
+            let open_calls = std::cell::Cell::new(0);
+            let mut failed = Vec::new();
+            assert_eq!(
+                run_after_stop_job(
+                    &pipeline,
+                    id,
+                    || {
+                        open_calls.set(open_calls.get() + 1);
+                        if recover_for_status_write && open_calls.get() == 2 {
+                            return Ok(store.clone());
+                        }
+                        MeetingsStore::open(&unavailable)
+                    },
+                    |_| panic!("notes work must not run when opening the store fails"),
+                    |_| {},
+                    |event| failed.push(event),
+                ),
+                None
+            );
+            assert_eq!(open_calls.get(), 2);
+            assert!(!pipeline.is_running(id));
+            let snapshot = build_meeting_notes_snapshot(&store, Some(&pipeline), id).unwrap();
+            assert_eq!(snapshot.state, "failed");
+            assert_eq!(snapshot.failure_reason.as_deref(), Some("failed"));
+            assert_eq!(
+                store.meeting(id).unwrap().status,
+                if recover_for_status_write {
+                    "notes_failed"
+                } else {
+                    "transcript_ready"
+                }
+            );
+            assert_eq!(
+                failed,
+                vec![NotesFailedPayload {
+                    meeting_id: id,
+                    reason: "failed".into(),
+                }]
+            );
+        }
+    }
+
+    #[test]
     fn after_stop_generates_notes_title_retention_and_markdown_file() {
         let dir = tempfile::tempdir().unwrap();
         let store = MeetingsStore::open(dir.path()).unwrap();
@@ -2008,6 +2392,286 @@ mod tests {
             .any(|l| l.kind == "decision" && l.from_notepad));
         assert!(snap.lines.iter().any(|l| l.kind == "action"));
         assert!(snap.lines.iter().any(|l| l.kind == "question"));
+    }
+
+    struct DeadlineGen {
+        block_title: bool,
+        block_context: bool,
+        good: FakeGen,
+    }
+
+    impl DeadlineGen {
+        fn wait_for_cancel(call: &crate::meeting_notes_runner::NotesCall) -> Result<String> {
+            let started = Instant::now();
+            while !call.cancel.load(Ordering::Acquire) && started.elapsed() < Duration::from_secs(2)
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(
+                call.cancel.load(Ordering::Acquire),
+                "watchdog never cancelled"
+            );
+            Err(anyhow!("synthetic cancelled operation"))
+        }
+    }
+
+    impl NotesGenerator for DeadlineGen {
+        fn generate(&mut self, prompt: &str) -> Result<String> {
+            self.good.generate(prompt)
+        }
+
+        fn call_timeout(&self) -> Duration {
+            Duration::from_millis(50)
+        }
+
+        fn context_window_with_deadline(
+            &mut self,
+            call: &crate::meeting_notes_runner::NotesCall,
+        ) -> Result<usize> {
+            if self.block_context {
+                Self::wait_for_cancel(call)?;
+            }
+            Ok(DEFAULT_LOCAL_NOTES_N_CTX)
+        }
+
+        fn generate_with_deadline(
+            &mut self,
+            prompt: &str,
+            call: &crate::meeting_notes_runner::NotesCall,
+        ) -> Result<String> {
+            if self.block_title == prompt.starts_with("Write a short title") {
+                Self::wait_for_cancel(call)
+            } else {
+                self.generate(prompt)
+            }
+        }
+    }
+
+    #[test]
+    fn notes_piece_or_cold_context_timeout_releases_job_and_allows_retry() {
+        for block_context in [false, true] {
+            let store_dir = tempfile::tempdir().unwrap();
+            let store = MeetingsStore::open(store_dir.path()).unwrap();
+            let (id, _, _) = seed_meeting_with_audio(&store, store_dir.path());
+            let pipeline = MeetingPipelineState::new();
+            let config = AfterStopConfig::default();
+            let started = Instant::now();
+            let outcome = run_after_stop_with_generator(
+                &store,
+                &pipeline,
+                id,
+                &config,
+                Ok(DeadlineGen {
+                    block_title: false,
+                    block_context,
+                    good: FakeGen::ok("Fixture Title"),
+                }),
+                |_| {},
+            )
+            .unwrap();
+            assert_eq!(
+                outcome,
+                AfterStopOutcome::Failed {
+                    reason: NotesFailReason::TimedOut,
+                }
+            );
+            assert!(started.elapsed() < Duration::from_millis(1050));
+            assert!(!pipeline.is_running(id));
+            assert!(store.notes(id).unwrap().is_empty());
+            let snapshot = build_meeting_notes_snapshot(&store, Some(&pipeline), id).unwrap();
+            assert_eq!(snapshot.state, "failed");
+            assert_eq!(snapshot.failure_reason.as_deref(), Some("timed_out"));
+
+            let retry = run_after_stop_with_generator(
+                &store,
+                &pipeline,
+                id,
+                &config,
+                Ok(FakeGen::ok("Fixture Retry")),
+                |_| {},
+            )
+            .unwrap();
+            assert!(matches!(retry, AfterStopOutcome::Ready { .. }));
+            assert!(!pipeline.is_running(id));
+        }
+    }
+
+    #[test]
+    fn title_timeout_keeps_notes_ready_with_the_default_title() {
+        let store_dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(store_dir.path()).unwrap();
+        let (id, _, _) = seed_meeting_with_audio(&store, store_dir.path());
+        let pipeline = MeetingPipelineState::new();
+        let expected = fallback_meeting_title(store.meeting(id).unwrap().started_at);
+        let mut ready = 0;
+        let started = Instant::now();
+        let outcome = run_after_stop_with_hooks(
+            &store,
+            &pipeline,
+            id,
+            &AfterStopConfig::default(),
+            Ok(DeadlineGen {
+                block_title: true,
+                block_context: false,
+                good: FakeGen::ok("Fixture Title"),
+            }),
+            |_| {},
+            |title, _| {
+                assert_eq!(title, expected);
+                ready += 1;
+            },
+            || Ok(0),
+        )
+        .unwrap();
+        assert!(matches!(outcome, AfterStopOutcome::Ready { title, .. } if title == expected));
+        assert!(started.elapsed() < Duration::from_millis(1050));
+        assert_eq!(ready, 1);
+        assert_eq!(store.meeting(id).unwrap().status, "notes_ready");
+    }
+
+    #[test]
+    fn failed_chunks_show_retry_and_silence_stays_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let pipeline = MeetingPipelineState::new();
+        let silence = store.start_meeting("Silent fixture", "fixture").unwrap();
+        let failed = store.start_meeting("Failed fixture", "fixture").unwrap();
+        store
+            .insert_segment(silence, 0, 1_000, MeetingChannel::Me, "")
+            .unwrap();
+        store
+            .insert_failed_segment(failed, 0, 1_000, MeetingChannel::Me)
+            .unwrap();
+        store
+            .insert_failed_segment(failed, 1_000, 2_000, MeetingChannel::Others)
+            .unwrap();
+        let discarded = store
+            .start_meeting("Discarded success fixture", "fixture")
+            .unwrap();
+        store
+            .insert_failed_segment(discarded, 0, 1_000, MeetingChannel::Me)
+            .unwrap();
+        store.record_discarded_successful_chunk(discarded).unwrap();
+        for id in [silence, failed, discarded] {
+            store.finalise(id, false).unwrap();
+        }
+        let run = |id| {
+            run_after_stop_with_generator::<FakeGen, _>(
+                &store,
+                &pipeline,
+                id,
+                &AfterStopConfig::default(),
+                Err(NotesFailReason::NoModel),
+                |_| {},
+            )
+            .unwrap()
+        };
+        assert_eq!(run(silence), AfterStopOutcome::Empty);
+        assert_eq!(run(discarded), AfterStopOutcome::Empty);
+        assert_eq!(
+            run(failed),
+            AfterStopOutcome::Failed {
+                reason: NotesFailReason::TranscriptionFailed,
+            }
+        );
+        let snapshot = build_meeting_notes_snapshot(&store, Some(&pipeline), failed).unwrap();
+        assert_eq!(snapshot.state, "failed");
+        assert_eq!(
+            snapshot.failure_reason.as_deref(),
+            Some("transcription_failed")
+        );
+        let reopened = build_meeting_notes_snapshot(&store, None, failed).unwrap();
+        assert_eq!(
+            reopened.failure_reason.as_deref(),
+            Some("transcription_failed")
+        );
+        assert!(!pipeline.is_running(failed));
+
+        store
+            .insert_segment(
+                failed,
+                2_000,
+                3_000,
+                MeetingChannel::Me,
+                "Recovered fixture.",
+            )
+            .unwrap();
+        let retry = run_after_stop_with_generator(
+            &store,
+            &pipeline,
+            failed,
+            &AfterStopConfig::default(),
+            Ok(FakeGen::ok("Fixture Retry")),
+            |_| {},
+        )
+        .unwrap();
+        assert!(matches!(retry, AfterStopOutcome::Ready { .. }));
+    }
+
+    #[test]
+    fn stages_log_only_metadata_even_when_the_model_sees_fixture_content() {
+        use crate::meeting_notes_runner::NOTES_STAGE_CAPTURE;
+        struct MarkedNotes(i64);
+        impl NotesGenerator for MarkedNotes {
+            fn generate(&mut self, prompt: &str) -> Result<String> {
+                assert!(prompt.contains("internal_fixture_marker"));
+                Ok(format!("SUMMARY: internal_fixture_marker [S{}]", self.0))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let pipeline = MeetingPipelineState::new();
+        let id = store
+            .start_meeting("Fixed fixture title", "fixture")
+            .unwrap();
+        let seg = store
+            .insert_segment(id, 0, 1_000, MeetingChannel::Me, "internal_fixture_marker")
+            .unwrap();
+        store.finalise(id, false).unwrap();
+
+        NOTES_STAGE_CAPTURE.with(|capture| *capture.borrow_mut() = Some(Vec::new()));
+        let result = run_after_stop_with_generator(
+            &store,
+            &pipeline,
+            id,
+            &AfterStopConfig::default(),
+            Ok(MarkedNotes(seg)),
+            |_| {},
+        );
+        let stages = NOTES_STAGE_CAPTURE.with(|capture| capture.borrow_mut().take().unwrap());
+        assert!(matches!(result.unwrap(), AfterStopOutcome::Ready { .. }));
+        assert!(store
+            .notes(id)
+            .unwrap()
+            .iter()
+            .any(|note| note.text.contains("internal_fixture_marker")));
+        for stage in [
+            "job_start",
+            "model_context_start",
+            "model_context_end",
+            "model_call_start",
+            "model_call_end",
+            "notes_saved",
+            "title_done",
+            "job_end_ready",
+        ] {
+            assert!(
+                stages
+                    .iter()
+                    .any(|line| line.contains(&format!("stage={stage} "))),
+                "{stage}"
+            );
+        }
+        let prefix = format!("meeting_id={id} stage=");
+        for line in stages {
+            assert!(!line.contains("internal_fixture_marker"));
+            let (_, millis) = line
+                .strip_prefix(&prefix)
+                .unwrap()
+                .split_once(" elapsed_ms=")
+                .unwrap();
+            assert!(millis.parse::<u128>().is_ok());
+        }
     }
 
     #[test]

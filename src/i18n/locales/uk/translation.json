@@ -903,6 +903,8 @@
       "appleOff": "Без постобробки: Apple AI вимкнено",
       "tooLong": "Занадто довго, вставлено як є",
       "stoppedEarly": "Вставлено як є",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Модель не завантажилась, вставлено як є",
       "fallbackNeedsYou": "Без постобробки",
       "fallbackThisTake": "Вставлено як є"
@@ -916,6 +918,8 @@
       "appleOff": "Постобробку вимкнено: Apple Intelligence недоступний на цьому Mac.",
       "tooLong": "Постобробка цього разу не виконалась: текст задовгий для локальної моделі.",
       "stoppedEarly": "Постобробка цього разу не виконалась: локальна модель зупинилась завчасно.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Постобробка цього разу не виконалась: локальна модель не завантажилась."
     },
     "announce": "{{sentence}} Вставлено як є.",
@@ -1097,6 +1101,7 @@
       "notesSoFarPending": "Нотатки з'являться за кілька хвилин.",
       "nothingLeftOut": "Нічого не пропущено.",
       "nothingWasSaid": "Нічого не було сказано, тому нотаток немає.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice закрилося під час створення нотаток.",
       "reasonNoModel": "Модель очищення не завантажено. Завантажте її в розділі Моделі.",
       "reasonUnavailable": "Нотатки ще недоступні на цій системі.",

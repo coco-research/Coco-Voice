@@ -1,6 +1,6 @@
 [package]
 name = "coco-voice"
-version = "0.26.0"
+version = "0.26.1"
 description = "Coco Voice"
 authors = ["cjpais", "Coco Research"]
 edition = "2021"
@@ -26,6 +26,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [[example]]
 name = "meeting-ask"
 path = "examples/meeting-ask.rs"
+required-features = ["meetings"]
+
+[[example]]
+name = "notes_eval"
+path = "examples/notes_eval.rs"
 required-features = ["meetings"]
 
 [build-dependencies]
@@ -143,6 +148,7 @@ transcribe-cpp = { version = "0.1.2", default-features = false, features = [
 transcribe-cpp = { version = "0.1.2", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "=3.7.0"
 tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.1" }
 transcribe-cpp = { version = "0.1.2", default-features = false, features = ["metal"] }
 # On-device cleanup. Windows statically double-links ggml; Linux packaging breaks.

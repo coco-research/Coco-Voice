@@ -87,7 +87,7 @@ pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
 
 use crate::audio_toolkit::audio::AppendWav;
 
-/// Eight migrations. `rusqlite_migration` stores them as `user_version` 8.
+/// Nine migrations. `rusqlite_migration` stores them as `user_version` 9.
 /// A newer meetings.db is refused (`DatabaseTooFarAhead`); dictation is a
 /// different file and is unaffected. The first public meetings binary has to
 /// carry every migration already on disk; a later meetings migration takes the
@@ -503,10 +503,18 @@ static MIGRATIONS: &[M] = &[
               AND status NOT IN ('recording', 'processing');
         END;",
     ),
+    M::up(
+        "ALTER TABLE meetings ADD COLUMN transcription_state INTEGER NOT NULL DEFAULT 0;",
+    ),
 ];
 
 pub const MAX_FOLDER_OR_TEMPLATE_NAME_CHARS: usize = 60;
 const BACKUP_RETENTION_DAYS: u64 = 14;
+// Unset means this store has observed no outcome. A success always wins over failures.
+const TRANSCRIPTION_FAILED: i64 = 1;
+const TRANSCRIPTION_SUCCEEDED: i64 = 2;
+const RECORD_TRANSCRIPTION_OUTCOME: &str =
+    "UPDATE meetings SET transcription_state = ?1 WHERE id = ?2 AND transcription_state < ?1";
 
 fn is_migration_backup_name(base_name: &str, name: &str) -> bool {
     name.starts_with(&format!("{base_name}.pre-v")) && name.ends_with(".bak")
@@ -731,6 +739,42 @@ impl MeetingsStore {
         channel: MeetingChannel,
         text: &str,
     ) -> Result<i64> {
+        self.insert_chunk(
+            meeting_id,
+            start_ms,
+            end_ms,
+            channel,
+            text,
+            TRANSCRIPTION_SUCCEEDED,
+        )
+    }
+
+    pub(crate) fn insert_failed_segment(
+        &self,
+        meeting_id: i64,
+        start_ms: i64,
+        end_ms: i64,
+        channel: MeetingChannel,
+    ) -> Result<i64> {
+        self.insert_chunk(
+            meeting_id,
+            start_ms,
+            end_ms,
+            channel,
+            "",
+            TRANSCRIPTION_FAILED,
+        )
+    }
+
+    fn insert_chunk(
+        &self,
+        meeting_id: i64,
+        start_ms: i64,
+        end_ms: i64,
+        channel: MeetingChannel,
+        text: &str,
+        transcription_outcome: i64,
+    ) -> Result<i64> {
         let mut conn = self.connection()?;
         let tx = conn.transaction()?;
         tx.execute(
@@ -739,8 +783,29 @@ impl MeetingsStore {
             params![meeting_id, start_ms, end_ms, channel.as_str(), text],
         )?;
         let id = tx.last_insert_rowid();
+        tx.execute(
+            RECORD_TRANSCRIPTION_OUTCOME,
+            [transcription_outcome, meeting_id],
+        )?;
         tx.commit()?;
         Ok(id)
+    }
+
+    pub(crate) fn record_discarded_successful_chunk(&self, meeting_id: i64) -> Result<()> {
+        self.connection()?.execute(
+            RECORD_TRANSCRIPTION_OUTCOME,
+            [TRANSCRIPTION_SUCCEEDED, meeting_id],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn all_chunks_failed(&self, meeting_id: i64) -> Result<bool> {
+        let conn = self.connection()?;
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM meetings WHERE id = ?1 AND transcription_state = ?2)",
+            [meeting_id, TRANSCRIPTION_FAILED],
+            |row| row.get(0),
+        )?)
     }
 
     /// Remove transcript rows by ID without touching audio files on disk (used when
@@ -2012,7 +2077,7 @@ mod tests {
         let mv_after: i32 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(mv_after, 8);
+        assert_eq!(mv_after as usize, MIGRATIONS.len());
         assert_eq!(store.meeting(1).unwrap().title, "0.11.0 Sync");
         assert_eq!(store.segments(1).unwrap().len(), 1);
         assert_eq!(store.notes(1).unwrap().len(), 1);
@@ -2075,7 +2140,7 @@ mod tests {
         let meetings_version: i32 = meetings
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(meetings_version, 8);
+        assert_eq!(meetings_version as usize, MIGRATIONS.len());
         let mode: String = meetings
             .pragma_query_value(None, "journal_mode", |row| row.get(0))
             .unwrap();
@@ -2261,7 +2326,7 @@ mod tests {
         let version: i32 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version as usize, MIGRATIONS.len());
         let row = store.meeting(1).unwrap();
         assert_eq!(row.title, "Old");
     }
@@ -2422,7 +2487,8 @@ mod tests {
         let path = meetings_dir.join("meetings.db");
         {
             let conn = Connection::open(&path).unwrap();
-            conn.pragma_update(None, "user_version", 9).unwrap();
+            conn.pragma_update(None, "user_version", (MIGRATIONS.len() + 1) as i64)
+                .unwrap();
         }
 
         let result = MeetingsStore::open(dir.path());
@@ -2614,7 +2680,7 @@ mod tests {
         let v_after: i32 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(v_after, 8);
+        assert_eq!(v_after as usize, MIGRATIONS.len());
         assert!(
             !store.system_audio_silent(1).unwrap(),
             "upgraded meeting must default system_audio_silent to false"
@@ -2813,7 +2879,7 @@ mod tests {
         }
 
         let store = MeetingsStore::open(dir.path()).unwrap();
-        let bak_path = meetings_dir.join("meetings.db.pre-v8.bak");
+        let bak_path = meetings_dir.join(format!("meetings.db.pre-v{}.bak", MIGRATIONS.len()));
         assert!(
             bak_path.is_file(),
             "pre-migration backup must exist beside meetings.db"
@@ -2879,6 +2945,156 @@ mod tests {
                 (3, 1, 1_700_003_600_000),
             ]
         );
+    }
+
+    #[test]
+    fn migration_9_keeps_v8_rows_writes_verified_backup_and_aborts_if_backup_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let meetings_dir = dir.path().join("meetings");
+        fs::create_dir_all(&meetings_dir).unwrap();
+        let db_path = meetings_dir.join("meetings.db");
+        {
+            let mut conn = Connection::open(&db_path).unwrap();
+            Migrations::new(MIGRATIONS[..8].to_vec())
+                .to_latest(&mut conn)
+                .unwrap();
+            conn.execute_batch(
+                "INSERT INTO meetings (id, started_at, ended_at, title, status, model_id)
+                 VALUES (1, 1700000100, 1700001000, 'Finished fixture', 'notes_ready', 'parakeet'),
+                        (2, 1700002000, NULL, 'Live fixture', 'recording', 'parakeet');
+                 INSERT INTO meeting_segments (id, meeting_id, start_ms, end_ms, channel, text)
+                 VALUES (10, 1, 0, 1000, 'me', 'Fixture speech'),
+                        (11, 2, 0, 2000, 'others', '');",
+            )
+            .unwrap();
+        }
+
+        let version = |conn: &Connection| {
+            conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        let rows = |conn: &Connection, sql: &str, columns: usize| {
+            conn.prepare(sql)
+                .unwrap()
+                .query_map([], |row| {
+                    (0..columns)
+                        .map(|index| row.get::<_, rusqlite::types::Value>(index))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        let fixture_rows = |conn: &Connection| {
+            (
+                rows(conn, "SELECT id, started_at, ended_at, title, status, model_id, saved, rev, updated_at FROM meetings ORDER BY id", 9),
+                rows(conn, "SELECT id, meeting_id, start_ms, end_ms, channel, text FROM meeting_segments ORDER BY id", 6),
+            )
+        };
+        let original = Connection::open(&db_path).unwrap();
+        let expected = fixture_rows(&original);
+        assert_eq!((expected.0.len(), expected.1.len()), (2, 2));
+        drop(original);
+
+        let bak_path = meetings_dir.join("meetings.db.pre-v9.bak");
+        // A nonregular backup target is refused even under a privileged test runner.
+        fs::create_dir(&bak_path).unwrap();
+        let err = MeetingsStore::open(dir.path())
+            .err()
+            .expect("a blocked backup must abort migration 9");
+        assert!(err
+            .to_string()
+            .contains("existing backup path is not a regular file"));
+        let original = Connection::open(&db_path).unwrap();
+        assert_eq!(version(&original), 8);
+        assert!(original
+            .prepare("SELECT transcription_state FROM meetings")
+            .is_err());
+        assert_eq!(fixture_rows(&original), expected);
+        drop(original);
+        fs::rename(&bak_path, meetings_dir.join("blocked-fixture-backup")).unwrap();
+
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let upgraded = store.connection().unwrap();
+        assert_eq!(version(&upgraded), 9);
+        assert_eq!(fixture_rows(&upgraded), expected);
+        for id in [1, 2] {
+            let state: i64 = upgraded
+                .query_row(
+                    "SELECT transcription_state FROM meetings WHERE id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(state, 0);
+            assert!(!store.all_chunks_failed(id).unwrap());
+        }
+
+        assert!(bak_path.is_file());
+        let backup =
+            Connection::open_with_flags(&bak_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
+        let integrity: String = backup
+            .pragma_query_value(None, "integrity_check", |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        assert_eq!(version(&backup), 8);
+        assert_eq!(fixture_rows(&backup), expected);
+    }
+
+    #[test]
+    fn migration_9_transcription_success_wins_and_failed_update_rolls_back_segment() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let fail_then_success = store.start_meeting("Failure first", "parakeet").unwrap();
+        let success_then_fail = store.start_meeting("Success first", "parakeet").unwrap();
+        let failed_only = store.start_meeting("Failure only", "parakeet").unwrap();
+        let fail =
+            |id, start| store.insert_failed_segment(id, start, start + 1000, MeetingChannel::Me);
+        let succeed = |id, start| {
+            store.insert_segment(
+                id,
+                start,
+                start + 1000,
+                MeetingChannel::Me,
+                "Fixture speech",
+            )
+        };
+        let conn = store.connection().unwrap();
+        let state = |id: i64| -> i64 {
+            conn.query_row(
+                "SELECT transcription_state FROM meetings WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+
+        fail(fail_then_success, 0).unwrap();
+        assert_eq!(state(fail_then_success), 1);
+        succeed(fail_then_success, 1000).unwrap();
+        assert_eq!(state(fail_then_success), 2);
+        assert!(!store.all_chunks_failed(fail_then_success).unwrap());
+
+        succeed(success_then_fail, 0).unwrap();
+        fail(success_then_fail, 1000).unwrap();
+        assert_eq!(state(success_then_fail), 2);
+        assert!(!store.all_chunks_failed(success_then_fail).unwrap());
+
+        fail(failed_only, 0).unwrap();
+        assert_eq!(state(failed_only), 1);
+        assert!(store.all_chunks_failed(failed_only).unwrap());
+        let before = store.segments(failed_only).unwrap();
+        assert_eq!(before.len(), 1);
+        conn.execute_batch(
+            "CREATE TRIGGER reject_transcription_update BEFORE UPDATE OF transcription_state ON meetings
+             BEGIN SELECT RAISE(ABORT, 'fixture outcome update refused'); END;",
+        )
+        .unwrap();
+        let err = succeed(failed_only, 1000).unwrap_err();
+        assert!(err.to_string().contains("fixture outcome update refused"));
+        assert_eq!(state(failed_only), 1);
+        assert_eq!(store.segments(failed_only).unwrap(), before);
     }
 
     #[test]
@@ -3057,6 +3273,8 @@ mod tests {
         let mdir = dir.path().join("meetings");
         fs::create_dir_all(&mdir).unwrap();
         let db_path = mdir.join("meetings.db");
+        let target_version = MIGRATIONS.len();
+        let backup_name = format!("meetings.db.pre-v{target_version}.bak");
         {
             let mut conn = Connection::open(&db_path).unwrap();
             Migrations::new(MIGRATIONS[..7].to_vec())
@@ -3070,8 +3288,8 @@ mod tests {
             .unwrap();
 
             // F2 step-by-step 0600 check: precreated empty tmp -> vacuum+sync tmp -> hard-linked final .bak.
-            let step_tmp = mdir.join(".meetings.db.pre-v8.step.bak.tmp");
-            let step_dest = mdir.join("meetings.db.pre-v8.bak");
+            let step_tmp = mdir.join(format!(".meetings.db.pre-v{target_version}.step.bak.tmp"));
+            let step_dest = mdir.join(&backup_name);
             let tmp_f = MeetingsStore::precreate_backup_tmp(&step_tmp).unwrap();
             #[cfg(unix)]
             {
@@ -3115,8 +3333,10 @@ mod tests {
             }
         }
 
-        // Seed stale .bak.tmp, 15d-old .bak (removed), 13d-old .bak (kept), and a pre-v8.bak to replace.
-        let stale_tmp = mdir.join(".meetings.db.pre-v8.99999.0.bak.tmp");
+        // Seed a stale .bak.tmp, an expired backup, a recent backup, and the backup to replace.
+        let stale_tmp = mdir.join(format!(
+            ".meetings.db.pre-v{target_version}.99999.0.bak.tmp"
+        ));
         fs::write(&stale_tmp, b"partial-crash").unwrap();
         fs::OpenOptions::new()
             .write(true)
@@ -3142,21 +3362,21 @@ mod tests {
             .set_modified(now - Duration::from_secs(13 * 86_400))
             .unwrap();
 
-        let pre_v8_bak = mdir.join("meetings.db.pre-v8.bak");
+        let migration_backup = mdir.join(&backup_name);
         fs::OpenOptions::new()
             .write(true)
-            .open(&pre_v8_bak)
+            .open(&migration_backup)
             .unwrap()
             .set_modified(now - Duration::from_secs(86_400))
             .unwrap();
-        let mtime_before = fs::symlink_metadata(&pre_v8_bak)
+        let mtime_before = fs::symlink_metadata(&migration_backup)
             .unwrap()
             .modified()
             .unwrap();
         #[cfg(unix)]
         let ino_before = {
             use std::os::unix::fs::MetadataExt;
-            fs::symlink_metadata(&pre_v8_bak).unwrap().ino()
+            fs::symlink_metadata(&migration_backup).unwrap().ino()
         };
 
         let _store = MeetingsStore::open(dir.path()).unwrap();
@@ -3172,10 +3392,10 @@ mod tests {
             fresh_13d.is_file(),
             "13-day-old .bak must be kept at startup"
         );
-        let replaced = fs::symlink_metadata(&pre_v8_bak).unwrap();
+        let replaced = fs::symlink_metadata(&migration_backup).unwrap();
         assert!(
             replaced.modified().unwrap() > mtime_before,
-            "pre-v8.bak must have a fresh mtime"
+            "{backup_name} must have a fresh mtime"
         );
         #[cfg(unix)]
         {
@@ -3183,7 +3403,7 @@ mod tests {
             assert_ne!(
                 replaced.ino(),
                 ino_before,
-                "pre-v8.bak must be replaced rather than rewritten in place"
+                "{backup_name} must be replaced rather than rewritten in place"
             );
             assert_eq!(replaced.permissions().mode() & 0o777, 0o600);
         }
@@ -3191,6 +3411,12 @@ mod tests {
 
     #[test]
     fn condition1_live_recording_segment_inserts_succeed_fast_and_markdown_file_is_ignored() {
+        assert!(
+            !format!("{:?}", MIGRATIONS[8])
+                .to_ascii_uppercase()
+                .contains("CREATE TRIGGER"),
+            "migration 9 gained a trigger; the condition1 baseline would mis-measure migration 8"
+        );
         let n_inserts = 200usize;
         let run_bench = |store: &MeetingsStore, live_id: i64| -> (Duration, f64) {
             // Warm WAL/page cache with one segment, then measure 200 recording inserts.
@@ -3219,14 +3445,20 @@ mod tests {
             (elapsed, us)
         };
 
-        // 1. v7 baseline (no Migration 8 triggers):
+        // Include migration 9 for segment writes while excluding migration 8's triggers.
         let v7_dir = tempfile::tempdir().unwrap();
         let v7_db = v7_dir.path().join("meetings.db");
         {
             let mut conn = Connection::open(&v7_db).unwrap();
-            Migrations::new(MIGRATIONS[..7].to_vec())
-                .to_latest(&mut conn)
-                .unwrap();
+            Migrations::new(
+                MIGRATIONS[..7]
+                    .iter()
+                    .cloned()
+                    .chain(std::iter::once(MIGRATIONS[8].clone()))
+                    .collect(),
+            )
+            .to_latest(&mut conn)
+            .unwrap();
             let _: String = conn
                 .pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))
                 .unwrap();
