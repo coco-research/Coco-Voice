@@ -904,6 +904,7 @@
       "tooLong": "ארוך מדי, הודבק כפי שהוא",
       "stoppedEarly": "הודבק כפי שהוא",
       "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "המודל לא נטען, הודבק כפי שהוא",
       "fallbackNeedsYou": "ללא עריכה",
       "fallbackThisTake": "הודבק כפי שהוא"
@@ -918,6 +919,7 @@
       "tooLong": "העיבוד המשלים לא רץ הפעם: הטקסט היה ארוך מדי עבור המודל המקומי.",
       "stoppedEarly": "העיבוד המשלים לא רץ הפעם: המודל המקומי נעצר מוקדם.",
       "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "העיבוד המשלים לא רץ הפעם: המודל המקומי לא נטען."
     },
     "announce": "{{sentence}} הטקסט הודבק כפי שהוא.",
@@ -1099,6 +1101,7 @@
       "notesSoFarPending": "הערות מופיעות אחרי כמה דקות.",
       "nothingLeftOut": "שום דבר לא נשמט.",
       "nothingWasSaid": "לא נאמר דבר, ולכן אין הערות.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice נסגר בזמן יצירת ההערות.",
       "reasonNoModel": "לא הורד מודל ניקוי. הורד אחד במודלים.",
       "reasonUnavailable": "הערות עדיין אינן זמינות במערכת זו.",

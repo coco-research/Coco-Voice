@@ -435,8 +435,12 @@ static APPLE_CLEANUP_SLOT: Lazy<Arc<tokio::sync::Semaphore>> =
 fn spawn_apple_cleanup<T: Send + 'static>(
     slot: &Arc<tokio::sync::Semaphore>,
     work: impl FnOnce() -> T + Send + 'static,
+    on_busy: impl FnOnce(CleanupStatus),
 ) -> Option<tauri::async_runtime::JoinHandle<T>> {
-    let permit = Arc::clone(slot).try_acquire_owned().ok()?;
+    let Ok(permit) = Arc::clone(slot).try_acquire_owned() else {
+        on_busy(CleanupStatus::busy());
+        return None;
+    };
     Some(tauri::async_runtime::spawn_blocking(move || {
         // A timed-out caller detaches the worker; only the worker releases this permit.
         let _permit = permit;
@@ -960,13 +964,20 @@ async fn post_process_transcription_inner(
                 *used_local_stock_prompt = provider_stock_prompt;
 
                 let token_limit = model.trim().parse::<i32>().unwrap_or(0);
-                let Some(work) = spawn_apple_cleanup(&APPLE_CLEANUP_SLOT, move || {
-                    apple_intelligence::process_text_with_system_prompt(
-                        &system_prompt,
-                        &user_content,
-                        token_limit,
-                    )
-                }) else {
+                let Some(work) = spawn_apple_cleanup(
+                    &APPLE_CLEANUP_SLOT,
+                    move || {
+                        apple_intelligence::process_text_with_system_prompt(
+                            &system_prompt,
+                            &user_content,
+                            token_limit,
+                        )
+                    },
+                    |status| {
+                        let _ = status.emit(app);
+                        *status_emitted = true;
+                    },
+                ) else {
                     debug!("Apple Intelligence cleanup is still running; pasting the raw text");
                     return None;
                 };
@@ -2649,21 +2660,46 @@ mod tests {
 
     #[test]
     fn blocked_apple_cleanup_rejects_the_next_call_until_the_worker_returns() {
+        use crate::cleanup_resolver::{CleanupStatus, CleanupStatusReason};
+
+        let raw = "The blue folder is ready.";
         let slot = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
         let (release, blocked) = std::sync::mpsc::channel();
         tauri::async_runtime::block_on(async {
-            let first = super::spawn_apple_cleanup(&slot, move || {
-                blocked
-                    .recv_timeout(std::time::Duration::from_secs(2))
-                    .unwrap();
-            })
+            let first = super::spawn_apple_cleanup(
+                &slot,
+                move || {
+                    blocked
+                        .recv_timeout(std::time::Duration::from_secs(2))
+                        .unwrap();
+                },
+                |_| panic!("the first call should have the slot"),
+            )
             .unwrap();
-            assert!(
-                super::spawn_apple_cleanup(&slot, || panic!("a second call started")).is_none()
+            let mut status = None;
+            let second = super::spawn_apple_cleanup(
+                &slot,
+                || panic!("a second call started"),
+                |reason| status = Some(reason),
+            );
+            let model_out = match second {
+                Some(work) => Some(work.await.unwrap()),
+                None => None,
+            };
+            let (pasted, processed) =
+                super::apply_post_process_cleanup_core_with_policy(raw, true, true, |_| model_out);
+            assert_eq!(pasted, raw);
+            assert_eq!(processed, None);
+            assert_eq!(
+                status,
+                Some(CleanupStatus {
+                    reason: CleanupStatusReason::Busy,
+                    needs_action: false,
+                }),
             );
             release.send(()).unwrap();
             first.await.unwrap();
-            super::spawn_apple_cleanup(&slot, || ())
+            super::spawn_apple_cleanup(&slot, || (), |_| panic!("the slot was not released"))
                 .unwrap()
                 .await
                 .unwrap();

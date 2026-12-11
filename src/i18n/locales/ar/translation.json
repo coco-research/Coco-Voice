@@ -904,6 +904,7 @@
       "tooLong": "النص طويل جدًا، تم اللصق كما هو",
       "stoppedEarly": "تم اللصق كما هو",
       "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "تعذر تحميل النموذج، تم اللصق كما هو",
       "fallbackNeedsYou": "لم يتم التحسين",
       "fallbackThisTake": "تم اللصق كما هو"
@@ -918,6 +919,7 @@
       "tooLong": "لم تعمل المعالجة اللاحقة هذه المرة: النص طويل جدًا بالنسبة للنموذج المحلي.",
       "stoppedEarly": "لم تعمل المعالجة اللاحقة هذه المرة: توقف النموذج المحلي مبكرًا.",
       "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "لم تعمل المعالجة اللاحقة هذه المرة: تعذر تحميل النموذج المحلي."
     },
     "announce": "{{sentence}} تم اللصق كما هو.",
@@ -1099,6 +1101,7 @@
       "notesSoFarPending": "تظهر الملاحظات بعد بضع دقائق.",
       "nothingLeftOut": "لم يُغفل شيء.",
       "nothingWasSaid": "لم يُقل شيء، لذا لا توجد ملاحظات.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "أُغلق Coco Voice أثناء إنشاء الملاحظات.",
       "reasonNoModel": "لم يتم تنزيل أي نموذج تنقيح. نزّل واحداً من النماذج.",
       "reasonUnavailable": "الملاحظات غير متاحة على هذا النظام بعد.",
