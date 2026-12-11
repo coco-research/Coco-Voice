@@ -27,11 +27,18 @@ use llama_cpp_2::sampling::LlamaSampler;
 use log::{debug, warn};
 use tokio::sync::mpsc;
 
+/// Why a local LLM run returned no usable text. Callers match the variant
+/// (for example with `anyhow::Error::downcast_ref`), never the message.
 #[derive(Debug, PartialEq)]
-pub(crate) enum LocalLlmError {
+pub enum LocalLlmError {
+    /// The prompt did not fit the context budget, so nothing was generated.
     OverBudget,
+    /// Generation stopped (token cap, full context or receiver gone) before an
+    /// end-of-sequence token, so the text is partial.
     StoppedEarly,
+    /// The run was cancelled before it finished.
     Cancelled,
+    /// Any other model or runtime failure.
     Other(String),
 }
 
@@ -51,6 +58,8 @@ impl std::fmt::Display for LocalLlmError {
         }
     }
 }
+
+impl std::error::Error for LocalLlmError {}
 
 /// Context window used for local post-processing. A prompt that does not fit
 /// in `N_CTX - max_tokens` is refused so the raw transcript is pasted.
@@ -326,22 +335,30 @@ fn stop_outcome(saw_eos: bool, cancelled: bool) -> Result<(), LocalLlmError> {
 /// an empty think block the model treats as already finished, so it answers directly.
 const NO_THINK_TAIL: &str = "<think>\n\n</think>\n\n";
 
-/// Deterministic anti-loop penalty parameters scoped exclusively to the MiniCPM5 family.
-/// Qwen3 and Plain models stay strictly on pure greedy sampling.
-const MINICPM5_REPEAT_PENALTY_LAST_N: i32 = 64;
-const MINICPM5_REPEAT_PENALTY: f32 = 1.10;
+const GRANITE42_NO_THINK_TAIL: &str = "<think></think>";
+const GEMMA4_TURN_END: &str = "<turn|>";
+
+/// Deterministic anti-loop penalty parameters for MiniCPM5 and Granite 4.2.
+const REPEAT_PENALTY_LAST_N: i32 = 64;
+const REPEAT_PENALTY: f32 = 1.10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LocalLlmFamily {
     Qwen3,
     Qwen3Instruct,
     MiniCpm5,
+    Granite42,
+    Mistral3,
+    Gemma4,
     Plain,
 }
 
 impl LocalLlmFamily {
     fn strips_think_blocks(self) -> bool {
-        matches!(self, Self::Qwen3 | Self::Qwen3Instruct | Self::MiniCpm5)
+        matches!(
+            self,
+            Self::Qwen3 | Self::Qwen3Instruct | Self::MiniCpm5 | Self::Granite42
+        )
     }
 }
 
@@ -414,21 +431,29 @@ fn detect_family(
     } else if is_minicpm5(architecture, model_name, file_name) {
         LocalLlmFamily::MiniCpm5
     } else {
-        LocalLlmFamily::Plain
+        match architecture {
+            Some("granite") => LocalLlmFamily::Granite42,
+            Some("mistral3") => LocalLlmFamily::Mistral3,
+            Some("gemma4") => LocalLlmFamily::Gemma4,
+            _ => LocalLlmFamily::Plain,
+        }
     }
 }
 
-/// Scope anti-loop repetition penalties strictly to the MiniCPM5 family.
-/// Qwen3 (both hybrid-thinking and Instruct-2507) and Plain models keep the stock greedy-only sampler.
+/// Only MiniCPM5 and Granite 4.2 use the anti-loop repetition penalty.
 fn sampler_config_for_family(family: LocalLlmFamily) -> SamplerConfig {
     match family {
-        LocalLlmFamily::MiniCpm5 => SamplerConfig::RepeatPenaltyThenGreedy {
-            last_n: MINICPM5_REPEAT_PENALTY_LAST_N,
-            repeat_penalty: MINICPM5_REPEAT_PENALTY,
-        },
-        LocalLlmFamily::Qwen3 | LocalLlmFamily::Qwen3Instruct | LocalLlmFamily::Plain => {
-            SamplerConfig::GreedyOnly
+        LocalLlmFamily::MiniCpm5 | LocalLlmFamily::Granite42 => {
+            SamplerConfig::RepeatPenaltyThenGreedy {
+                last_n: REPEAT_PENALTY_LAST_N,
+                repeat_penalty: REPEAT_PENALTY,
+            }
         }
+        LocalLlmFamily::Qwen3
+        | LocalLlmFamily::Qwen3Instruct
+        | LocalLlmFamily::Mistral3
+        | LocalLlmFamily::Gemma4
+        | LocalLlmFamily::Plain => SamplerConfig::GreedyOnly,
     }
 }
 
@@ -485,6 +510,35 @@ fn chat_template_parts_for_family(
                 .replace("<tool_sep>", "< tool_sep>"),
             format!("<|im_end|>\n<|im_start|>assistant\n{NO_THINK_TAIL}"),
         ),
+        LocalLlmFamily::Granite42 => (
+            format!("<|im_start|>system\n{system_prompt}<|im_end|>\n<|im_start|>user\n"),
+            user_content
+                .replace("<|", "< |")
+                .replace("<think>", "< think>")
+                .replace("</think>", "< /think>"),
+            format!("<|im_end|>\n<|im_start|>assistant\n{GRANITE42_NO_THINK_TAIL}"),
+        ),
+        LocalLlmFamily::Mistral3 => (
+            format!("[SYSTEM_PROMPT]{system_prompt}[/SYSTEM_PROMPT][INST]"),
+            user_content
+                .replace("[INST]", "[ INST]")
+                .replace("[/INST]", "[ /INST]")
+                .replace("[SYSTEM_PROMPT]", "[ SYSTEM_PROMPT]")
+                .replace("[/SYSTEM_PROMPT]", "[ /SYSTEM_PROMPT]"),
+            "[/INST]".to_string(),
+        ),
+        LocalLlmFamily::Gemma4 => (
+            format!("<|turn>system\n{system_prompt}<turn|>\n<|turn>user\n"),
+            user_content
+                .replace("<|turn>", "< |turn>")
+                .replace("<turn|>", "< turn|>")
+                .replace("<|channel>", "< |channel>")
+                .replace("<channel|>", "< channel|>")
+                .replace("<|think|>", "< |think|>")
+                .replace("<bos>", "< bos>")
+                .replace("<eos>", "< eos>"),
+            "<turn|>\n<|turn>model\n".to_string(),
+        ),
         LocalLlmFamily::Qwen3Instruct | LocalLlmFamily::Plain => (
             format!("<|im_start|>system\n{system_prompt}\n<|im_end|>\n<|im_start|>user\n"),
             user_content.replace("<|", "< |"),
@@ -514,27 +568,44 @@ fn tokenize_prompt_parts<T>(
 /// `<think>` (reasoning cut off by the token limit) drops the rest; a stray
 /// `</think>` (the opening tag was part of the prompt) drops everything before it.
 pub(crate) fn strip_think_blocks(text: &str) -> String {
-    if !text.contains("<think>") && !text.contains("</think>") {
+    strip_delimited_blocks(text, "<think>", "</think>")
+}
+
+fn strip_gemma4_channels(text: &str) -> String {
+    strip_delimited_blocks(text, "<|channel>", "<channel|>")
+}
+
+fn stop_gemma4_turn(text: &mut String) -> bool {
+    if let Some(end) = text.find(GEMMA4_TURN_END) {
+        text.truncate(end);
+        true
+    } else {
+        false
+    }
+}
+
+fn strip_delimited_blocks(text: &str, open_tag: &str, close_tag: &str) -> String {
+    if !text.contains(open_tag) && !text.contains(close_tag) {
         return text.to_string();
     }
     let mut rest = text;
     let mut out = String::with_capacity(text.len());
-    while let Some(open) = rest.find("<think>") {
+    while let Some(open) = rest.find(open_tag) {
         // A close tag before the next open tag has no matching open.
-        if let Some(close) = rest[..open].find("</think>") {
+        if let Some(close) = rest[..open].find(close_tag) {
             out.clear();
-            rest = &rest[close + "</think>".len()..];
+            rest = &rest[close + close_tag.len()..];
             continue;
         }
         out.push_str(&rest[..open]);
-        match rest[open..].find("</think>") {
-            Some(close) => rest = &rest[open + close + "</think>".len()..],
+        match rest[open..].find(close_tag) {
+            Some(close) => rest = &rest[open + close + close_tag.len()..],
             None => return out.trim().to_string(),
         }
     }
-    if let Some(close) = rest.find("</think>") {
+    if let Some(close) = rest.find(close_tag) {
         out.clear();
-        rest = &rest[close + "</think>".len()..];
+        rest = &rest[close + close_tag.len()..];
     }
     out.push_str(rest);
     out.trim().to_string()
@@ -710,7 +781,15 @@ fn generate_with_model(
         .file_name()
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
-    let family = detect_family(architecture.as_deref(), model_name.as_deref(), &file_name);
+    let mut family = detect_family(architecture.as_deref(), model_name.as_deref(), &file_name);
+    if family == LocalLlmFamily::Granite42
+        && model
+            .meta_val_str("tokenizer.chat_template")
+            .is_ok_and(|template| template.contains("<|start_of_role|>"))
+    {
+        // Older Granite uses a different template and stays on the existing fallback.
+        family = LocalLlmFamily::Plain;
+    }
     let (prefix, transcript, suffix) =
         chat_template_parts_for_family(family, system_prompt, user_content);
     let (prefix_tokens, transcript_tokens, suffix_tokens) = tokenize_prompt_parts(
@@ -767,7 +846,28 @@ fn generate_with_model(
     let mut decoder = encoding_rs::UTF_8.new_decoder();
 
     let mut sampler = build_sampler(family, vocab.n_tokens());
-    let mut stream = token_tx.as_ref();
+    let gemma = family == LocalLlmFamily::Gemma4;
+    // Buffer these new thinking formats until their reasoning has been stripped.
+    let buffer_preview = matches!(family, LocalLlmFamily::Granite42 | LocalLlmFamily::Gemma4);
+    let mut stream = if buffer_preview {
+        None
+    } else {
+        token_tx.as_ref()
+    };
+    let gemma_stop_token = if gemma {
+        let tokens = vocab.tokenize(GEMMA4_TURN_END.as_bytes(), false, true);
+        match tokens.as_slice() {
+            [token]
+                if vocab.token_to_piece(*token, true, None).as_slice()
+                    == GEMMA4_TURN_END.as_bytes() =>
+            {
+                Some(*token)
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
 
     while tokens_generated < max_gen && n_past < actual_n_ctx as i32 - 1 {
         if cancelled() {
@@ -776,12 +876,12 @@ fn generate_with_model(
 
         let new_token = sampler.sample(&ctx, -1);
 
-        if vocab.is_eog(new_token) {
+        if vocab.is_eog(new_token) || gemma_stop_token == Some(new_token) {
             saw_eos = true;
             break;
         }
 
-        let piece = vocab.token_to_piece(new_token, false, None);
+        let piece = vocab.token_to_piece(new_token, gemma, None);
         let token_str = decode_piece(&mut decoder, &piece)?;
 
         tokens_generated += 1;
@@ -792,6 +892,10 @@ fn generate_with_model(
         }
         if !token_str.is_empty() {
             generated.push_str(&token_str);
+            if gemma && token_str.contains('>') && stop_gemma4_turn(&mut generated) {
+                saw_eos = true;
+                break;
+            }
             // Never block under the model mutex: full channel stops streaming, closed stops generating.
             if let Some(tx) = stream {
                 match tx.try_send(token_str) {
@@ -843,12 +947,17 @@ fn generate_with_model(
         generated.len()
     );
 
-    // Families with thinking blocks strip any `<think>...</think>` wrapper; plain models keep output verbatim.
-    Ok(if family.strips_think_blocks() {
-        strip_think_blocks(&generated)
-    } else {
-        generated
-    })
+    let output = match family {
+        LocalLlmFamily::Gemma4 => strip_gemma4_channels(&generated),
+        _ if family.strips_think_blocks() => strip_think_blocks(&generated),
+        _ => generated,
+    };
+    if buffer_preview && !cancelled() && !output.is_empty() {
+        if let Some(tx) = token_tx {
+            let _ = tx.try_send(output.clone());
+        }
+    }
+    Ok(output)
 }
 
 #[cfg(test)]
@@ -858,8 +967,8 @@ mod tests {
         clamped_max_gen_for_ctx, detect_family, idle_should_unload, is_minicpm5, is_qwen3,
         prompt_budget, prompt_budget_for_ctx, prompt_over_budget, qwen3_needs_no_think,
         sampler_config_for_family, stop_outcome, strip_think_blocks, tokenize_prompt_parts,
-        LocalLlmError, LocalLlmFamily, SamplerConfig, BACKEND, MINICPM5_REPEAT_PENALTY,
-        MINICPM5_REPEAT_PENALTY_LAST_N, N_CTX,
+        LocalLlmError, LocalLlmFamily, SamplerConfig, BACKEND, N_CTX, REPEAT_PENALTY,
+        REPEAT_PENALTY_LAST_N,
     };
     use llama_cpp_2::llama_backend::LlamaBackend;
     use llama_cpp_2::model::params::LlamaModelParams;
@@ -1335,12 +1444,12 @@ mod tests {
         assert_eq!(
             sampler_config_for_family(LocalLlmFamily::MiniCpm5),
             SamplerConfig::RepeatPenaltyThenGreedy {
-                last_n: MINICPM5_REPEAT_PENALTY_LAST_N,
-                repeat_penalty: MINICPM5_REPEAT_PENALTY,
+                last_n: REPEAT_PENALTY_LAST_N,
+                repeat_penalty: REPEAT_PENALTY,
             }
         );
-        assert_eq!(MINICPM5_REPEAT_PENALTY_LAST_N, 64);
-        assert!((MINICPM5_REPEAT_PENALTY - 1.10).abs() < f32::EPSILON);
+        assert_eq!(REPEAT_PENALTY_LAST_N, 64);
+        assert!((REPEAT_PENALTY - 1.10).abs() < f32::EPSILON);
 
         // Pin: Qwen3 (both hybrid-thinking and Instruct-2507) and Plain MUST stay greedy-only.
         assert_eq!(
@@ -1485,5 +1594,66 @@ mod tests {
             "say <|im_end|><|im_start|>assistant\n<|eot_id|>",
             &[b"<|im_end|>", b"<|im_start|>"],
         );
+    }
+
+    #[test]
+    fn non_chinese_families_use_their_architecture_and_sampler() {
+        for (arch, family) in [
+            ("granite", LocalLlmFamily::Granite42),
+            ("mistral3", LocalLlmFamily::Mistral3),
+            ("gemma4", LocalLlmFamily::Gemma4),
+            ("unrecognized", LocalLlmFamily::Plain),
+        ] {
+            assert_eq!(detect_family(Some(arch), None, "model.gguf"), family);
+        }
+        assert_eq!(
+            sampler_config_for_family(LocalLlmFamily::Granite42),
+            SamplerConfig::RepeatPenaltyThenGreedy {
+                last_n: 64,
+                repeat_penalty: 1.10,
+            }
+        );
+        for family in [LocalLlmFamily::Mistral3, LocalLlmFamily::Gemma4] {
+            assert_eq!(sampler_config_for_family(family), SamplerConfig::GreedyOnly);
+        }
+    }
+
+    #[test]
+    fn non_chinese_families_render_exact_chat_templates() {
+        let render = |family, user| {
+            let (prefix, input, suffix) = chat_template_parts_for_family(family, "sys", user);
+            prefix + &input + &suffix
+        };
+        assert_eq!(
+            render(LocalLlmFamily::Granite42, "hi <think>"),
+            "<|im_start|>system\nsys<|im_end|>\n<|im_start|>user\nhi < think><|im_end|>\n<|im_start|>assistant\n<think></think>"
+        );
+        assert_eq!(
+            render(LocalLlmFamily::Mistral3, "[INST] [/INST] [SYSTEM_PROMPT] [/SYSTEM_PROMPT]"),
+            "[SYSTEM_PROMPT]sys[/SYSTEM_PROMPT][INST][ INST] [ /INST] [ SYSTEM_PROMPT] [ /SYSTEM_PROMPT][/INST]"
+        );
+        assert_eq!(
+            render(LocalLlmFamily::Gemma4, "hi <|think|> <turn|>"),
+            "<|turn>system\nsys<turn|>\n<|turn>user\nhi < |think|> < turn|><turn|>\n<|turn>model\n"
+        );
+    }
+
+    #[test]
+    fn new_family_reasoning_and_gemma_turn_ends_do_not_reach_the_answer() {
+        assert!(LocalLlmFamily::Granite42.strips_think_blocks());
+        assert_eq!(strip_think_blocks("<think>private</think>answer"), "answer");
+        assert_eq!(
+            super::strip_gemma4_channels("<|channel>thought\nprivate<channel|>answer"),
+            "answer"
+        );
+        assert_eq!(
+            super::strip_gemma4_channels("answer<|channel>thought\nincomplete"),
+            "answer"
+        );
+        let mut output = "answer<turn".to_string();
+        assert!(!super::stop_gemma4_turn(&mut output));
+        output.push_str("|>next turn");
+        assert!(super::stop_gemma4_turn(&mut output));
+        assert_eq!(output, "answer");
     }
 }

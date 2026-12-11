@@ -101,7 +101,7 @@ impl NotesCall {
             return Err(NotesTimedOut.into());
         }
         match tokio::time::timeout(remaining, work).await {
-            Ok(result) => result.map_err(|err| anyhow!("{}", err)),
+            Ok(result) => result.map_err(anyhow::Error::new),
             Err(_) => {
                 // ponytail: an in-flight native load or decode retains the slot until
                 // it returns; a native abort callback could release it sooner.
@@ -447,6 +447,10 @@ fn normalise(text: &str) -> String {
         .join(" ")
 }
 
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub use crate::local_llm::{release_model as release_local_llm_model, LocalLlmError};
+
 /// The on-device model adapter for meeting notes generation.
 #[cfg(target_os = "macos")]
 #[allow(dead_code)]
@@ -543,6 +547,25 @@ mod tests {
             panic!("must not start a call after the overall deadline");
         });
         assert!(result.unwrap_err().is::<NotesTimedOut>());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_errors_stay_typed_through_the_deadline_wait() {
+        use crate::local_llm::LocalLlmError;
+        let call = NotesCall {
+            started: Instant::now(),
+            limit: Duration::from_secs(60),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        let err = tauri::async_runtime::block_on(
+            call.wait_for_native(async { Err::<(), _>(LocalLlmError::StoppedEarly) }),
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<LocalLlmError>(),
+            Some(&LocalLlmError::StoppedEarly)
+        );
     }
 
     struct ReplyGen(Result<String, &'static str>);
