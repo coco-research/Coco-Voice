@@ -1233,6 +1233,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Om du bara vill dela mötet som pågår, stäng av ”{{past}}” och ”{{todos}}”.",
+      "askIsSeparate": "Du kan låta agenter ställa frågor till dig med rösten via ett separat reglage i Inställningar → Fler inställningar.",
       "disabledSwitchesHint": "När Agentåtkomst är av visas dessa reglage nedtonade och kan inte ändras.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

@@ -5,7 +5,9 @@
 #![cfg(feature = "meetings")]
 
 use std::ops::Range;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
 use log::{debug, warn};
@@ -27,9 +29,150 @@ pub const NOTEPAD_KIND: &str = "notepad";
 /// clean-up keeps its own 2,048 window; both reuse the same cached GGUF weights.
 pub const DEFAULT_LOCAL_NOTES_N_CTX: usize = 4096;
 
+const NOTES_CALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+// Cold context discovery, reconciliation and title each get one call's slack.
+const NOTES_JOB_SLACK: Duration = Duration::from_secs(15 * 60);
+
+fn notes_job_budget(pieces: usize, per_call: Duration) -> Duration {
+    per_call
+        .saturating_mul(u32::try_from(pieces.max(1)).unwrap_or(u32::MAX))
+        .saturating_add(NOTES_JOB_SLACK)
+}
+
+#[derive(Debug)]
+pub(crate) struct NotesTimedOut;
+
+impl std::fmt::Display for NotesTimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("notes model deadline reached")
+    }
+}
+
+impl std::error::Error for NotesTimedOut {}
+
+/// The cancellation token for one model call. Retry always creates fresh tokens.
+pub struct NotesCall {
+    started: Instant,
+    limit: Duration,
+    pub(crate) cancel: Arc<AtomicBool>,
+}
+
+impl NotesCall {
+    fn remaining(&self) -> Duration {
+        self.limit.saturating_sub(self.started.elapsed())
+    }
+
+    fn run<T>(limit: Duration, work: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        if limit.is_zero() {
+            return Err(NotesTimedOut.into());
+        }
+        let call = Self {
+            started: Instant::now(),
+            limit,
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        let result = std::thread::scope(|scope| {
+            let (done, wait) = mpsc::channel::<()>();
+            let deadline = &call;
+            let watcher = std::thread::Builder::new().spawn_scoped(scope, move || {
+                if wait.recv_timeout(deadline.remaining()) == Err(mpsc::RecvTimeoutError::Timeout) {
+                    deadline.cancel.store(true, Ordering::Release);
+                }
+            })?;
+            let result = work(&call);
+            drop(done);
+            let _ = watcher.join();
+            result
+        });
+        if call.cancel.load(Ordering::Acquire) || call.remaining().is_zero() {
+            return Err(NotesTimedOut.into());
+        }
+        result
+    }
+
+    #[cfg(target_os = "macos")]
+    async fn wait_for_native<T>(
+        &self,
+        work: impl std::future::Future<Output = Result<T, crate::local_llm::LocalLlmError>>,
+    ) -> Result<T> {
+        let remaining = self.remaining();
+        if remaining.is_zero() || self.cancel.load(Ordering::Acquire) {
+            self.cancel.store(true, Ordering::Release);
+            return Err(NotesTimedOut.into());
+        }
+        match tokio::time::timeout(remaining, work).await {
+            Ok(result) => result.map_err(anyhow::Error::new),
+            Err(_) => {
+                // ponytail: an in-flight native load or decode retains the slot until
+                // it returns; a native abort callback could release it sooner.
+                self.cancel.store(true, Ordering::Release);
+                Err(NotesTimedOut.into())
+            }
+        }
+    }
+}
+
+pub(crate) struct DeadlineNotes<G> {
+    inner: G,
+    started: Instant,
+    job_budget: Option<Duration>,
+}
+
+impl<G> DeadlineNotes<G> {
+    pub(crate) fn new(inner: G) -> Self {
+        Self {
+            inner,
+            started: Instant::now(),
+            job_budget: None,
+        }
+    }
+
+    fn remaining(&self, per_call: Duration) -> Duration {
+        self.job_budget.map_or(per_call, |budget| {
+            per_call.min(budget.saturating_sub(self.started.elapsed()))
+        })
+    }
+}
+
+impl<G: NotesGenerator> NotesGenerator for DeadlineNotes<G> {
+    fn context_window(&mut self) -> Result<usize> {
+        NotesCall::run(self.remaining(self.inner.call_timeout()), |call| {
+            self.inner.context_window_with_deadline(call)
+        })
+    }
+
+    fn generate(&mut self, prompt: &str) -> Result<String> {
+        NotesCall::run(self.remaining(self.inner.call_timeout()), |call| {
+            self.inner.generate_with_deadline(prompt, call)
+        })
+    }
+
+    fn set_job_piece_count(&mut self, pieces: usize) {
+        self.job_budget = Some(notes_job_budget(pieces, self.inner.call_timeout()));
+    }
+
+    fn extra_prompt_tokens(&self) -> usize {
+        self.inner.extra_prompt_tokens()
+    }
+}
+
 /// One model call on a full notes prompt.
 pub trait NotesGenerator {
     fn generate(&mut self, prompt: &str) -> Result<String>;
+
+    fn call_timeout(&self) -> Duration {
+        NOTES_CALL_TIMEOUT
+    }
+
+    fn generate_with_deadline(&mut self, prompt: &str, _call: &NotesCall) -> Result<String> {
+        self.generate(prompt)
+    }
+
+    fn context_window_with_deadline(&mut self, _call: &NotesCall) -> Result<usize> {
+        self.context_window()
+    }
+
+    fn set_job_piece_count(&mut self, _pieces: usize) {}
 
     /// Effective context window (tokens) of this generator.
     ///
@@ -152,6 +295,7 @@ pub fn generate_meeting_notes_with_headings<G: NotesGenerator>(
             "meeting {meeting_id}: segments {oversized_segments:?} are too long for the notes model and were left out"
         );
     }
+    generator.set_job_piece_count(pieces.len());
     let needs_merge_call = pieces.len() > 1;
     let calls_total = if needs_merge_call {
         pieces.len() + 1
@@ -228,6 +372,7 @@ pub fn generate_meeting_notes_with_headings<G: NotesGenerator>(
                         merge_pieces(vec![reconciled])
                     }
                 }
+                Err(err) if err.is::<NotesTimedOut>() => return Err(err),
                 Err(err) => {
                     warn!(
                         "meeting {meeting_id}: merge reconciliation failed ({err:#}); keeping deterministic merged piece notes"
@@ -328,37 +473,81 @@ impl LocalLlmNotes {
 #[cfg(target_os = "macos")]
 impl NotesGenerator for LocalLlmNotes {
     fn context_window(&mut self) -> Result<usize> {
+        NotesCall::run(NOTES_CALL_TIMEOUT, |call| {
+            self.context_window_with_deadline(call)
+        })
+    }
+
+    fn generate(&mut self, prompt: &str) -> Result<String> {
+        NotesCall::run(NOTES_CALL_TIMEOUT, |call| {
+            self.generate_with_deadline(prompt, call)
+        })
+    }
+
+    fn context_window_with_deadline(&mut self, call: &NotesCall) -> Result<usize> {
         if let Some(n_ctx) = self.cached_n_ctx {
             return Ok(n_ctx);
         }
-        let actual = crate::local_llm::effective_context_size(
-            &self.model_path,
-            DEFAULT_LOCAL_NOTES_N_CTX as u32,
-        )
-        .map_err(|err| anyhow!("{}", err))?;
+        let path = self.model_path.clone();
+        let cancel = Arc::clone(&call.cancel);
+        let actual = tauri::async_runtime::block_on(call.wait_for_native(async move {
+            tokio::task::spawn_blocking(move || {
+                crate::local_llm::effective_context_size(
+                    &path,
+                    DEFAULT_LOCAL_NOTES_N_CTX as u32,
+                    &cancel,
+                )
+            })
+            .await
+            .map_err(|_| {
+                crate::local_llm::LocalLlmError::Other("notes context task failed".into())
+            })?
+        }))?;
         self.cached_n_ctx = Some(actual);
         Ok(actual)
     }
 
-    fn generate(&mut self, prompt: &str) -> Result<String> {
+    fn generate_with_deadline(&mut self, prompt: &str, call: &NotesCall) -> Result<String> {
         use crate::meeting_notes_pieces::NOTES_MAX_TOKENS;
         let requested_n_ctx = self.cached_n_ctx.unwrap_or(DEFAULT_LOCAL_NOTES_N_CTX) as u32;
-        tauri::async_runtime::block_on(crate::local_llm::generate_text_with_ctx(
+        let generation = crate::local_llm::generate_text_with_ctx(
             &self.model_path,
             "You write meeting notes.",
             prompt,
             NOTES_MAX_TOKENS as i32,
             requested_n_ctx,
             None,
-            None,
-        ))
-        .map_err(anyhow::Error::new)
+            Some(Arc::clone(&call.cancel)),
+        );
+        tauri::async_runtime::block_on(call.wait_for_native(generation))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn job_deadline_scales_with_planned_pieces() {
+        for (pieces, minutes) in [(1, 20), (10, 65), (60, 315)] {
+            assert_eq!(
+                notes_job_budget(pieces, NOTES_CALL_TIMEOUT),
+                Duration::from_secs(minutes * 60)
+            );
+        }
+    }
+
+    #[test]
+    fn expired_job_budget_skips_the_next_model_call() {
+        let mut generator = DeadlineNotes::new(());
+        // A budget already used up. Backdating `started` instead would panic on a
+        // machine that has been up for less time than the offset.
+        generator.job_budget = Some(Duration::ZERO);
+        let result: Result<()> = NotesCall::run(generator.remaining(NOTES_CALL_TIMEOUT), |_| {
+            panic!("must not start a call after the overall deadline");
+        });
+        assert!(result.unwrap_err().is::<NotesTimedOut>());
+    }
 
     struct ReplyGen(Result<String, &'static str>);
 

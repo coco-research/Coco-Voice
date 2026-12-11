@@ -1233,6 +1233,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "अहिले चलिरहेको बैठक मात्र साझा गर्न ‘{{past}}’ र ‘{{todos}}’ बन्द गर्नुहोस्।",
+      "askIsSeparate": "एजेन्टहरूले तपाईंलाई आवाजबाट प्रश्न सोध्न मिल्ने छुट्टै स्विच सेटिङहरू → थप सेटिङहरूमा छ।",
       "disabledSwitchesHint": "एजेन्ट पहुँच बन्द हुँदा, यी स्विचहरू मधुरो देखिन्छन् र परिवर्तन गर्न सकिँदैन।",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
