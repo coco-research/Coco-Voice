@@ -367,6 +367,11 @@ fn record_chunk(
     } else {
         Err("transcription manager missing".to_string())
     };
+    let record_discarded_success = || {
+        if store.record_discarded_successful_chunk(id).is_err() {
+            log::warn!("meeting {id} chunk outcome write failed");
+        }
+    };
     match transcribed {
         Ok(raw_text) => {
             let channel_key = job.channel.as_str();
@@ -379,12 +384,16 @@ fn record_chunk(
                 raw_text
             };
             if job.overlap_ms > 0 && deduped.trim().is_empty() {
+                record_discarded_success();
                 return;
             }
             let text = match job.channel {
                 MeetingChannel::Me => {
                     match bleed_filter.filter_me(job.start_ms, job.end_ms, &deduped) {
-                        BleedDecision::Drop => return,
+                        BleedDecision::Drop => {
+                            record_discarded_success();
+                            return;
+                        }
                         BleedDecision::Keep(cleaned) => cleaned,
                     }
                 }
@@ -457,7 +466,8 @@ fn record_chunk(
             }
         }
         Err(err) => {
-            // The wav already has this audio. Empty text is the gap in the row.
+            // The wav has this audio. Keep the gap row and record the failed outcome.
+            // The engine error names the failure, never the transcript.
             log::warn!(
                 "meeting {id} chunk transcription failed ({} {}-{} ms): {err}",
                 job.channel.as_str(),
@@ -465,7 +475,7 @@ fn record_chunk(
                 job.end_ms
             );
             if store
-                .insert_segment(id, job.start_ms, job.end_ms, job.channel, "")
+                .insert_failed_segment(id, job.start_ms, job.end_ms, job.channel)
                 .is_err()
             {
                 log::warn!("meeting {id} gap insert failed");

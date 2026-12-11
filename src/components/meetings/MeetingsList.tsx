@@ -24,7 +24,10 @@ import {
   AddAudioControl,
   OlderNoteWhileRecordingBanner,
 } from "./MeetingHistoryExtras";
-import { runOptimisticCommand } from "./optimisticCommand";
+import {
+  requestMeetingNotesRetry,
+  runOptimisticCommand,
+} from "./optimisticCommand";
 import { EditableMeetingTitle } from "./MeetingEntryPanels";
 import { MeetingNotesSection } from "./MeetingNotesPanel";
 import { AskMeetingsView } from "./AskMeetingsView";
@@ -969,27 +972,16 @@ export function MeetingsList({
           }}
           onJumpToSegment={jumpToTimestamp}
           onRetry={() => {
-            const mid = selectedMeeting.id;
-            setFinishingIds((prev) =>
-              prev.includes(mid) ? prev : [...prev, mid],
+            void requestMeetingNotesRetry(
+              selectedMeeting.id,
+              detailNotes?.meeting_id === selectedMeeting.id
+                ? detailNotes
+                : null,
+              detailNotepad,
+              setDetailNotes,
+              setFinishingIds,
+              meetingCommands.retryMeetingNotes,
             );
-            setDetailNotes((prev) => ({
-              meeting_id: mid,
-              state: "running",
-              progress_label: prev?.progress_label ?? null,
-              progress_step: 1,
-              progress_total: 1,
-              elapsed_secs: 0,
-              estimate_secs: null,
-              time_to_notes_secs: null,
-              failure_reason: null,
-              notepad_text: detailNotepad,
-              lines: prev?.lines ?? [],
-              oversized_count: prev?.oversized_count ?? 0,
-            }));
-            void meetingCommands.retryMeetingNotes(mid).then((r) => {
-              if (r.status === "ok") setDetailNotes(r.data);
-            });
           }}
         />
         {isLiveActive ? (

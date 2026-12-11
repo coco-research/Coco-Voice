@@ -903,6 +903,8 @@
       "appleOff": "Sin mejorar: Apple AI desactivada",
       "tooLong": "Demasiado largo, pegado tal cual",
       "stoppedEarly": "Pegado tal cual",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "El modelo no cargó, pegado tal cual",
       "fallbackNeedsYou": "Sin mejorar",
       "fallbackThisTake": "Pegado tal cual"
@@ -916,6 +918,8 @@
       "appleOff": "El post procesamiento está desactivado: Apple Intelligence no está disponible en este Mac.",
       "tooLong": "El post procesamiento no se ejecutó esta vez: el texto era demasiado largo para el modelo en el dispositivo.",
       "stoppedEarly": "El post procesamiento no se ejecutó esta vez: el modelo en el dispositivo se detuvo antes de tiempo.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "El post procesamiento no se ejecutó esta vez: el modelo en el dispositivo no se cargó."
     },
     "announce": "{{sentence}} Pegado tal cual.",
@@ -1097,6 +1101,7 @@
       "notesSoFarPending": "Las notas aparecerán tras unos minutos.",
       "nothingLeftOut": "No se omitió nada.",
       "nothingWasSaid": "No se dijo nada, así que no hay notas.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice se cerró mientras creaba las notas.",
       "reasonNoModel": "No hay ningún modelo de limpieza descargado. Descarga uno en Modelos.",
       "reasonUnavailable": "Las notas aún no están disponibles en este sistema.",

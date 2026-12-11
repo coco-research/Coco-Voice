@@ -903,6 +903,8 @@
       "appleOff": "다듬지 않음: Apple AI 꺼짐",
       "tooLong": "너무 길어 그대로 붙여넣음",
       "stoppedEarly": "그대로 붙여넣음",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "모델 로드 실패, 그대로 붙여넣음",
       "fallbackNeedsYou": "다듬지 않음",
       "fallbackThisTake": "그대로 붙여넣음"
@@ -916,6 +918,8 @@
       "appleOff": "후처리가 꺼져 있습니다: 이 Mac에서는 Apple Intelligence를 사용할 수 없습니다.",
       "tooLong": "이번에는 후처리가 실행되지 않았습니다: 텍스트가 기기 내 모델에 비해 너무 깁니다.",
       "stoppedEarly": "이번에는 후처리가 실행되지 않았습니다: 기기 내 모델이 일찍 중단되었습니다.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "이번에는 후처리가 실행되지 않았습니다: 기기 내 모델을 불러오지 못했습니다."
     },
     "announce": "{{sentence}} 그대로 붙여넣었습니다.",
@@ -1097,6 +1101,7 @@
       "notesSoFarPending": "몇 분 후 노트가 표시됩니다.",
       "nothingLeftOut": "빠진 내용이 없습니다.",
       "nothingWasSaid": "발언이 없어 노트가 없습니다.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "노트를 작성하는 동안 Coco Voice가 종료되었습니다.",
       "reasonNoModel": "다운로드된 다듬기 모델이 없습니다. 모델 탭에서 다운로드하세요.",
       "reasonUnavailable": "이 시스템에서는 아직 노트를 사용할 수 없습니다.",
