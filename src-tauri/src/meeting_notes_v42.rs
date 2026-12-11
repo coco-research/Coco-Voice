@@ -132,6 +132,10 @@ impl<G: NotesGenerator> NotesGenerator for GuidedGen<'_, G> {
         self.inner.context_window()
     }
 
+    fn set_job_piece_count(&mut self, pieces: usize) {
+        self.inner.set_job_piece_count(pieces);
+    }
+
     fn extra_prompt_tokens(&self) -> usize {
         let mut suffix = String::new();
         if !self.custom_words.is_empty() {
