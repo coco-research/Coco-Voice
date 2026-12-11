@@ -903,6 +903,7 @@
       "appleOff": "Düzenlenmedi: Apple AI kapalı",
       "tooLong": "Çok uzun, aynen yapıştırıldı",
       "stoppedEarly": "Aynen yapıştırıldı",
+      "timedOut": "Pasted as said",
       "modelFailed": "Model yüklenmedi, aynen yapıştırıldı",
       "fallbackNeedsYou": "Düzenlenmedi",
       "fallbackThisTake": "Aynen yapıştırıldı"
@@ -916,6 +917,7 @@
       "appleOff": "Son işlem kapalı: Apple Intelligence bu Mac'te kullanılamıyor.",
       "tooLong": "Son işlem bu kez çalışmadı: metin cihaz içi model için çok uzundu.",
       "stoppedEarly": "Son işlem bu kez çalışmadı: cihaz içi model erken durdu.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "Son işlem bu kez çalışmadı: cihaz içi model yüklenmedi."
     },
     "announce": "{{sentence}} Aynen yapıştırıldı.",
@@ -1233,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Yalnızca şu anda devam eden toplantıyı paylaşmak için “{{past}}” ve “{{todos}}” seçeneklerini kapatın.",
+      "askIsSeparate": "Aracıların size sesli soru sorabilmesi için Ayarlar → Diğer ayarlar bölümünde ayrı bir anahtar vardır.",
       "disabledSwitchesHint": "Aracı erişimi kapalıyken bu anahtarlar soluk görünür ve değiştirilemez.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

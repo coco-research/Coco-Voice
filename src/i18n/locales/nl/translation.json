@@ -903,6 +903,7 @@
       "appleOff": "Niet verbeterd: Apple AI uit",
       "tooLong": "Te lang, ongewijzigd geplakt",
       "stoppedEarly": "Ongewijzigd geplakt",
+      "timedOut": "Pasted as said",
       "modelFailed": "Model niet geladen, ongewijzigd geplakt",
       "fallbackNeedsYou": "Niet verbeterd",
       "fallbackThisTake": "Ongewijzigd geplakt"
@@ -916,6 +917,7 @@
       "appleOff": "Naverwerking staat uit: Apple Intelligence is niet beschikbaar op deze Mac.",
       "tooLong": "Naverwerking is deze keer niet uitgevoerd: de tekst was te lang voor het lokale model.",
       "stoppedEarly": "Naverwerking is deze keer niet uitgevoerd: het lokale model stopte te vroeg.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "Naverwerking is deze keer niet uitgevoerd: het lokale model is niet geladen."
     },
     "announce": "{{sentence}} Ongewijzigd geplakt.",
@@ -1233,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Wil je alleen de lopende vergadering delen, schakel dan ‘{{past}}’ en ‘{{todos}}’ uit.",
+      "askIsSeparate": "Of agents je via spraak een vraag mogen stellen, regel je met een aparte schakelaar in Instellingen → Meer instellingen.",
       "disabledSwitchesHint": "Wanneer Agenttoegang uit staat, worden deze schakelaars grijs weergegeven en kunnen ze niet worden gewijzigd.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

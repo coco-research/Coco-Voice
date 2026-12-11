@@ -187,7 +187,7 @@ pub fn build_merge_notes_prompt(
 ///
 /// Matches each line against `headings` (case-insensitive, with tolerance for
 /// optional markdown list/bold framing and simple singular/plural prefixes) and
-/// applies the same strict `[S<id>]` citation validation as [`parse_notes_reply`].
+/// applies the same citation validation as [`parse_notes_reply`].
 /// Default prefixes (`SUMMARY:`, `DECISION:`, `ACTION:`, `QUESTION:`) are also
 /// accepted as a fallback when a caller/mock emits default format.
 pub fn parse_custom_template_reply(
@@ -199,15 +199,11 @@ pub fn parse_custom_template_reply(
     for raw in reply.lines() {
         let cleaned = strip_line_bullet(raw.trim());
         if let Some((heading, rest)) = split_custom_heading_prefix(cleaned, headings) {
-            let (text, citations) = split_citations(rest);
-            let text = text.trim();
-            if text.is_empty() || citations.is_empty() {
+            let Some((text, citations)) = split_citations(rest, segments) else {
                 continue;
-            }
-            let known = citations
-                .iter()
-                .all(|id| segments.iter().any(|segment| segment.id == *id));
-            if !known {
+            };
+            let text = text.trim();
+            if text.is_empty() {
                 continue;
             }
             lines.push(CustomNoteLine {
@@ -278,41 +274,53 @@ fn split_custom_heading_prefix<'a>(
 /// Parse a notes reply into the lines that survive the citation checks.
 ///
 /// Prefixes are case-insensitive. Blank lines and lines without a known
-/// prefix are skipped. Citations are every `[S<digits>]` token; they are
-/// removed from the text, and the text is trimmed. Citations are deduped
-/// and sorted ascending.
+/// prefix are skipped. Single and comma-grouped citations are removed from
+/// the text, sorted and deduplicated.
 ///
-/// A line is dropped when it has no citation, when any citation is not a
-/// segment id in `segments`, or when its text is empty.
+/// A line is dropped when its citations are missing, malformed, or unknown,
+/// or when its text is empty.
 ///
-/// An ACTION owner is the part before the first `|`, trimmed; `-` or empty
-/// means no owner. A named owner is kept only when it appears
-/// (case-insensitive substring) in the text of at least one cited segment;
-/// otherwise the owner becomes `None` and the line is kept. Non-ACTION
-/// lines always have no owner.
+/// An ACTION owner is the part before the first | or, without a pipe, a
+/// cited name of one to three capitalized words followed by an arrow.
+/// Unrecognized arrow owners stay in the action text. Pipe owners that are
+/// empty, a dash or an arrow are absent, and other pipe owners must appear
+/// in a cited segment. Non-ACTION lines always have no owner.
 pub fn parse_notes_reply(reply: &str, segments: &[PromptSegment]) -> Vec<NoteLine> {
     let mut lines: Vec<NoteLine> = Vec::new();
     for raw in reply.lines() {
         let Some((kind, rest)) = split_prefix(raw.trim()) else {
             continue;
         };
-        let (text, citations) = split_citations(rest);
+        let Some((text, citations)) = split_citations(rest, segments) else {
+            continue;
+        };
         let text = text.trim();
-        if text.is_empty() || citations.is_empty() {
+        if text.is_empty() {
             continue;
         }
-        let known = citations
-            .iter()
-            .all(|id| segments.iter().any(|segment| segment.id == *id));
-        if !known {
-            continue;
-        }
-        let (owner, text) = match kind {
-            NoteKind::Action => match text.split_once('|') {
-                Some((owner, body)) => (owner.trim(), body.trim()),
-                None => ("", text),
-            },
-            _ => ("", text),
+        let (owner, text) = if kind != NoteKind::Action {
+            (None, text)
+        } else if let Some((name, body)) = text.split_once('|') {
+            (cited_owner(name.trim(), &citations, segments), body.trim())
+        } else if let Some((name, body)) = text.split_once(" -> ") {
+            let name = name.trim();
+            let mut words = name.split_whitespace();
+            let owner = if (1..=3).contains(&words.clone().count())
+                && words.all(|word| word.starts_with(char::is_uppercase))
+                && name.chars().all(|ch| {
+                    ch.is_alphabetic() || ch.is_whitespace() || matches!(ch, '\'' | '’' | '-' | '.')
+                }) {
+                cited_owner(name, &citations, segments)
+            } else {
+                None
+            };
+            if owner.is_some() {
+                (owner, body.trim())
+            } else {
+                (None, text)
+            }
+        } else {
+            (None, text)
         };
         if text.is_empty() {
             continue;
@@ -320,7 +328,7 @@ pub fn parse_notes_reply(reply: &str, segments: &[PromptSegment]) -> Vec<NoteLin
         lines.push(NoteLine {
             kind,
             text: text.to_string(),
-            owner: cited_owner(owner, &citations, segments),
+            owner,
             citations,
         });
     }
@@ -346,55 +354,65 @@ fn split_prefix(line: &str) -> Option<(NoteKind, &str)> {
     })
 }
 
-/// Strip every `[S<digits>]` token from `text`; the ids come back sorted, deduped.
-fn split_citations(text: &str) -> (String, Vec<i64>) {
-    let bytes = text.as_bytes();
+/// Strip single or comma-grouped segment citations. Reject the whole line
+/// when a citation group is malformed, empty or names an unknown segment.
+fn split_citations(text: &str, segments: &[PromptSegment]) -> Option<(String, Vec<i64>)> {
     let mut kept = String::with_capacity(text.len());
     let mut citations = Vec::new();
-    let mut last = 0;
-    let mut i = 0;
-    // `[` is ASCII, so every byte index found here is a UTF-8 boundary.
-    while i < bytes.len() {
-        if bytes[i] != b'[' || bytes.get(i + 1) != Some(&b'S') {
-            i += 1;
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('[') {
+        kept.push_str(before);
+        let token = after.trim_start();
+        if !matches!(token.as_bytes(), [b'S', b'0'..=b'9', ..]) {
+            kept.push('[');
+            rest = after;
             continue;
         }
-        let start = i + 2;
-        let mut end = start;
-        while end < bytes.len() && bytes[end].is_ascii_digit() {
-            end += 1;
+
+        let (group, tail) = token.split_once(']')?;
+        for member in group.split(',') {
+            let digits = member.trim().strip_prefix('S')?;
+            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            citations.push(digits.parse::<i64>().ok()?);
         }
-        if end == start || bytes.get(end) != Some(&b']') {
-            i += 1;
-            continue;
-        }
-        let Ok(id) = text[start..end].parse::<i64>() else {
-            i += 1;
-            continue;
-        };
-        kept.push_str(&text[last..i]);
-        citations.push(id);
-        last = end + 1;
-        i = last;
+        rest = tail;
     }
-    kept.push_str(&text[last..]);
+
+    if citations.is_empty()
+        || citations
+            .iter()
+            .any(|id| !segments.iter().any(|segment| segment.id == *id))
+    {
+        return None;
+    }
+    kept.push_str(rest);
     citations.sort_unstable();
     citations.dedup();
-    (kept, citations)
+    Some((kept, citations))
 }
 
-/// Keep a named owner only when a cited segment mentions it; `-` or empty is none.
+/// Keep a named owner only when a cited segment mentions it. Empty, `-`, and `->` mean no owner.
 fn cited_owner(owner: &str, citations: &[i64], segments: &[PromptSegment]) -> Option<String> {
-    if owner.is_empty() || owner == "-" {
+    if matches!(owner, "" | "-" | "->") {
         return None;
     }
     let needle = owner.to_lowercase();
-    let mentioned = citations.iter().any(|id| {
-        segments
-            .iter()
-            .filter(|segment| segment.id == *id)
-            .any(|segment| segment.text.to_lowercase().contains(&needle))
-    });
+    let word_char = |ch: char| ch.is_alphanumeric() || ch == '_';
+    let mentioned = segments
+        .iter()
+        .filter(|segment| citations.contains(&segment.id))
+        .any(|segment| {
+            let text = segment.text.to_lowercase();
+            text.match_indices(needle.as_str()).any(|(start, name)| {
+                !text[..start].chars().next_back().is_some_and(word_char)
+                    && !text[start + name.len()..]
+                        .chars()
+                        .next()
+                        .is_some_and(word_char)
+            })
+        });
     if !mentioned {
         return None;
     }
@@ -588,5 +606,143 @@ mod tests {
         assert!(prompt.contains("ACTION: Priya | Send budget [S1]"));
         assert!(prompt.contains("NOTE: check pricing"));
         assert!(prompt.contains("KEEP ONLY the final decision"));
+    }
+
+    #[test]
+    fn bracketed_prose_stays_text_but_digit_started_citations_stay_strict() {
+        let segments = segs();
+        for text in [
+            "[Scope] agreed",
+            "[Standing agenda]",
+            "[Sure thing]",
+            "[Section 3",
+            "[S١] label",
+        ] {
+            let reply = format!("SUMMARY: {text} [S1]");
+            assert_eq!(
+                parse_notes_reply(&reply, &segments),
+                vec![line(NoteKind::Summary, text, None, &[1])]
+            );
+        }
+
+        for citations in ["[S1, S2]", "[S1,S2]", "[S1][S2]", "[ S1, S2 ]"] {
+            let reply = format!("SUMMARY: Fixture note {citations}");
+            assert_eq!(
+                parse_notes_reply(&reply, &segments),
+                vec![line(NoteKind::Summary, "Fixture note", None, &[1, 2])]
+            );
+        }
+
+        for citations in [
+            "[S1, Sx] [S2]",
+            "[S1, S99] [S2]",
+            "[S1,",
+            "[S1, S9223372036854775808] [S2]",
+        ] {
+            let reply = format!("SUMMARY: Fixture note {citations}");
+            assert!(
+                parse_notes_reply(&reply, &segments).is_empty(),
+                "{citations}"
+            );
+        }
+    }
+
+    #[test]
+    fn comma_citations_match_adjacent_tokens_and_reject_bad_groups() {
+        for citations in ["[S1, S2]", "[S1,S2]", "[ S2 , S1, S2 ]", "[S1][S2]"] {
+            let reply = format!("SUMMARY: Fixture note {citations}");
+            assert_eq!(
+                parse_notes_reply(&reply, &segs()),
+                vec![line(NoteKind::Summary, "Fixture note", None, &[1, 2])]
+            );
+        }
+
+        for citations in [
+            "[S1, S9]",
+            "[S1, Sx] [S2]",
+            "[S1, 2] [S2]",
+            "[S1,] [S2]",
+            "[S1, S2",
+            "[S1, S9223372036854775808] [S2]",
+        ] {
+            let reply = format!("SUMMARY: Fixture note {citations}");
+            assert!(parse_notes_reply(&reply, &segs()).is_empty(), "{citations}");
+        }
+    }
+
+    #[test]
+    fn arrow_owner_requires_a_leading_name_mentioned_in_its_citations() {
+        let segments = [PromptSegment {
+            id: 1,
+            channel: "mic".into(),
+            text: "Avery will check the sample. The old format was -> |. Move staging is ready. \
+                   Avery O’Neil-Smith and North East South West are listed."
+                .into(),
+        }];
+        for (reply, text, owner) in [
+            (
+                "ACTION: Move staging -> production cutover [S1]",
+                "Move staging -> production cutover",
+                None,
+            ),
+            (
+                "ACTION: Avery -> Send the draft [S1]",
+                "Send the draft",
+                Some("Avery"),
+            ),
+            (
+                "ACTION: Avery O’Neil-Smith -> Check the sample [S1]",
+                "Check the sample",
+                Some("Avery O’Neil-Smith"),
+            ),
+            (
+                "ACTION: North East South West -> Check the sample [S1]",
+                "North East South West -> Check the sample",
+                None,
+            ),
+            (
+                "ACTION: Move staging | production cutover [S1]",
+                "production cutover",
+                Some("Move staging"),
+            ),
+            (
+                "ACTION: Avery -> Check the sample [S1]",
+                "Check the sample",
+                Some("Avery"),
+            ),
+            (
+                "ACTION: Quinn -> Check the sample [S1]",
+                "Quinn -> Check the sample",
+                None,
+            ),
+            (
+                "ACTION: Ave -> Check the sample [S1]",
+                "Ave -> Check the sample",
+                None,
+            ),
+            (
+                "ACTION: -> | Check the sample [S1]",
+                "Check the sample",
+                None,
+            ),
+            ("ACTION: 5 -> 6 specimens [S1]", "5 -> 6 specimens", None),
+        ] {
+            assert_eq!(
+                parse_notes_reply(reply, &segments),
+                vec![line(NoteKind::Action, text, owner, &[1])]
+            );
+        }
+    }
+
+    #[test]
+    fn custom_headings_share_grouped_citation_validation() {
+        let headings = ["Blockers".to_string()];
+        let reply = "Blockers: Waiting on a fixture [S1, S2]\n\
+                     Blockers: Unknown fixture [S1,S9]\n\
+                     Blockers: Malformed list [S1,] [S2]";
+        let parsed = parse_custom_template_reply(reply, &segs(), &headings);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].text, "Waiting on a fixture");
+        assert_eq!(parsed[0].citations, vec![1, 2]);
     }
 }

@@ -903,6 +903,7 @@
       "appleOff": "لم يتم التحسين: Apple AI غير متاح",
       "tooLong": "النص طويل جدًا، تم اللصق كما هو",
       "stoppedEarly": "تم اللصق كما هو",
+      "timedOut": "Pasted as said",
       "modelFailed": "تعذر تحميل النموذج، تم اللصق كما هو",
       "fallbackNeedsYou": "لم يتم التحسين",
       "fallbackThisTake": "تم اللصق كما هو"
@@ -916,6 +917,7 @@
       "appleOff": "المعالجة اللاحقة متوقفة: Apple Intelligence غير متاح على هذا الجهاز.",
       "tooLong": "لم تعمل المعالجة اللاحقة هذه المرة: النص طويل جدًا بالنسبة للنموذج المحلي.",
       "stoppedEarly": "لم تعمل المعالجة اللاحقة هذه المرة: توقف النموذج المحلي مبكرًا.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "لم تعمل المعالجة اللاحقة هذه المرة: تعذر تحميل النموذج المحلي."
     },
     "announce": "{{sentence}} تم اللصق كما هو.",
@@ -1233,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "لمشاركة الاجتماع الجاري الآن فقط، أوقف «{{past}}» و«{{todos}}».",
+      "askIsSeparate": "السماح للوكلاء بطرح سؤال عليك بالصوت له مفتاح منفصل في الإعدادات → مزيد من الإعدادات.",
       "disabledSwitchesHint": "عندما يكون وصول الوكيل متوقفاً، تظهر هذه المفاتيح بلون باهت ولا يمكن تغييرها.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
