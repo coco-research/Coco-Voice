@@ -549,6 +549,25 @@ mod tests {
         assert!(result.unwrap_err().is::<NotesTimedOut>());
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_errors_stay_typed_through_the_deadline_wait() {
+        use crate::local_llm::LocalLlmError;
+        let call = NotesCall {
+            started: Instant::now(),
+            limit: Duration::from_secs(60),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        let err = tauri::async_runtime::block_on(
+            call.wait_for_native(async { Err::<(), _>(LocalLlmError::StoppedEarly) }),
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<LocalLlmError>(),
+            Some(&LocalLlmError::StoppedEarly)
+        );
+    }
+
     struct ReplyGen(Result<String, &'static str>);
 
     impl NotesGenerator for ReplyGen {
