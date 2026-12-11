@@ -1,8 +1,13 @@
+use std::time::Duration;
+
 use crate::settings::PostProcessProvider;
 use log::debug;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE, REFERER, USER_AGENT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+const LLM_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const LLM_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Serialize)]
 struct ChatMessage {
@@ -98,9 +103,20 @@ fn build_headers(provider: &PostProcessProvider, api_key: &str) -> Result<Header
 
 /// Create an HTTP client with provider-specific headers
 fn create_client(provider: &PostProcessProvider, api_key: &str) -> Result<reqwest::Client, String> {
+    create_client_with_timeouts(provider, api_key, LLM_REQUEST_TIMEOUT, LLM_CONNECT_TIMEOUT)
+}
+
+pub(crate) fn create_client_with_timeouts(
+    provider: &PostProcessProvider,
+    api_key: &str,
+    request: Duration,
+    connect: Duration,
+) -> Result<reqwest::Client, String> {
     let headers = build_headers(provider, api_key)?;
     reqwest::Client::builder()
         .default_headers(headers)
+        .timeout(request)
+        .connect_timeout(connect)
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {}", e))
 }
@@ -276,4 +292,49 @@ pub async fn fetch_models(
     }
 
     Ok(models)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn default_client_timeouts_are_pinned() {
+        assert_eq!(LLM_REQUEST_TIMEOUT, Duration::from_secs(30));
+        assert_eq!(LLM_CONNECT_TIMEOUT, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn client_times_out_when_a_loopback_peer_never_responds() {
+        tauri::async_runtime::block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let provider = PostProcessProvider {
+                id: "fixture".into(),
+                label: "Fixture".into(),
+                base_url: format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port()),
+                allow_base_url_edit: false,
+                models_endpoint: None,
+                supports_structured_output: false,
+            };
+            let client = create_client_with_timeouts(
+                &provider,
+                "",
+                Duration::from_millis(300),
+                LLM_CONNECT_TIMEOUT,
+            )
+            .unwrap();
+
+            // join! holds the accepted socket open while the request awaits a reply.
+            let (response, accepted) = tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::join!(client.get(&provider.base_url).send(), listener.accept())
+            })
+            .await
+            .expect("client deadline must fire within two seconds");
+            let (_socket, _) = accepted.expect("the request must reach the loopback peer");
+            assert!(response
+                .expect_err("the peer sends no response")
+                .is_timeout());
+        });
+    }
 }

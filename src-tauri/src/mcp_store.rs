@@ -1907,6 +1907,141 @@ mod tests {
         assert_eq!(read_past_meeting(p, 2), Err("refused: not_found"));
     }
 
+    #[cfg(feature = "meetings")]
+    fn concurrent_live_read_fixture(duration: Duration, poll: Duration, enforce_timing: bool) {
+        use crate::managers::meetings::{MeetingChannel, MeetingsStore};
+        use std::sync::{mpsc, Barrier};
+        use std::thread;
+        use std::time::Instant;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let meeting = store
+            .start_meeting("Concurrent fixture", "fixture")
+            .unwrap();
+        let start = Barrier::new(2);
+        let (finish, finished) = mpsc::channel();
+        let write_interval = Duration::from_millis(100).min(poll);
+
+        let (written, observed) = thread::scope(|scope| {
+            let start = &start;
+            let dir = dir.path();
+            let writer = scope.spawn(move || {
+                let mut written = Vec::new();
+                start.wait();
+                let mut next = Instant::now();
+                let end = next + duration;
+                while Instant::now() < end {
+                    let start_ms = written.len() as i64 * 100;
+                    let insert_started = Instant::now();
+                    let id = store
+                        .insert_segment(
+                            meeting,
+                            start_ms,
+                            start_ms + 100,
+                            MeetingChannel::Others,
+                            "Synthetic segment.",
+                        )
+                        .expect("writer returned an insert error");
+                    let committed = Instant::now();
+                    written.push((id, committed, committed.duration_since(insert_started)));
+                    next += write_interval;
+                    thread::sleep(next.min(end).saturating_duration_since(Instant::now()));
+                }
+                let _ = finish.send(written.len());
+                written
+            });
+            let reader = scope.spawn(move || {
+                let mut observed = Vec::new();
+                let mut cursor = 0;
+                let mut drain = None;
+                start.wait();
+                loop {
+                    let (_, body) = read_live_meeting(dir, cursor).expect("live read failed");
+                    assert_eq!(body["recording"], json!(true));
+                    assert_eq!(body["meeting"]["id"], json!(meeting));
+                    let seen_at = Instant::now();
+                    let page = body["segments"].as_array().unwrap();
+                    observed.extend(
+                        page.iter()
+                            .map(|row| (row["id"].as_i64().unwrap(), seen_at)),
+                    );
+                    cursor = body["next_after_segment_id"].as_i64().unwrap();
+
+                    if drain.is_none() {
+                        match finished.try_recv() {
+                            Ok(expected) => {
+                                drain = Some((expected, Instant::now() + Duration::from_secs(5)));
+                            }
+                            Err(mpsc::TryRecvError::Disconnected) => {
+                                panic!("writer did not finish")
+                            }
+                            Err(mpsc::TryRecvError::Empty) => {}
+                        }
+                    }
+                    if let Some((expected, deadline)) = drain {
+                        if observed.len() >= expected {
+                            break;
+                        }
+                        assert!(
+                            Instant::now() < deadline,
+                            "cursor did not drain all written ids"
+                        );
+                    }
+                    if page.len() < MAX_ITEMS {
+                        thread::sleep(poll);
+                    }
+                }
+                observed
+            });
+            (writer.join().unwrap(), reader.join().unwrap())
+        });
+
+        assert!(!written.is_empty());
+        let written_ids: Vec<_> = written.iter().map(|&(id, _, _)| id).collect();
+        let observed_ids: Vec<_> = observed.iter().map(|&(id, _)| id).collect();
+        assert_eq!(
+            written_ids, observed_ids,
+            "read ids differ from written ids"
+        );
+        assert!(observed_ids.windows(2).all(|ids| ids[0] + 1 == ids[1]));
+
+        let slowest_insert = written
+            .iter()
+            .map(|&(_, _, elapsed)| elapsed)
+            .max()
+            .unwrap();
+        let slowest_visibility = written
+            .iter()
+            .zip(&observed)
+            .map(|(&(_, committed, _), &(_, seen))| seen.saturating_duration_since(committed))
+            .max()
+            .unwrap();
+        println!(
+            "segments: {}; slowest visibility: {:?}; slowest insert: {:?}; busy-retry count: not observable",
+            written.len(),
+            slowest_visibility,
+            slowest_insert
+        );
+        if enforce_timing {
+            assert!(slowest_visibility <= Duration::from_secs(2));
+            assert!(slowest_insert < Duration::from_millis(250));
+        }
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn live_read_keeps_pace_with_concurrent_production_writes() {
+        concurrent_live_read_fixture(Duration::from_secs(10), Duration::from_millis(200), false);
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    #[ignore = "10-minute concurrent SQLite soak"]
+    fn live_read_concurrent_production_writes_soak() {
+        concurrent_live_read_fixture(Duration::from_secs(10 * 60), Duration::from_secs(1), true);
+    }
+
     #[test]
     fn list_meetings_query_searches_beyond_newest_fifty_meetings() {
         let dir = tempfile::tempdir().unwrap();
