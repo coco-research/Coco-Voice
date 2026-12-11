@@ -1233,6 +1233,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Để chỉ chia sẻ cuộc họp đang diễn ra, hãy tắt “{{past}}” và “{{todos}}”.",
+      "askIsSeparate": "Có một công tắc riêng trong Cài đặt → Cài đặt khác để cho phép tác nhân hỏi bạn bằng giọng nói.",
       "disabledSwitchesHint": "Khi Quyền truy cập tác nhân tắt, các công tắc này bị làm mờ và không thể thay đổi.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

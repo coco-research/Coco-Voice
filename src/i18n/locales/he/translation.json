@@ -1233,6 +1233,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "כדי לשתף רק את הפגישה שמתקיימת עכשיו, כבו את ״{{past}}״ ואת ״{{todos}}״.",
+      "askIsSeparate": "כדי לאפשר לסוכנים לשאול אתכם שאלה בקול, יש מתג נפרד בהגדרות → הגדרות נוספות.",
       "disabledSwitchesHint": "כשגישת סוכן כבויה, המתגים האלה מופיעים מעומעמים ואי אפשר לשנות אותם.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

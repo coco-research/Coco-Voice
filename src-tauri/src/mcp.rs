@@ -2154,6 +2154,52 @@ mod tests {
     }
 
     #[test]
+    fn live_only_agent_access_allows_current_transcript_and_refuses_other_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        seed_stores(p);
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_live":true,"agent_access_past":false,"agent_access_todos":false}}"#,
+        )
+        .unwrap();
+
+        let tool_call = |name: &str, args: Value| {
+            call(p, 1, "tools/call", json!({"name": name, "arguments": args}))
+        };
+        let live = tool_call("live_meeting_transcript", json!({}));
+        assert_eq!(live["result"]["isError"], json!(false));
+        let transcript: Value =
+            serde_json::from_str(live["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(transcript["segments"][0]["text"], json!("First live line"));
+
+        for (tool, args, code) in [
+            ("list_meetings", json!({}), "past_access_disabled"),
+            (
+                "get_meeting",
+                json!({"meeting_id": 1}),
+                "past_access_disabled",
+            ),
+            (
+                "get_meeting_markdown",
+                json!({"meeting_id": 1}),
+                "past_access_disabled",
+            ),
+            (
+                "ask_meetings",
+                json!({"question": "homepage"}),
+                "past_access_disabled",
+            ),
+            ("list_todos", json!({}), "todos_access_disabled"),
+        ] {
+            let reply = tool_call(tool, args);
+            assert_eq!(reply["result"]["isError"], json!(true), "{tool}");
+            let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains(code), "{tool}: {text}");
+        }
+    }
+
+    #[test]
     fn every_switch_refusal_leads_with_the_fix_and_matches_en_labels() {
         let en_path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/i18n/locales/en/translation.json");
