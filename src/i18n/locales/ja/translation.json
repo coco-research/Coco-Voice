@@ -903,6 +903,7 @@
       "appleOff": "後処理なし: Apple AI オフ",
       "tooLong": "長すぎるためそのまま貼り付け",
       "stoppedEarly": "そのまま貼り付け",
+      "timedOut": "Pasted as said",
       "modelFailed": "モデル読み込み失敗、そのまま貼り付け",
       "fallbackNeedsYou": "後処理なし",
       "fallbackThisTake": "そのまま貼り付け"
@@ -916,6 +917,7 @@
       "appleOff": "後処理はオフです: この Mac では Apple Intelligence を利用できません。",
       "tooLong": "今回は後処理を実行しませんでした: テキストがデバイス上のモデルには長すぎました。",
       "stoppedEarly": "今回は後処理を実行しませんでした: デバイス上のモデルが途中で停止しました。",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "今回は後処理を実行しませんでした: デバイス上のモデルを読み込めませんでした。"
     },
     "announce": "{{sentence}} そのまま貼り付けました。",

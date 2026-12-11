@@ -903,6 +903,7 @@
       "appleOff": "ללא עריכה: Apple AI כבוי",
       "tooLong": "ארוך מדי, הודבק כפי שהוא",
       "stoppedEarly": "הודבק כפי שהוא",
+      "timedOut": "Pasted as said",
       "modelFailed": "המודל לא נטען, הודבק כפי שהוא",
       "fallbackNeedsYou": "ללא עריכה",
       "fallbackThisTake": "הודבק כפי שהוא"
@@ -916,6 +917,7 @@
       "appleOff": "העיבוד המשלים כבוי: Apple Intelligence אינו זמין ב-Mac הזה.",
       "tooLong": "העיבוד המשלים לא רץ הפעם: הטקסט היה ארוך מדי עבור המודל המקומי.",
       "stoppedEarly": "העיבוד המשלים לא רץ הפעם: המודל המקומי נעצר מוקדם.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "העיבוד המשלים לא רץ הפעם: המודל המקומי לא נטען."
     },
     "announce": "{{sentence}} הטקסט הודבק כפי שהוא.",

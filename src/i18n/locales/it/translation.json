@@ -903,6 +903,7 @@
       "appleOff": "Non migliorato: Apple AI disattivata",
       "tooLong": "Troppo lungo, incollato così com'è",
       "stoppedEarly": "Incollato così com'è",
+      "timedOut": "Pasted as said",
       "modelFailed": "Modello non caricato, testo invariato",
       "fallbackNeedsYou": "Non migliorato",
       "fallbackThisTake": "Incollato così com'è"
@@ -916,6 +917,7 @@
       "appleOff": "La post-elaborazione è disattivata: Apple Intelligence non è disponibile su questo Mac.",
       "tooLong": "La post-elaborazione non è stata eseguita questa volta: il testo era troppo lungo per il modello sul dispositivo.",
       "stoppedEarly": "La post-elaborazione non è stata eseguita questa volta: il modello sul dispositivo si è fermato in anticipo.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "La post-elaborazione non è stata eseguita questa volta: il modello sul dispositivo non si è caricato."
     },
     "announce": "{{sentence}} Incollato così com'è.",
