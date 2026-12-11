@@ -36,6 +36,7 @@ use tauri::Manager;
 use tauri::{AppHandle, Emitter};
 use tauri_specta::Event;
 
+const CLEANUP_DEADLINE: Duration = Duration::from_secs(20);
 const CANCELLATION_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 /// How long the overlay stays up after paste when a cleanup status was sent, so the
@@ -400,6 +401,53 @@ where
     }
 }
 
+struct CancelCleanupOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelCleanupOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+pub(crate) async fn cleanup_with_deadline<F, T>(
+    deadline: Duration,
+    operation: impl FnOnce(Arc<AtomicBool>) -> F,
+    on_timeout: impl FnOnce(CleanupStatus),
+) -> Result<T, tokio::time::error::Elapsed>
+where
+    F: Future<Output = T>,
+{
+    // Dropping the await alone cannot stop a blocking local-model worker.
+    let cancel = CancelCleanupOnDrop(Arc::new(AtomicBool::new(false)));
+    let result = tokio::time::timeout(deadline, operation(Arc::clone(&cancel.0))).await;
+    if result.is_err() {
+        cancel.0.store(true, Ordering::Release);
+        on_timeout(CleanupStatus::timed_out());
+    }
+    result
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+static APPLE_CLEANUP_SLOT: Lazy<Arc<tokio::sync::Semaphore>> =
+    Lazy::new(|| Arc::new(tokio::sync::Semaphore::new(1)));
+
+#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+fn spawn_apple_cleanup<T: Send + 'static>(
+    slot: &Arc<tokio::sync::Semaphore>,
+    work: impl FnOnce() -> T + Send + 'static,
+    on_busy: impl FnOnce(CleanupStatus),
+) -> Option<tauri::async_runtime::JoinHandle<T>> {
+    let Ok(permit) = Arc::clone(slot).try_acquire_owned() else {
+        on_busy(CleanupStatus::busy());
+        return None;
+    };
+    Some(tauri::async_runtime::spawn_blocking(move || {
+        // A timed-out caller detaches the worker; only the worker releases this permit.
+        let _permit = permit;
+        work()
+    }))
+}
+
 /// Live-dictation cancel signal for the on-device LLM.
 ///
 /// `started` is the generation counter snapshotted when recording stopped.
@@ -426,10 +474,7 @@ fn note_cancel_if_generation_moved(flag: &AtomicBool, started: u64, current: u64
 
 /// Poll the pipeline cancel counter and raise `flag` when it moves.
 ///
-/// Dropping the `generate_text` future does not stop the llama.cpp thread,
-/// and dropping this handle must not either: a cancel drops the cleanup
-/// future, so the watcher has to keep running and set the flag. Abort it
-/// only after generation returns.
+/// Dropping the cleanup future raises the same flag through CancelCleanupOnDrop.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn watch_generation_cancel(
     flag: Arc<AtomicBool>,
@@ -570,7 +615,18 @@ fn build_post_process_messages(
 
 /// The settings half of "can this provider run": it is registered, has a model,
 /// and has the API key it needs. The caller checks the platform and the machine.
-fn provider_configured(settings: &AppSettings, provider_id: &str) -> Result<(), SkipReason> {
+fn provider_needs_key(provider_id: &str) -> bool {
+    !matches!(
+        provider_id,
+        LOCAL_LLM_PROVIDER_ID | APPLE_INTELLIGENCE_PROVIDER_ID | "custom"
+    )
+}
+
+fn provider_configured(
+    settings: &AppSettings,
+    provider_id: &str,
+    has_key: impl FnOnce() -> bool,
+) -> Result<(), SkipReason> {
     if settings.post_process_provider(provider_id).is_none() {
         return Err(SkipReason::ProviderNotFound);
     }
@@ -583,15 +639,53 @@ fn provider_configured(settings: &AppSettings, provider_id: &str) -> Result<(), 
     }
 
     // The on-device providers and a custom (local server) endpoint take no key.
-    let keyless = matches!(
-        provider_id,
-        LOCAL_LLM_PROVIDER_ID | APPLE_INTELLIGENCE_PROVIDER_ID | "custom"
-    );
-    if !keyless && !is_set(settings.post_process_api_keys.get(provider_id)) {
+    if provider_needs_key(provider_id) && !has_key() {
         return Err(SkipReason::NoApiKey);
     }
 
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) async fn read_selected_cleanup_key(
+    settings: &AppSettings,
+    store: impl crate::secret_store::SecretStore + Send + 'static,
+) -> Result<Option<String>, &'static str> {
+    let provider = &settings.post_process_provider_id;
+    if matches!(
+        provider.as_str(),
+        LOCAL_LLM_PROVIDER_ID | APPLE_INTELLIGENCE_PROVIDER_ID
+    ) || provider_configured(settings, provider, || true).is_err()
+    {
+        return Ok(None);
+    }
+
+    // Ask the Keychain once, outside the async worker. Eligibility and the
+    // outbound request use this same value.
+    let provider = provider.clone();
+    tauri::async_runtime::spawn_blocking(move || store.get(&provider))
+        .await
+        .unwrap_or(Err("keychain_read_failed"))
+}
+
+#[cfg(target_os = "macos")]
+fn report_cleanup_key_echo<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
+    warn!("provider_response_contained_key");
+    CleanupStatus::stopped_early().emit(app).is_ok()
+}
+
+#[cfg(target_os = "macos")]
+fn discard_cleanup_key_echo<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    output: &str,
+    key: &str,
+    status_emitted: &mut bool,
+) -> bool {
+    if !crate::llm_client::reflects_key(output, key) {
+        return false;
+    }
+    *status_emitted |= report_cleanup_key_echo(app);
+    true
 }
 
 /// Logs why cleanup was skipped and tells the UI. Returns whether the UI was told.
@@ -618,23 +712,33 @@ async fn post_process_transcription(
     local_llm_cancel: Option<LocalLlmCancel>,
     status_emitted: &mut bool,
     used_local_stock_prompt: &mut bool,
-) -> Option<String> {
+) -> Result<Option<String>, tokio::time::error::Elapsed> {
     #[cfg(all(test, feature = "meetings"))]
     POST_PROCESS_CALLS.fetch_add(1, Ordering::SeqCst);
     // Every provider path funnels through here: a blank result (zero-width
     // characters survive `trim`) must fall back to the raw transcript.
-    non_blank(
-        post_process_transcription_inner(
-            app,
-            settings,
-            transcription,
-            prior_output,
-            local_llm_cancel,
-            status_emitted,
-            used_local_stock_prompt,
-        )
-        .await,
+    let status_for_cleanup = &mut *status_emitted;
+    let result = cleanup_with_deadline(
+        CLEANUP_DEADLINE,
+        move |cancel| {
+            post_process_transcription_inner(
+                app,
+                settings,
+                transcription,
+                prior_output,
+                local_llm_cancel,
+                cancel,
+                status_for_cleanup,
+                used_local_stock_prompt,
+            )
+        },
+        |status| {
+            let _ = status.emit(app);
+        },
     )
+    .await;
+    *status_emitted |= result.is_err();
+    result.map(non_blank)
 }
 
 /// Resolves the prompt text and whether it is the unedited on-device stock
@@ -686,13 +790,14 @@ async fn post_process_transcription_inner(
     transcription: &str,
     prior_output: Option<&str>,
     local_llm_cancel: Option<LocalLlmCancel>,
+    cancel: Arc<AtomicBool>,
     status_emitted: &mut bool,
     used_local_stock_prompt: &mut bool,
 ) -> Option<String> {
     *used_local_stock_prompt = false;
     // Only the macOS-only on-device path reads the cancel signal.
     #[cfg(not(target_os = "macos"))]
-    let _ = &local_llm_cancel;
+    let _ = (&local_llm_cancel, &cancel);
 
     let prompt = match check_global_preconditions(
         transcription,
@@ -720,8 +825,18 @@ async fn post_process_transcription_inner(
             .unwrap_or_default()
     };
 
+    #[cfg(target_os = "macos")]
+    let selected_key = read_selected_cleanup_key(settings, crate::secret_store::KEYCHAIN).await;
+    #[cfg(not(target_os = "macos"))]
+    let selected_key = settings.post_process_api_key(&settings.post_process_provider_id);
+
     let provider_usable = |provider_id: &str| -> Result<(), SkipReason> {
-        provider_configured(settings, provider_id)?;
+        provider_configured(settings, provider_id, || {
+            provider_id == settings.post_process_provider_id.as_str()
+                && selected_key
+                    .as_ref()
+                    .is_ok_and(|key| key.as_ref().is_some_and(|value| !value.trim().is_empty()))
+        })?;
 
         if provider_id == APPLE_INTELLIGENCE_PROVIDER_ID {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -790,17 +905,21 @@ async fn post_process_transcription_inner(
             transcription,
             prior_output,
             local_llm_cancel,
+            cancel,
             status_emitted,
             streams_cleanup_progress(&provider.id),
         )
         .await;
     }
 
-    let api_key = settings
-        .post_process_api_keys
-        .get(&provider_id)
-        .cloned()
-        .unwrap_or_default();
+    let api_key = match selected_key {
+        Ok(key) => key.unwrap_or_default(),
+        Err(code) => {
+            warn!("{code}");
+            *status_emitted |= skip_cleanup(app, &SkipReason::NoApiKey);
+            return None;
+        }
+    };
 
     // Disable reasoning for providers where post-processing rarely benefits from it.
     // - custom: top-level reasoning_effort (works for local OpenAI-compat servers)
@@ -845,12 +964,25 @@ async fn post_process_transcription_inner(
                 *used_local_stock_prompt = provider_stock_prompt;
 
                 let token_limit = model.trim().parse::<i32>().unwrap_or(0);
-                return match apple_intelligence::process_text_with_system_prompt(
-                    &system_prompt,
-                    &user_content,
-                    token_limit,
-                ) {
-                    Ok(result) => {
+                let Some(work) = spawn_apple_cleanup(
+                    &APPLE_CLEANUP_SLOT,
+                    move || {
+                        apple_intelligence::process_text_with_system_prompt(
+                            &system_prompt,
+                            &user_content,
+                            token_limit,
+                        )
+                    },
+                    |status| {
+                        let _ = status.emit(app);
+                        *status_emitted = true;
+                    },
+                ) else {
+                    debug!("Apple Intelligence cleanup is still running; pasting the raw text");
+                    return None;
+                };
+                return match work.await {
+                    Ok(Ok(result)) => {
                         if result.trim().is_empty() {
                             debug!("Apple Intelligence returned an empty response");
                             None
@@ -863,8 +995,12 @@ async fn post_process_transcription_inner(
                             Some(result)
                         }
                     }
-                    Err(err) => {
+                    Ok(Err(err)) => {
                         error!("Apple Intelligence post-processing failed: {}", err);
+                        None
+                    }
+                    Err(err) => {
+                        error!("Apple Intelligence cleanup worker failed: {}", err);
                         None
                     }
                 };
@@ -910,28 +1046,44 @@ async fn post_process_transcription_inner(
                             json.get(TRANSCRIPTION_FIELD).and_then(|t| t.as_str())
                         {
                             let result = strip_invisible_chars(transcription_value);
+                            // JSON decoding and normalization can reveal an echo the client missed.
+                            #[cfg(target_os = "macos")]
+                            if discard_cleanup_key_echo(app, &result, &api_key, status_emitted) {
+                                return None;
+                            }
                             debug!(
                                 "Structured output post-processing succeeded for provider '{}'. Output length: {} chars",
                                 provider.id,
                                 result.len()
                             );
                             return Some(result);
-                        } else {
-                            error!("Structured output response missing 'transcription' field");
-                            return Some(strip_invisible_chars(&content));
                         }
+                        error!("Structured output response missing 'transcription' field");
                     }
-                    Err(e) => {
+                    Err(_error) => {
+                        #[cfg(target_os = "macos")]
+                        error!("Failed to parse structured output JSON");
+                        #[cfg(not(target_os = "macos"))]
                         error!(
                             "Failed to parse structured output JSON: {}. Returning raw content.",
-                            e
+                            _error
                         );
-                        return Some(strip_invisible_chars(&content));
                     }
                 }
+                let content = strip_invisible_chars(&content);
+                #[cfg(target_os = "macos")]
+                if discard_cleanup_key_echo(app, &content, &api_key, status_emitted) {
+                    return None;
+                }
+                return Some(content);
             }
             Ok(None) => {
                 error!("LLM API response has no content");
+                return None;
+            }
+            #[cfg(target_os = "macos")]
+            Err(e) if e == crate::llm_client::PROVIDER_RESPONSE_CONTAINED_KEY => {
+                *status_emitted |= report_cleanup_key_echo(app);
                 return None;
             }
             Err(e) => {
@@ -955,7 +1107,7 @@ async fn post_process_transcription_inner(
 
     match crate::llm_client::send_chat_completion(
         &provider,
-        api_key,
+        api_key.clone(),
         &model,
         processed_prompt,
         reasoning_effort,
@@ -965,6 +1117,11 @@ async fn post_process_transcription_inner(
     {
         Ok(Some(content)) => {
             let content = strip_invisible_chars(&content);
+            // Check the normalized legacy output again before returning it.
+            #[cfg(target_os = "macos")]
+            if discard_cleanup_key_echo(app, &content, &api_key, status_emitted) {
+                return None;
+            }
             debug!(
                 "LLM post-processing succeeded for provider '{}'. Output length: {} chars",
                 provider.id,
@@ -974,6 +1131,11 @@ async fn post_process_transcription_inner(
         }
         Ok(None) => {
             error!("LLM API response has no content");
+            None
+        }
+        #[cfg(target_os = "macos")]
+        Err(e) if e == crate::llm_client::PROVIDER_RESPONSE_CONTAINED_KEY => {
+            *status_emitted |= report_cleanup_key_echo(app);
             None
         }
         Err(e) => {
@@ -1058,8 +1220,7 @@ fn emit_cleanup_progress(app: &AppHandle, text: &str, done: bool) {
     .emit(app);
 }
 
-/// Cancelling cleanup drops the caller future. Abort the preview then, and leave
-/// the cancel watcher alone so it can still stop the model.
+/// Dropping cleanup stops its preview and polling tasks.
 #[cfg(target_os = "macos")]
 struct AbortOnDrop(Option<tauri::async_runtime::JoinHandle<()>>);
 
@@ -1147,6 +1308,7 @@ async fn post_process_with_local_llm(
     transcription: &str,
     prior_output: Option<&str>,
     cancel: Option<LocalLlmCancel>,
+    deadline_cancel: Arc<AtomicBool>,
     status_emitted: &mut bool,
     stream_progress: bool,
 ) -> Option<String> {
@@ -1177,10 +1339,12 @@ async fn post_process_with_local_llm(
         (None, None)
     };
 
-    let cancel_watch = cancel.map(|cancel| {
-        let flag = Arc::new(AtomicBool::new(false));
-        let watcher = watch_generation_cancel(Arc::clone(&flag), cancel.started, cancel.audio);
-        (flag, watcher)
+    let _cancel_watch = cancel.map(|cancel| {
+        AbortOnDrop(Some(watch_generation_cancel(
+            Arc::clone(&deadline_cancel),
+            cancel.started,
+            cancel.audio,
+        )))
     });
     let generated = crate::local_llm::generate_text(
         &model_path,
@@ -1188,7 +1352,7 @@ async fn post_process_with_local_llm(
         &user_content,
         LOCAL_LLM_MAX_TOKENS,
         token_tx,
-        cancel_watch.as_ref().map(|(flag, _)| Arc::clone(flag)),
+        Some(deadline_cancel),
     )
     .await;
     // Stop the preview before paste. Abort returns at the next await, so this
@@ -1200,12 +1364,6 @@ async fn post_process_with_local_llm(
             let _ = handle.await;
         }
     }
-    // Finished run: stop polling. A dropped future skips this and leaves the
-    // watcher attached so it can still raise the flag.
-    if let Some((_, watcher)) = &cancel_watch {
-        watcher.abort();
-    }
-
     match generated {
         Ok(result) => {
             debug!(
@@ -1482,7 +1640,7 @@ pub(crate) async fn process_transcription_output(
             )
             .await
             {
-                Some(edited) => {
+                Ok(Some(edited)) => {
                     post_processed_text = Some(edited.clone());
                     final_text = edited;
                     // The guard clamps an implausibly long prior output to 0
@@ -1499,7 +1657,7 @@ pub(crate) async fn process_transcription_output(
                         }
                     }
                 }
-                None => {
+                Ok(None) | Err(_) => {
                     // No LLM edit was produced (e.g. no post-process provider or
                     // prompt is configured). There is nothing reliable to replace
                     // with, so fall back to appending the raw utterance.
@@ -1526,25 +1684,28 @@ pub(crate) async fn process_transcription_output(
             &mut used_local_stock_prompt,
         )
         .await;
-        let model_ran = non_blank(model_out.clone()).is_some();
-        let (next_final, next_processed) = apply_post_process_cleanup_core_with_policy(
-            &final_text,
-            true,
-            used_local_stock_prompt,
-            |_| model_out,
-        );
-        if let Some(processed_text) = next_processed {
-            post_processed_text = Some(processed_text);
-            final_text = next_final;
+        // An expired provider cannot change the raw-text fallback.
+        if let Ok(model_out) = model_out {
+            let model_ran = non_blank(model_out.clone()).is_some();
+            let (next_final, next_processed) = apply_post_process_cleanup_core_with_policy(
+                &final_text,
+                true,
+                used_local_stock_prompt,
+                |_| model_out,
+            );
+            if let Some(processed_text) = next_processed {
+                post_processed_text = Some(processed_text);
+                final_text = next_final;
 
-            if model_ran {
-                if let Some(prompt_id) = &settings.post_process_selected_prompt_id {
-                    if let Some(prompt) = settings
-                        .post_process_prompts
-                        .iter()
-                        .find(|prompt| &prompt.id == prompt_id)
-                    {
-                        post_process_prompt = Some(prompt.prompt.clone());
+                if model_ran {
+                    if let Some(prompt_id) = &settings.post_process_selected_prompt_id {
+                        if let Some(prompt) = settings
+                            .post_process_prompts
+                            .iter()
+                            .find(|prompt| &prompt.id == prompt_id)
+                        {
+                            post_process_prompt = Some(prompt.prompt.clone());
+                        }
                     }
                 }
             }
@@ -2476,6 +2637,75 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hung_cleanup_keeps_raw_text_and_reports_the_deadline() {
+        use std::time::{Duration, Instant};
+
+        let raw = "Invented fixture sentence.";
+        let started = Instant::now();
+        let mut status = None;
+        let result = tauri::async_runtime::block_on(super::cleanup_with_deadline(
+            Duration::from_millis(20),
+            |_| std::future::pending::<Option<String>>(),
+            |reason| status = Some(reason),
+        ));
+        let final_text = result.ok().flatten().unwrap_or_else(|| raw.to_string());
+        assert_eq!(final_text, raw);
+        assert_eq!(
+            status,
+            Some(crate::cleanup_resolver::CleanupStatus::timed_out())
+        );
+        assert!(started.elapsed() < Duration::from_millis(1020));
+    }
+
+    #[test]
+    fn blocked_apple_cleanup_rejects_the_next_call_until_the_worker_returns() {
+        use crate::cleanup_resolver::{CleanupStatus, CleanupStatusReason};
+
+        let raw = "The blue folder is ready.";
+        let slot = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        let (release, blocked) = std::sync::mpsc::channel();
+        tauri::async_runtime::block_on(async {
+            let first = super::spawn_apple_cleanup(
+                &slot,
+                move || {
+                    blocked
+                        .recv_timeout(std::time::Duration::from_secs(2))
+                        .unwrap();
+                },
+                |_| panic!("the first call should have the slot"),
+            )
+            .unwrap();
+            let mut status = None;
+            let second = super::spawn_apple_cleanup(
+                &slot,
+                || panic!("a second call started"),
+                |reason| status = Some(reason),
+            );
+            let model_out = match second {
+                Some(work) => Some(work.await.unwrap()),
+                None => None,
+            };
+            let (pasted, processed) =
+                super::apply_post_process_cleanup_core_with_policy(raw, true, true, |_| model_out);
+            assert_eq!(pasted, raw);
+            assert_eq!(processed, None);
+            assert_eq!(
+                status,
+                Some(CleanupStatus {
+                    reason: CleanupStatusReason::Busy,
+                    needs_action: false,
+                }),
+            );
+            release.send(()).unwrap();
+            first.await.unwrap();
+            super::spawn_apple_cleanup(&slot, || (), |_| panic!("the slot was not released"))
+                .unwrap()
+                .await
+                .unwrap();
+        });
+    }
+
     #[cfg(target_os = "macos")]
     use super::local_llm_error_status;
     use super::{
@@ -2507,33 +2737,30 @@ mod tests {
         };
 
         assert_eq!(
-            provider_configured(&settings, "nope"),
+            provider_configured(&settings, "nope", || false),
             Err(SkipReason::ProviderNotFound)
         );
 
         // A hosted provider needs a model, then a key.
         assert_eq!(
-            provider_configured(&settings, "openai"),
+            provider_configured(&settings, "openai", || false),
             Err(SkipReason::NoModelConfigured)
         );
         set_model(&mut settings, "openai", "  ");
         assert_eq!(
-            provider_configured(&settings, "openai"),
+            provider_configured(&settings, "openai", || false),
             Err(SkipReason::NoModelConfigured)
         );
         set_model(&mut settings, "openai", "gpt-4o-mini");
         assert_eq!(
-            provider_configured(&settings, "openai"),
+            provider_configured(&settings, "openai", || false),
             Err(SkipReason::NoApiKey)
         );
-        settings
-            .post_process_api_keys
-            .insert("openai".into(), "sk-test".into());
-        assert_eq!(provider_configured(&settings, "openai"), Ok(()));
+        assert_eq!(provider_configured(&settings, "openai", || true), Ok(()));
 
         // A custom (local server) endpoint needs no key.
         set_model(&mut settings, "custom", "llama3");
-        assert_eq!(provider_configured(&settings, "custom"), Ok(()));
+        assert_eq!(provider_configured(&settings, "custom", || false), Ok(()));
     }
 
     #[cfg(target_os = "macos")]
@@ -2562,8 +2789,54 @@ mod tests {
     fn the_on_device_provider_is_configured_by_default_without_a_key() {
         let settings = crate::settings::get_default_settings();
         assert_eq!(
-            provider_configured(&settings, crate::settings::LOCAL_LLM_PROVIDER_ID),
+            provider_configured(&settings, crate::settings::LOCAL_LLM_PROVIDER_ID, || false),
             Ok(())
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn reflected_cleanup_key_is_discarded_and_announces_this_take_only() {
+        use tauri::Listener;
+
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        tauri_specta::Builder::<tauri::test::MockRuntime>::new()
+            .events(tauri_specta::collect_events![
+                crate::cleanup_resolver::CleanupStatus
+            ])
+            .mount_events(&app);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.listen("cleanup-status", move |event| {
+            let _ = tx.send(event.payload().to_string());
+        });
+
+        let key = "test-key-reflected-by-provider";
+        let mut status_emitted = false;
+        assert!(!super::discard_cleanup_key_echo(
+            app.handle(),
+            "synthetic clean output",
+            key,
+            &mut status_emitted,
+        ));
+        assert!(!status_emitted);
+        assert!(rx.try_recv().is_err());
+
+        assert!(super::discard_cleanup_key_echo(
+            app.handle(),
+            "echo of test-key-reflected-by-provider",
+            key,
+            &mut status_emitted,
+        ));
+        assert!(status_emitted);
+        let payload = rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("cleanup status");
+        assert!(!payload.contains(key));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&payload).unwrap(),
+            serde_json::json!({"reason": "stopped_early", "needs_action": false})
         );
     }
 

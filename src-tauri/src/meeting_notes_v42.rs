@@ -11,7 +11,9 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::managers::meetings::{MeetingSegment, MeetingsStore};
+use crate::managers::meetings::MeetingSegment;
+#[doc(hidden)]
+pub use crate::managers::meetings::{MeetingChannel, MeetingsStore};
 use crate::meeting_notes::{build_notes_prompt, parse_notes_reply, NoteKind, PromptSegment};
 use crate::meeting_notes_runner::{generate_meeting_notes_with_headings, NotesGenerator};
 
@@ -130,6 +132,10 @@ struct GuidedGen<'a, G> {
 impl<G: NotesGenerator> NotesGenerator for GuidedGen<'_, G> {
     fn context_window(&mut self) -> Result<usize> {
         self.inner.context_window()
+    }
+
+    fn set_job_piece_count(&mut self, pieces: usize) {
+        self.inner.set_job_piece_count(pieces);
     }
 
     fn extra_prompt_tokens(&self) -> usize {

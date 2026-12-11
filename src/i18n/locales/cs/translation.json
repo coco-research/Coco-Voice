@@ -903,6 +903,8 @@
       "appleOff": "Neupraveno: Apple AI je vypnuto",
       "tooLong": "Příliš dlouhé, vloženo beze změny",
       "stoppedEarly": "Vloženo beze změny",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Model se nenačetl, vloženo beze změny",
       "fallbackNeedsYou": "Neupraveno",
       "fallbackThisTake": "Vloženo beze změny"
@@ -916,6 +918,8 @@
       "appleOff": "Následné zpracování je vypnuté: Apple Intelligence není na tomto Macu k dispozici.",
       "tooLong": "Následné zpracování tentokrát neproběhlo: text byl příliš dlouhý pro místní model.",
       "stoppedEarly": "Následné zpracování tentokrát neproběhlo: místní model skončil předčasně.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Následné zpracování tentokrát neproběhlo: místní model se nenačetl."
     },
     "announce": "{{sentence}} Vloženo beze změny.",
@@ -1097,6 +1101,7 @@
       "notesSoFarPending": "Poznámky se objeví za několik minut.",
       "nothingLeftOut": "Nic nebylo vynecháno.",
       "nothingWasSaid": "Nic nebylo řečeno, takže nejsou žádné poznámky.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice se při vytváření poznámek zavřelo.",
       "reasonNoModel": "Není stažen žádný model pro úpravy. Stáhněte si ho v sekci Modely.",
       "reasonUnavailable": "Poznámky na tomto systému zatím nejsou dostupné.",

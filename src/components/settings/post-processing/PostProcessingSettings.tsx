@@ -90,6 +90,8 @@ const bannerAction = (
           : "download";
     case "tooLong":
     case "stoppedEarly":
+    case "timedOut":
+    case "busy":
     case "modelFailed":
       return null;
   }

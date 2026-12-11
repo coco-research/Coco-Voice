@@ -903,6 +903,8 @@
       "appleOff": "未润色：Apple AI 已关闭",
       "tooLong": "过长，已原样粘贴",
       "stoppedEarly": "已原样粘贴",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "模型未加载，已原样粘贴",
       "fallbackNeedsYou": "未润色",
       "fallbackThisTake": "已原样粘贴"
@@ -916,6 +918,8 @@
       "appleOff": "后处理已关闭：此 Mac 上无法使用 Apple Intelligence。",
       "tooLong": "本次未执行后处理：文本对设备端模型来说太长。",
       "stoppedEarly": "本次未执行后处理：设备端模型提前停止。",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "本次未执行后处理：设备端模型未能加载。"
     },
     "announce": "{{sentence}}已原样粘贴。",
@@ -1097,6 +1101,7 @@
       "notesSoFarPending": "纪要将在几分钟后显示。",
       "nothingLeftOut": "没有遗漏任何内容。",
       "nothingWasSaid": "没有检测到发言，因此没有纪要。",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "生成纪要时 Coco Voice 已关闭。",
       "reasonNoModel": "未下载润色模型，请在“模型”中下载。",
       "reasonUnavailable": "此系统暂不支持纪要功能。",
