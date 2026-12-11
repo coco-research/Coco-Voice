@@ -1235,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "進行中の会議だけを共有するには、「{{past}}」と「{{todos}}」をオフにします。",
+      "askIsSeparate": "エージェントから音声で質問を受けるには、設定 → その他の設定にある別のスイッチを使います。",
       "disabledSwitchesHint": "エージェント連携がオフの間、これらのスイッチはグレー表示され変更できません。",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

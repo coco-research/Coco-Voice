@@ -6,6 +6,16 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.26.1](https://github.com/coco-research/Coco-Voice/compare/v0.26.0...v0.26.1) (2026-12-08)
+
+
+### Fixed
+
+* **mcp:** lead every refusal with how to fix it ([#464](https://github.com/coco-research/Coco-Voice/issues/464)) ([0cd53cb](https://github.com/coco-research/Coco-Voice/commit/0cd53cb6d069582d76682c20a538d4e5dde4ac29))
+* **meetings:** always write a fresh backup before a database update ([#459](https://github.com/coco-research/Coco-Voice/issues/459)) ([cf28ddb](https://github.com/coco-research/Coco-Voice/commit/cf28ddb384bcc054ea5080ccc04a50907e704acb)), closes [#455](https://github.com/coco-research/Coco-Voice/issues/455) [#456](https://github.com/coco-research/Coco-Voice/issues/456)
+* **meetings:** say how to share only the live meeting on Agent access ([#463](https://github.com/coco-research/Coco-Voice/issues/463)) ([eeb1d4a](https://github.com/coco-research/Coco-Voice/commit/eeb1d4a078df7d06b75515fbfb842df9977fc317))
+* **settings:** name Meetings → Agent access in the agents card when Meetings is off ([#461](https://github.com/coco-research/Coco-Voice/issues/461)) ([ef33c4a](https://github.com/coco-research/Coco-Voice/commit/ef33c4acef22d4dbb611070cc7dd74f2665979e0))
+
 ## [0.26.0](https://github.com/coco-research/Coco-Voice/compare/v0.25.2...v0.26.0) (2026-12-06)
 
 

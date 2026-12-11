@@ -1235,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Para compartilhar apenas a reunião em andamento, desative “{{past}}” e “{{todos}}”.",
+      "askIsSeparate": "Há um botão separado para permitir que agentes façam perguntas por voz em Configurações → Mais configurações.",
       "disabledSwitchesHint": "Quando o Acesso do agente está desativado, estas chaves ficam esmaecidas e não podem ser alteradas.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

@@ -51,6 +51,23 @@ const { useSettingsStore } = await import("../src/stores/settingsStore");
 const wrap = (node: React.ReactNode) =>
   renderToStaticMarkup(<I18nextProvider i18n={i18n}>{node}</I18nextProvider>);
 
+test("Agent access explains live-only sharing and the separate voice switch", () => {
+  const html = wrap(<AgentAccessView />);
+  expect(html).toContain(
+    "To share only the meeting happening now, turn off Past meetings and To-dos.",
+  );
+  const subtitle = renderToStaticMarkup(
+    <>
+      {en.meetings.agent.subtitle} Agents asking you a question by voice is a
+      separate switch, in Settings → More settings.
+    </>,
+  );
+  expect(html).toContain(subtitle + "</p>");
+  const settingsPath =
+    en.sidebar.settings + " → " + en.v022.settings.moreSettingsHeading;
+  expect(settingsPath).toBe("Settings → More settings");
+});
+
 describe("Agent access page is restored with V1-V4 copy and default-off guards", () => {
   test("both route tables include meetings-agent", () => {
     const navIds = NAV_SHELL_ROUTES.map((r) => r.id as string);

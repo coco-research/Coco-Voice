@@ -1235,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "要仅共享正在进行的会议，请关闭“{{past}}”和“{{todos}}”。",
+      "askIsSeparate": "是否允许智能体通过语音向你提问，由设置 → 更多设置中的独立开关控制。",
       "disabledSwitchesHint": "关闭智能体访问时，这些开关会显示为灰色且无法更改。",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

@@ -1235,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Щоб ділитися лише поточною зустріччю, вимкніть «{{past}}» і «{{todos}}».",
+      "askIsSeparate": "Дозвіл агентам ставити вам запитання голосом вмикається окремим перемикачем у розділі Налаштування → Інші налаштування.",
       "disabledSwitchesHint": "Коли Доступ агента вимкнено, ці перемикачі відображаються неактивними і їх не можна змінити.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

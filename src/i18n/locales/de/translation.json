@@ -1235,6 +1235,8 @@
       "copyCommand": "Kopieren",
       "recentReadsHeading": "Letzte Lesezugriffe",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Um nur die laufende Besprechung zu teilen, schalte „{{past}}“ und „{{todos}}“ aus.",
+      "askIsSeparate": "Für Fragen von Agenten per Sprache gibt es einen separaten Schalter unter Einstellungen → Weitere Einstellungen.",
       "disabledSwitchesHint": "Wenn der Agentenzugriff ausgeschaltet ist, werden diese Schalter ausgegraut angezeigt und können nicht geändert werden.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

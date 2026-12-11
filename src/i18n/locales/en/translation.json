@@ -1235,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "To share only the meeting happening now, turn off {{past}} and {{todos}}.",
+      "askIsSeparate": "Agents asking you a question by voice is a separate switch, in Settings → More settings.",
       "disabledSwitchesHint": "When Agent access is off, these switches show greyed out and can't be changed.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

@@ -1235,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Yalnızca şu anda devam eden toplantıyı paylaşmak için “{{past}}” ve “{{todos}}” seçeneklerini kapatın.",
+      "askIsSeparate": "Aracıların size sesli soru sorabilmesi için Ayarlar → Diğer ayarlar bölümünde ayrı bir anahtar vardır.",
       "disabledSwitchesHint": "Aracı erişimi kapalıyken bu anahtarlar soluk görünür ve değiştirilemez.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
