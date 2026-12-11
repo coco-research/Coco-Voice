@@ -903,6 +903,7 @@
       "appleOff": "Non amélioré : Apple AI désactivée",
       "tooLong": "Trop long, collé tel quel",
       "stoppedEarly": "Collé tel quel",
+      "timedOut": "Pasted as said",
       "modelFailed": "Modèle non chargé, collé tel quel",
       "fallbackNeedsYou": "Non amélioré",
       "fallbackThisTake": "Collé tel quel"
@@ -916,6 +917,7 @@
       "appleOff": "Le post-traitement est désactivé : Apple Intelligence n'est pas disponible sur ce Mac.",
       "tooLong": "Le post-traitement n'a pas été exécuté cette fois : le texte était trop long pour le modèle sur l'appareil.",
       "stoppedEarly": "Le post-traitement n'a pas été exécuté cette fois : le modèle sur l'appareil s'est arrêté trop tôt.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "Le post-traitement n'a pas été exécuté cette fois : le modèle sur l'appareil ne s'est pas chargé."
     },
     "announce": "{{sentence}} Collé tel quel.",
@@ -1233,6 +1235,8 @@
       "copyCommand": "Copier",
       "recentReadsHeading": "Lectures récentes",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Pour partager uniquement la réunion en cours, désactivez « {{past}} » et « {{todos}} ».",
+      "askIsSeparate": "L’autorisation donnée aux agents de vous poser une question à voix haute se règle séparément dans Paramètres → Plus de paramètres.",
       "disabledSwitchesHint": "Lorsque Accès agent est désactivé, ces interrupteurs sont grisés et ne peuvent pas être modifiés.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

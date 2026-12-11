@@ -903,6 +903,7 @@
       "appleOff": "未潤飾：Apple AI 已關閉",
       "tooLong": "過長，已原樣貼上",
       "stoppedEarly": "已原樣貼上",
+      "timedOut": "Pasted as said",
       "modelFailed": "模型未載入，已原樣貼上",
       "fallbackNeedsYou": "未潤飾",
       "fallbackThisTake": "已原樣貼上"
@@ -916,6 +917,7 @@
       "appleOff": "後處理已關閉：此 Mac 上無法使用 Apple Intelligence。",
       "tooLong": "本次未執行後處理：文字對裝置端模型來說太長。",
       "stoppedEarly": "本次未執行後處理：裝置端模型提前停止。",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "本次未執行後處理：裝置端模型未能載入。"
     },
     "announce": "{{sentence}}已原樣貼上。",
@@ -1233,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "如只想分享正在進行的會議，請關閉「{{past}}」和「{{todos}}」。",
+      "askIsSeparate": "是否允許代理程式透過語音向你提問，由設定 → 更多設定中的獨立開關控制。",
       "disabledSwitchesHint": "關閉代理程式存取時，這些開關會呈現灰色且無法變更。",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
