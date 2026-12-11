@@ -1762,6 +1762,103 @@ pub fn recent_reads(data_dir: &Path) -> Vec<AgentReadEntry> {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "meetings")]
+    #[test]
+    #[ignore = "requires the G2 harness and a fresh synthetic data directory"]
+    fn g2_fixture_meeting_writer() {
+        use crate::managers::meetings::{MeetingChannel, MeetingsStore, StoredNote};
+        use std::io::Write;
+        use std::path::PathBuf;
+        use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+        let Some(data) = std::env::var_os("COCO_VOICE_G2_DATA_DIR") else {
+            println!("g2_writer skipped: COCO_VOICE_G2_DATA_DIR is unset");
+            return;
+        };
+        let root = std::env::temp_dir();
+        let data = PathBuf::from(data);
+        assert!(root.is_absolute());
+        assert!(root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("coco-voice-g2-")));
+        assert_eq!(data, root.join("data"));
+        assert_eq!(fs::canonicalize(&data).unwrap(), data);
+        assert!(fs::symlink_metadata(data.join(".g2-fixture"))
+            .unwrap()
+            .is_file());
+        assert_eq!(
+            fs::symlink_metadata(data.join("meetings"))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::NotFound,
+        );
+        let count: i64 = match std::env::var("COCO_VOICE_G2_SEGMENTS") {
+            Ok(value) => value.parse().expect("G2 segment count must be an integer"),
+            Err(std::env::VarError::NotPresent) => 30,
+            Err(err) => panic!("invalid G2 segment count: {err}"),
+        };
+        assert!((1..=300).contains(&count));
+
+        let store = MeetingsStore::open(&data).unwrap();
+        let meeting = store.start_meeting("G2 fixture", "fixture").unwrap();
+        let mut last = 0;
+        for n in 1..=count {
+            if n > 1 {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            last = store
+                .insert_segment(
+                    meeting,
+                    (n - 1) * 1000,
+                    n * 1000,
+                    MeetingChannel::Me,
+                    &format!("Synthetic segment {n}."),
+                )
+                .unwrap();
+            let inserted = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis();
+            println!("g2_writer id={last} inserted_epoch_ms={inserted}");
+            std::io::stdout().flush().unwrap();
+        }
+
+        // Ending the meeting hides its live cursor. Wait for the client's final drain.
+        let ack = data.join(".g2-live-drained");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let expected = last.to_string();
+        loop {
+            match fs::read_to_string(&ack) {
+                Ok(value) if value == expected => break,
+                Ok(_) => (),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
+                Err(err) => panic!("cannot read the G2 drain acknowledgment: {err}"),
+            }
+            assert!(
+                Instant::now() < deadline,
+                "G2 client did not drain the live cursor"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        store.finalise(meeting, false).unwrap();
+        store
+            .save_notes(
+                meeting,
+                &[StoredNote {
+                    kind: "summary".into(),
+                    text: "Synthetic G2 note.".into(),
+                    owner: None,
+                    citations: vec![last],
+                }],
+            )
+            .unwrap();
+        store.set_status(meeting, "notes_ready").unwrap();
+        println!("g2_writer done meeting={meeting} segments={count}");
+        std::io::stdout().flush().unwrap();
+    }
+
     #[test]
     fn policy_defaults_off_and_audit_log_is_private_without_transcript_text() {
         let dir = tempfile::tempdir().unwrap();
