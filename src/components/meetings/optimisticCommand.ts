@@ -1,4 +1,5 @@
-import type { Result } from "../../bindings.meetings";
+import type { Dispatch, SetStateAction } from "react";
+import type { MeetingNotesSnapshot, Result } from "../../bindings.meetings";
 
 export type OptimisticActionOutcome<T> = { ok: true; data: T } | { ok: false };
 
@@ -18,4 +19,44 @@ export async function runOptimisticCommand<T, E = string>(
   }
   undo();
   return { ok: false };
+}
+
+export async function requestMeetingNotesRetry(
+  meetingId: number,
+  previous: MeetingNotesSnapshot | null,
+  notepadText: string,
+  setSnapshot: Dispatch<SetStateAction<MeetingNotesSnapshot | null>>,
+  setFinishing: Dispatch<SetStateAction<number[]>>,
+  retry: (id: number) => Promise<Result<MeetingNotesSnapshot, string>>,
+): Promise<void> {
+  const optimistic: MeetingNotesSnapshot = {
+    meeting_id: meetingId,
+    state: "running",
+    progress_label: previous?.progress_label ?? null,
+    progress_step: 1,
+    progress_total: 1,
+    elapsed_secs: 0,
+    estimate_secs: null,
+    time_to_notes_secs: null,
+    failure_reason: null,
+    notepad_text: notepadText,
+    lines: previous?.lines ?? [],
+    oversized_count: previous?.oversized_count ?? 0,
+  };
+  const result = await runOptimisticCommand(
+    () => {
+      setFinishing((ids) =>
+        ids.includes(meetingId) ? ids : [...ids, meetingId],
+      );
+      setSnapshot(optimistic);
+    },
+    () => retry(meetingId),
+    () => {
+      setFinishing((ids) => ids.filter((id) => id !== meetingId));
+      setSnapshot((current) => (current === optimistic ? previous : current));
+    },
+  );
+  if (result.ok) {
+    setSnapshot((current) => (current === optimistic ? result.data : current));
+  }
 }
