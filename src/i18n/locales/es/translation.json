@@ -903,6 +903,7 @@
       "appleOff": "Sin mejorar: Apple AI desactivada",
       "tooLong": "Demasiado largo, pegado tal cual",
       "stoppedEarly": "Pegado tal cual",
+      "timedOut": "Pasted as said",
       "modelFailed": "El modelo no cargó, pegado tal cual",
       "fallbackNeedsYou": "Sin mejorar",
       "fallbackThisTake": "Pegado tal cual"
@@ -916,6 +917,7 @@
       "appleOff": "El post procesamiento está desactivado: Apple Intelligence no está disponible en este Mac.",
       "tooLong": "El post procesamiento no se ejecutó esta vez: el texto era demasiado largo para el modelo en el dispositivo.",
       "stoppedEarly": "El post procesamiento no se ejecutó esta vez: el modelo en el dispositivo se detuvo antes de tiempo.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "El post procesamiento no se ejecutó esta vez: el modelo en el dispositivo no se cargó."
     },
     "announce": "{{sentence}} Pegado tal cual.",

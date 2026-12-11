@@ -26,5 +26,6 @@ export const CLEANUP_NOTE: Record<CleanupStatusReason, CleanupNote> = {
   apple_intelligence_unavailable: "appleOff",
   too_long: "tooLong",
   stopped_early: "stoppedEarly",
+  timed_out: "timedOut",
   model_load_failed: "modelFailed",
 };

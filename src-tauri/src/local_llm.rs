@@ -867,6 +867,70 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn dictation_deadline_cancels_a_held_slot_without_loading() {
+        use std::sync::{mpsc, Arc, Condvar, Mutex};
+
+        let cache = Arc::new(super::ModelCache {
+            slot: Mutex::new(None),
+            cv: Condvar::new(),
+        });
+        let (held, locked) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let (report, result) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let notes_cache = Arc::clone(&cache);
+            scope.spawn(move || {
+                let _slot = notes_cache.slot.lock().unwrap();
+                held.send(()).unwrap();
+                let _ = released.recv_timeout(Duration::from_secs(2));
+            });
+            locked.recv_timeout(Duration::from_secs(1)).unwrap();
+
+            let mut status = None;
+            let cleanup_cache = Arc::clone(&cache);
+            let deadline = Duration::from_millis(30);
+            let started = Instant::now();
+            let cleanup = tauri::async_runtime::block_on(crate::actions::cleanup_with_deadline(
+                deadline,
+                |cancel| async move {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let result = super::generate_text_blocking(
+                            &cleanup_cache,
+                            std::path::Path::new("synthetic-no-model.gguf"),
+                            "",
+                            "",
+                            8,
+                            N_CTX,
+                            None,
+                            Some(cancel),
+                        );
+                        report.send(result).unwrap();
+                    })
+                    .await
+                    .unwrap();
+                    None::<String>
+                },
+                |reason| status = Some(reason),
+            ));
+
+            let raw = "Fixture dictation.";
+            assert_eq!(cleanup.ok().flatten().as_deref().unwrap_or(raw), raw);
+            assert_eq!(
+                status,
+                Some(crate::cleanup_resolver::CleanupStatus::timed_out())
+            );
+            assert_eq!(
+                result.recv_timeout(Duration::from_secs(1)).unwrap(),
+                Err(LocalLlmError::Cancelled)
+            );
+            assert!(cache.slot.try_lock().is_err());
+            assert!(started.elapsed() < deadline + Duration::from_secs(1));
+            drop(release);
+        });
+        assert!(cache.slot.lock().unwrap().is_none());
+    }
+
+    #[test]
     fn cancelled_slot_wait_returns_before_release_without_loading_a_model() {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{mpsc, Arc, Condvar, Mutex};
