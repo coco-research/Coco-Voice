@@ -903,6 +903,7 @@
       "appleOff": "Neupraveno: Apple AI je vypnuto",
       "tooLong": "Příliš dlouhé, vloženo beze změny",
       "stoppedEarly": "Vloženo beze změny",
+      "timedOut": "Pasted as said",
       "modelFailed": "Model se nenačetl, vloženo beze změny",
       "fallbackNeedsYou": "Neupraveno",
       "fallbackThisTake": "Vloženo beze změny"
@@ -916,6 +917,7 @@
       "appleOff": "Následné zpracování je vypnuté: Apple Intelligence není na tomto Macu k dispozici.",
       "tooLong": "Následné zpracování tentokrát neproběhlo: text byl příliš dlouhý pro místní model.",
       "stoppedEarly": "Následné zpracování tentokrát neproběhlo: místní model skončil předčasně.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "Následné zpracování tentokrát neproběhlo: místní model se nenačetl."
     },
     "announce": "{{sentence}} Vloženo beze změny.",
@@ -1233,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Chcete-li sdílet jen právě probíhající schůzku, vypněte „{{past}}“ a „{{todos}}“.",
+      "askIsSeparate": "Hlasové otázky od agentů mají samostatný přepínač v Nastavení → Další nastavení.",
       "disabledSwitchesHint": "Když je Přístup agenta vypnutý, tyto přepínače jsou zašedlé a nelze je měnit.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

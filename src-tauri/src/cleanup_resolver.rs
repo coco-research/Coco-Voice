@@ -69,6 +69,7 @@ pub enum CleanupStatusReason {
     ProviderNotFound,
     TooLong,
     StoppedEarly,
+    TimedOut,
     ModelLoadFailed,
 }
 
@@ -113,6 +114,10 @@ impl CleanupStatus {
             reason,
             needs_action: false,
         }
+    }
+
+    pub fn timed_out() -> Self {
+        Self::this_take_only(CleanupStatusReason::TimedOut)
     }
 
     // The three below are only used for the macOS-only on-device model.

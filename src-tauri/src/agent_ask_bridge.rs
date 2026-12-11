@@ -28,6 +28,8 @@ pub const MAX_LINE_BYTES: usize = 16 * 1024;
 pub const QUESTION_TIMEOUT_MS: u64 = 5 * 60 * 1000;
 
 pub const ERR_QUESTIONS_OFF: &str = "The person has turned questions off.";
+pub(crate) const ERR_EMPTY_QUESTION: &str = "Question was empty.";
+pub(crate) const ERR_INVALID_REQUEST: &str = "Invalid request.";
 pub const ERR_DECLINED: &str = "The person declined to answer.";
 pub const ERR_TIMEOUT: &str = "No answer within 5 minutes.";
 pub const ERR_NOT_RUNNING: &str = "Coco Voice isn't running.";
@@ -235,7 +237,7 @@ impl AgentAskBridgeState {
         let agent_name = sanitize_agent_name(agent);
         let question_text = sanitize_and_truncate_question(question);
         if question_text.is_empty() {
-            return Err("Question was empty.");
+            return Err(ERR_EMPTY_QUESTION);
         }
         let (tx, rx) = mpsc::sync_channel(1);
         let item = PendingAsk {
@@ -577,7 +579,7 @@ fn handle_unix_client(
                 &mut stream,
                 &AgentAskResponse {
                     answer: None,
-                    error: Some("Invalid request.".to_string()),
+                    error: Some(ERR_INVALID_REQUEST.to_string()),
                 },
             );
             return;

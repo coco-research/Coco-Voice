@@ -903,6 +903,7 @@
       "appleOff": "Nicht überarbeitet: Apple AI aus",
       "tooLong": "Zu lang, unverändert eingefügt",
       "stoppedEarly": "Unverändert eingefügt",
+      "timedOut": "Pasted as said",
       "modelFailed": "Modell lädt nicht, unverändert eingefügt",
       "fallbackNeedsYou": "Nicht überarbeitet",
       "fallbackThisTake": "Unverändert eingefügt"
@@ -916,6 +917,7 @@
       "appleOff": "Nachbearbeitung ist aus: Apple Intelligence ist auf diesem Mac nicht verfügbar.",
       "tooLong": "Nachbearbeitung wurde diesmal nicht ausgeführt: Der Text war zu lang für das lokale Modell.",
       "stoppedEarly": "Nachbearbeitung wurde diesmal nicht ausgeführt: Das lokale Modell hat zu früh gestoppt.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "Nachbearbeitung wurde diesmal nicht ausgeführt: Das lokale Modell wurde nicht geladen."
     },
     "announce": "{{sentence}} Unverändert eingefügt.",
@@ -1233,6 +1235,8 @@
       "copyCommand": "Kopieren",
       "recentReadsHeading": "Letzte Lesezugriffe",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Um nur die laufende Besprechung zu teilen, schalte „{{past}}“ und „{{todos}}“ aus.",
+      "askIsSeparate": "Für Fragen von Agenten per Sprache gibt es einen separaten Schalter unter Einstellungen → Weitere Einstellungen.",
       "disabledSwitchesHint": "Wenn der Agentenzugriff ausgeschaltet ist, werden diese Schalter ausgegraut angezeigt und können nicht geändert werden.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

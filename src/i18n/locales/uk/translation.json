@@ -903,6 +903,7 @@
       "appleOff": "Без постобробки: Apple AI вимкнено",
       "tooLong": "Занадто довго, вставлено як є",
       "stoppedEarly": "Вставлено як є",
+      "timedOut": "Pasted as said",
       "modelFailed": "Модель не завантажилась, вставлено як є",
       "fallbackNeedsYou": "Без постобробки",
       "fallbackThisTake": "Вставлено як є"
@@ -916,6 +917,7 @@
       "appleOff": "Постобробку вимкнено: Apple Intelligence недоступний на цьому Mac.",
       "tooLong": "Постобробка цього разу не виконалась: текст задовгий для локальної моделі.",
       "stoppedEarly": "Постобробка цього разу не виконалась: локальна модель зупинилась завчасно.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "Постобробка цього разу не виконалась: локальна модель не завантажилась."
     },
     "announce": "{{sentence}} Вставлено як є.",
@@ -1233,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Щоб ділитися лише поточною зустріччю, вимкніть «{{past}}» і «{{todos}}».",
+      "askIsSeparate": "Дозвіл агентам ставити вам запитання голосом вмикається окремим перемикачем у розділі Налаштування → Інші налаштування.",
       "disabledSwitchesHint": "Коли Доступ агента вимкнено, ці перемикачі відображаються неактивними і їх не можна змінити.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

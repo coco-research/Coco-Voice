@@ -903,6 +903,7 @@
       "appleOff": "सुधार गरिएन: Apple AI बन्द छ",
       "tooLong": "धेरै लामो, जस्ताको तस्तै पेस्ट गरियो",
       "stoppedEarly": "जस्ताको तस्तै पेस्ट गरियो",
+      "timedOut": "Pasted as said",
       "modelFailed": "मोडेल लोड भएन, जस्ताको तस्तै पेस्ट गरियो",
       "fallbackNeedsYou": "सुधार गरिएन",
       "fallbackThisTake": "जस्ताको तस्तै पेस्ट गरियो"
@@ -916,6 +917,7 @@
       "appleOff": "पोस्ट प्रोसेस बन्द छ: यो Mac मा Apple Intelligence उपलब्ध छैन।",
       "tooLong": "यस पटक पोस्ट प्रोसेस चलेन: पाठ यन्त्र-भित्रको मोडेलका लागि धेरै लामो थियो।",
       "stoppedEarly": "यस पटक पोस्ट प्रोसेस चलेन: यन्त्र-भित्रको मोडेल चाँडै रोकियो।",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "यस पटक पोस्ट प्रोसेस चलेन: यन्त्र-भित्रको मोडेल लोड भएन।"
     },
     "announce": "{{sentence}} जस्ताको तस्तै पेस्ट गरियो।",
@@ -1233,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "अहिले चलिरहेको बैठक मात्र साझा गर्न ‘{{past}}’ र ‘{{todos}}’ बन्द गर्नुहोस्।",
+      "askIsSeparate": "एजेन्टहरूले तपाईंलाई आवाजबाट प्रश्न सोध्न मिल्ने छुट्टै स्विच सेटिङहरू → थप सेटिङहरूमा छ।",
       "disabledSwitchesHint": "एजेन्ट पहुँच बन्द हुँदा, यी स्विचहरू मधुरो देखिन्छन् र परिवर्तन गर्न सकिँदैन।",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

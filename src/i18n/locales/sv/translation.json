@@ -903,6 +903,7 @@
       "appleOff": "Inte förbättrad: Apple AI av",
       "tooLong": "För lång, infogad oförändrad",
       "stoppedEarly": "Infogad oförändrad",
+      "timedOut": "Pasted as said",
       "modelFailed": "Modell ej laddad, infogad oförändrad",
       "fallbackNeedsYou": "Inte förbättrad",
       "fallbackThisTake": "Infogad oförändrad"
@@ -916,6 +917,7 @@
       "appleOff": "Efterbearbetning är av: Apple Intelligence är inte tillgängligt på den här Macen.",
       "tooLong": "Efterbearbetning kördes inte den här gången: texten var för lång för den lokala modellen.",
       "stoppedEarly": "Efterbearbetning kördes inte den här gången: den lokala modellen stoppade i förtid.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "Efterbearbetning kördes inte den här gången: den lokala modellen laddades inte."
     },
     "announce": "{{sentence}} Infogad oförändrad.",
@@ -1233,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Om du bara vill dela mötet som pågår, stäng av ”{{past}}” och ”{{todos}}”.",
+      "askIsSeparate": "Du kan låta agenter ställa frågor till dig med rösten via ett separat reglage i Inställningar → Fler inställningar.",
       "disabledSwitchesHint": "När Agentåtkomst är av visas dessa reglage nedtonade och kan inte ändras.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

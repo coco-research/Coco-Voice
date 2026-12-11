@@ -903,6 +903,7 @@
       "appleOff": "Não melhorado: Apple AI desativada",
       "tooLong": "Longo demais, colado como está",
       "stoppedEarly": "Colado como está",
+      "timedOut": "Pasted as said",
       "modelFailed": "Modelo não carregou, colado como está",
       "fallbackNeedsYou": "Não melhorado",
       "fallbackThisTake": "Colado como está"
@@ -916,6 +917,7 @@
       "appleOff": "O pós-processamento está desativado: o Apple Intelligence não está disponível neste Mac.",
       "tooLong": "O pós-processamento não foi executado desta vez: o texto era longo demais para o modelo no dispositivo.",
       "stoppedEarly": "O pós-processamento não foi executado desta vez: o modelo no dispositivo parou cedo demais.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "O pós-processamento não foi executado desta vez: o modelo no dispositivo não carregou."
     },
     "announce": "{{sentence}} Colado como está.",
@@ -1233,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Para compartilhar apenas a reunião em andamento, desative “{{past}}” e “{{todos}}”.",
+      "askIsSeparate": "Há um botão separado para permitir que agentes façam perguntas por voz em Configurações → Mais configurações.",
       "disabledSwitchesHint": "Quando o Acesso do agente está desativado, estas chaves ficam esmaecidas e não podem ser alteradas.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

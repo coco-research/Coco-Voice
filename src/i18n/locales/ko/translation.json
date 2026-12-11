@@ -903,6 +903,7 @@
       "appleOff": "다듬지 않음: Apple AI 꺼짐",
       "tooLong": "너무 길어 그대로 붙여넣음",
       "stoppedEarly": "그대로 붙여넣음",
+      "timedOut": "Pasted as said",
       "modelFailed": "모델 로드 실패, 그대로 붙여넣음",
       "fallbackNeedsYou": "다듬지 않음",
       "fallbackThisTake": "그대로 붙여넣음"
@@ -916,6 +917,7 @@
       "appleOff": "후처리가 꺼져 있습니다: 이 Mac에서는 Apple Intelligence를 사용할 수 없습니다.",
       "tooLong": "이번에는 후처리가 실행되지 않았습니다: 텍스트가 기기 내 모델에 비해 너무 깁니다.",
       "stoppedEarly": "이번에는 후처리가 실행되지 않았습니다: 기기 내 모델이 일찍 중단되었습니다.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "이번에는 후처리가 실행되지 않았습니다: 기기 내 모델을 불러오지 못했습니다."
     },
     "announce": "{{sentence}} 그대로 붙여넣었습니다.",
@@ -1233,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "현재 진행 중인 회의만 공유하려면 ‘{{past}}’ 및 ‘{{todos}}’를 끄세요.",
+      "askIsSeparate": "에이전트가 음성으로 질문할 수 있게 하는 스위치는 설정 → 추가 설정에 따로 있습니다.",
       "disabledSwitchesHint": "에이전트 접근이 꺼져 있으면 이 스위치들이 회색으로 비활성화되어 변경할 수 없습니다.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
