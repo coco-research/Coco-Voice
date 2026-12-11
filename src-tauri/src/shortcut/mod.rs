@@ -1611,26 +1611,30 @@ fn validate_provider_exists(
 
 #[tauri::command]
 #[specta::specta]
-pub fn change_post_process_api_key_setting(
+pub async fn change_post_process_api_key_setting(
     app: AppHandle,
     provider_id: String,
     api_key: String,
 ) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        if api_key == crate::secret_store::SAVED_KEY_MASK {
-            return Ok(());
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        {
+            if api_key == crate::secret_store::SAVED_KEY_MASK {
+                return Ok(());
+            }
+            settings::write_post_process_key(&app, &provider_id, &api_key).map_err(str::to_string)
         }
-        settings::write_post_process_key(&app, &provider_id, &api_key).map_err(str::to_string)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        settings::update_settings(&app, |settings| {
-            validate_provider_exists(settings, &provider_id)?;
-            settings.post_process_api_keys.insert(provider_id, api_key);
-            Ok(())
-        })
-    }
+        #[cfg(not(target_os = "macos"))]
+        {
+            settings::update_settings(&app, |settings| {
+                validate_provider_exists(settings, &provider_id)?;
+                settings.post_process_api_keys.insert(provider_id, api_key);
+                Ok(())
+            })
+        }
+    })
+    .await
+    .map_err(|_| "settings_save_failed".to_string())?
 }
 
 #[tauri::command]

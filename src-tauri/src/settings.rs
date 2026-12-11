@@ -2066,8 +2066,16 @@ pub(crate) fn write_post_process_key<R: tauri::Runtime>(
 }
 
 #[cfg(target_os = "macos")]
+fn settings_save_allowed(read_failed: bool) -> bool {
+    if read_failed {
+        error!("settings_not_saved_after_read_failure");
+    }
+    !read_failed
+}
+
+#[cfg(target_os = "macos")]
 pub fn write_settings<R: tauri::Runtime>(app: &AppHandle<R>, mut settings: AppSettings) {
-    if STORE_READ_FAILED.load(Ordering::SeqCst) {
+    if !settings_save_allowed(STORE_READ_FAILED.load(Ordering::SeqCst)) {
         return;
     }
     let mut file =
@@ -2305,6 +2313,69 @@ fn truncate_voice_log(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn failed_settings_read_logs_only_the_fixed_refusal_code() {
+        use std::sync::{Mutex, Once};
+
+        const CHILD: &str = "COCO_VOICE_F13_REFUSAL_LOG_TEST_CHILD";
+        const CHILD_OK: &str = "settings refusal fixture passed";
+        // The log facade has one process-wide logger. Use a fresh test process
+        // so neither logger registration nor parallel tests can affect capture.
+        if std::env::var(CHILD).as_deref() != Ok("1") {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "settings::tests::failed_settings_read_logs_only_the_fixed_refusal_code",
+                    "--nocapture",
+                ])
+                .env_clear()
+                .env(CHILD, "1")
+                .output()
+                .expect("start isolated settings refusal fixture");
+            assert!(output.status.success(), "settings refusal fixture failed");
+            assert!(String::from_utf8_lossy(&output.stdout).contains(CHILD_OK));
+            return;
+        }
+
+        struct CaptureLogger;
+        static LOGGER: CaptureLogger = CaptureLogger;
+        static INSTALL: Once = Once::new();
+        static RECORDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        impl log::Log for CaptureLogger {
+            fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+                metadata.level() == log::Level::Error
+            }
+
+            fn log(&self, record: &log::Record<'_>) {
+                if self.enabled(record.metadata()) {
+                    RECORDS.lock().unwrap().push(record.args().to_string());
+                }
+            }
+
+            fn flush(&self) {}
+        }
+
+        INSTALL.call_once(|| {
+            let _ = log::set_logger(&LOGGER);
+            log::set_max_level(log::LevelFilter::Error);
+        });
+        let planted_key = "sk-test-planted";
+        assert!(settings_save_allowed(false));
+        assert!(RECORDS.lock().unwrap().is_empty());
+        assert!(!settings_save_allowed(true));
+        let records = RECORDS.lock().unwrap();
+        assert!(
+            !records.iter().any(|line| line.contains(planted_key)),
+            "refusal log contained fixture key text"
+        );
+        assert!(
+            records.len() == 1 && records[0] == "settings_not_saved_after_read_failure",
+            "expected exactly one fixed settings refusal record"
+        );
+        println!("{CHILD_OK}");
+    }
 
     fn default_settings_json() -> serde_json::Value {
         serde_json::to_value(get_default_settings()).unwrap()
