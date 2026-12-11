@@ -903,6 +903,7 @@
       "appleOff": "Chưa chỉnh sửa: Apple AI đang tắt",
       "tooLong": "Quá dài, đã dán nguyên văn",
       "stoppedEarly": "Đã dán nguyên văn",
+      "timedOut": "Pasted as said",
       "modelFailed": "Lỗi tải mô hình, đã dán nguyên văn",
       "fallbackNeedsYou": "Chưa chỉnh sửa",
       "fallbackThisTake": "Đã dán nguyên văn"
@@ -916,6 +917,7 @@
       "appleOff": "Xử lý sau đang tắt: Apple Intelligence không khả dụng trên Mac này.",
       "tooLong": "Lần này xử lý sau không chạy: văn bản quá dài so với mô hình trên thiết bị.",
       "stoppedEarly": "Lần này xử lý sau không chạy: mô hình trên thiết bị đã dừng sớm.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
       "modelFailed": "Lần này xử lý sau không chạy: mô hình trên thiết bị không tải được."
     },
     "announce": "{{sentence}} Đã dán nguyên văn.",
@@ -1233,6 +1235,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
+      "liveOnlyHint": "Để chỉ chia sẻ cuộc họp đang diễn ra, hãy tắt “{{past}}” và “{{todos}}”.",
+      "askIsSeparate": "Có một công tắc riêng trong Cài đặt → Cài đặt khác để cho phép tác nhân hỏi bạn bằng giọng nói.",
       "disabledSwitchesHint": "Khi Quyền truy cập tác nhân tắt, các công tắc này bị làm mờ và không thể thay đổi.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",

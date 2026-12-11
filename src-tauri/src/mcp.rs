@@ -4,7 +4,7 @@
 // ponytail: ceiling = line-delimited stdio JSON-RPC (<=64 KiB); upgrade path = Content-Length framing when a client exceeds 64 KiB.
 use crate::agent_ask::{AgentAskQueue, AgentsCanAskPolicy};
 use crate::agent_ask_bridge::{
-    sanitize_agent_name, sanitize_and_truncate_question, send_question_over_socket,
+    self, sanitize_agent_name, sanitize_and_truncate_question, send_question_over_socket,
 };
 use crate::mcp_store::*;
 use serde_json::{json, Value};
@@ -133,21 +133,11 @@ pub(crate) enum SwitchRefusal {
 
 pub(crate) const fn switch_refusal(which: SwitchRefusal) -> &'static str {
     match which {
-        SwitchRefusal::AgentAccess => {
-            "refused: agent_access_disabled. Agent access is off. Turn it on in Coco Voice: Meetings → Agent access."
-        }
-        SwitchRefusal::LiveAccess => {
-            "refused: live_access_disabled. Reading the meeting happening now is off. Turn on \"The meeting happening now\" in Meetings → Agent access."
-        }
-        SwitchRefusal::PastAccess => {
-            "refused: past_access_disabled. Reading past meetings is off. Turn on \"Past meetings\" in Meetings → Agent access."
-        }
-        SwitchRefusal::TodosAccess => {
-            "refused: todos_access_disabled. Reading to-dos is off. Turn on \"To-dos\" in Meetings → Agent access."
-        }
-        SwitchRefusal::AgentsCanAsk => {
-            "refused: agents_can_ask_disabled. Agents can ask you is off. Turn it on in Coco Voice: Settings → More settings."
-        }
+        SwitchRefusal::AgentAccess => "refused: agent_access_disabled",
+        SwitchRefusal::LiveAccess => "refused: live_access_disabled",
+        SwitchRefusal::PastAccess => "refused: past_access_disabled",
+        SwitchRefusal::TodosAccess => "refused: todos_access_disabled",
+        SwitchRefusal::AgentsCanAsk => "refused: agents_can_ask_disabled",
     }
 }
 
@@ -341,9 +331,20 @@ where
                 }
             }
             let info = json!({ "name": "coco-voice", "version": env!("CARGO_PKG_VERSION") });
+            let instructions = match tool_set {
+                McpToolSet::Full => format!(
+                    "Read switches are in Coco Voice: {AGENT_ACCESS_WHERE}. Changes take effect without reconnecting. In the full Meetings tool set, call agent_access_status to see the current switches."
+                ),
+                McpToolSet::AskUserOnly => "Control voice questions with \"Agents can ask you\" in Coco Voice: Settings → More settings. Changes take effect without reconnecting.".to_string(),
+            };
             rpc_ok(
                 id,
-                json!({ "protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": { "tools": {} }, "serverInfo": info }),
+                json!({
+                    "protocolVersion": MCP_PROTOCOL_VERSION,
+                    "capabilities": { "tools": {} },
+                    "serverInfo": info,
+                    "instructions": instructions,
+                }),
             )
         }
         "ping" => rpc_ok(id, json!({})),
@@ -487,9 +488,9 @@ where
     let asking_pill = queue.pill_state();
     let spoken = match voice_fn(&agent, &clean_q) {
         Ok(ans) => ans,
-        Err(code) => {
+        Err(diagnostic) => {
             let _ = queue.pending.pop_front();
-            return tool_err(code.as_ref());
+            return bridge_tool_err(diagnostic.as_ref());
         }
     };
     match queue.answer_current(&spoken) {
@@ -706,8 +707,140 @@ fn serialize_bounded_payload(payload: Value) -> String {
     fallback
 }
 
-fn tool_err(code: &str) -> Value {
-    json!({ "content": [{ "type": "text", "text": code }], "isError": true })
+enum RefusalOrigin {
+    Local,
+    Bridge,
+}
+
+const BRIDGE_REFUSAL: (&str, &str) = (
+    "voice_bridge_error",
+    "Reopen Coco Voice and try the voice question again if you still need an answer.",
+);
+
+// Bridge errors include socket and decoder text. Accept only exact known
+// bridge reasons before considering any code from a local refusal.
+fn refusal_details(reason: &str, origin: RefusalOrigin) -> (&str, &'static str) {
+    let reason = match reason {
+        agent_ask_bridge::ERR_QUESTIONS_OFF => switch_refusal(SwitchRefusal::AgentsCanAsk),
+        agent_ask_bridge::ERR_EMPTY_QUESTION => "refused: empty_question",
+        "refused: peer uid mismatch" => {
+            return (
+                "peer_uid_mismatch",
+                "Run the agent and Coco Voice under the same local user account.",
+            );
+        }
+        "refused: agent-ask socket path is a symlink"
+        | "refused: non-socket file exists at agent-ask socket path" => {
+            return (
+                "unsafe_socket_path",
+                "Ask Coco Voice support to check the local voice-question socket before retrying.",
+            );
+        }
+        agent_ask_bridge::ERR_DECLINED => {
+            return (
+                "voice_question_declined",
+                "Continue without the voice answer because the person declined to answer.",
+            );
+        }
+        agent_ask_bridge::ERR_TIMEOUT => {
+            return (
+                "voice_question_timeout",
+                "Continue without the voice answer or ask again if you still need it.",
+            );
+        }
+        agent_ask_bridge::ERR_NOT_RUNNING => {
+            return (
+                "voice_app_not_running",
+                "Open Coco Voice before trying the voice question again.",
+            );
+        }
+        agent_ask_bridge::ERR_APP_QUIT => {
+            return (
+                "voice_app_quit",
+                "Reopen Coco Voice before asking another voice question.",
+            );
+        }
+        agent_ask_bridge::ERR_WINDOWS_UNSUPPORTED => {
+            return (
+                "voice_unsupported",
+                "Use Coco Voice on a platform that supports voice questions.",
+            );
+        }
+        _ if matches!(origin, RefusalOrigin::Local) => reason,
+        _ => return BRIDGE_REFUSAL,
+    };
+    let code = if reason == UPDATE_PENDING_REFUSAL {
+        "update_pending"
+    } else if let Some(code) = reason.strip_prefix("refused: ") {
+        code
+    } else {
+        return BRIDGE_REFUSAL;
+    };
+    let fix = match code {
+        "agent_access_disabled" => {
+            "Agent access is off. Turn it on in Coco Voice: Meetings → Agent access. It takes effect right away, no reconnect needed."
+        }
+        "live_access_disabled" => {
+            "Reading the meeting happening now is off. Turn on \"The meeting happening now\" in Meetings → Agent access. It takes effect right away, no reconnect needed."
+        }
+        "past_access_disabled" => {
+            "Reading past meetings is off. Turn on \"Past meetings\" in Meetings → Agent access. It takes effect right away, no reconnect needed."
+        }
+        "todos_access_disabled" => {
+            "Reading to-dos is off. Turn on \"To-dos\" in Meetings → Agent access. It takes effect right away, no reconnect needed."
+        }
+        "agents_can_ask_disabled" => {
+            "Agents can ask you is off. Turn it on in Coco Voice: Settings → More settings. It takes effect right away, no reconnect needed."
+        }
+        "store_unreadable" => "Open Coco Voice and confirm the meeting data is available before retrying.",
+        "invalid_cursor" => "Retry without cursor, then use the cursor from the latest page of the same request.",
+        "sync_token_invalid" => "Restart sync by calling list_meetings with changes_since set to start.",
+        "store_error" => "Reopen Coco Voice and try the request again.",
+        "unknown_tool" => "Call tools/list and pick a tool this connection offers.",
+        "invalid_date_range" => "Use YYYY-MM-DD or RFC 3339 for from and to, with to on or after from.",
+        "audit_log_failed" => "Quit and reopen Coco Voice so it can try writing its read log again.",
+        "not_found" => "Call list_meetings and use a meeting ID from the current results.",
+        "empty_question" => "Send a question with nonempty text.",
+        "unsafe_data_dir" => "Ask Coco Voice support to check the local data directory before retrying.",
+        "update_pending" => "Open Coco Voice once to finish updating.",
+        "unsafe_store_file" => "Ask Coco Voice support to check the local data store before retrying.",
+        "unsafe_meetings_dir" => "Ask Coco Voice support to check the local Meetings directory before retrying.",
+        "meeting_is_live" => "Use live_meeting_transcript while the meeting is still running.",
+        "invalid_meeting_id" => "Use an integer meeting ID returned by list_meetings.",
+        "invalid_limit" => "Use a positive integer for limit.",
+        "invalid_arguments" => "Send an arguments object with the field types shown by tools/list.",
+        "payload_too_large" => "Try get_meeting for a bounded result.",
+        "no_active_question" => "Ask a new voice question if you still need an answer.",
+        "meetings_not_in_build" => "Use a Coco Voice build that includes Meetings.",
+        "empty_voice_answer" => "Continue without the answer or ask again if you still need it.",
+        "changes_since_conflict" => "Call list_meetings with changes_since and omit query, from, to, and cursor.",
+        "not offered" => "Call tools/list and choose one of the tools offered by Coco Voice.",
+        _ if code.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && code.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+            }) =>
+        {
+            "Reopen Coco Voice and try the request again."
+        }
+        _ => return BRIDGE_REFUSAL,
+    };
+    (code, fix)
+}
+
+fn tool_err(reason: &'static str) -> Value {
+    refusal_response(refusal_details(reason, RefusalOrigin::Local))
+}
+
+fn bridge_tool_err(diagnostic: &str) -> Value {
+    refusal_response(refusal_details(diagnostic, RefusalOrigin::Bridge))
+}
+
+fn refusal_response((code, fix): (&str, &str)) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": format!("{fix} (code: {code})") }],
+        "isError": true,
+        "structuredContent": { "code": code, "fix": fix },
+    })
 }
 
 fn rpc_ok(id: Value, result: Value) -> Value {
@@ -991,12 +1124,12 @@ mod tests {
         let replies = parse_lines(out);
         assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 1);
         assert_eq!(
-            replies[2]["result"]["content"][0]["text"],
-            json!("refused: unknown_tool")
+            replies[2]["result"]["structuredContent"]["code"],
+            json!("unknown_tool")
         );
         assert_eq!(
-            replies[3]["result"]["content"][0]["text"],
-            json!("refused: unknown_tool")
+            replies[3]["result"]["structuredContent"]["code"],
+            json!("unknown_tool")
         );
         assert_eq!(replies[4]["result"]["isError"], json!(false));
         let reads = recent_reads(p);
@@ -1013,22 +1146,18 @@ mod tests {
         );
 
         let ask = |id, n, a: Value| call(p, id, "tools/call", json!({"name": n, "arguments": a}));
-        assert!(
-            ask(6, "ask_meetings", json!({"question":"What?"}))["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .starts_with("refused: agent_access_disabled")
+        assert_refusal(
+            &ask(6, "ask_meetings", json!({"question":"What?"}))["result"],
+            "agent_access_disabled",
         );
         fs::write(
             p.join("settings_store.json"),
             r#"{"settings":{"agent_access_enabled":true}}"#,
         )
         .unwrap();
-        assert!(
-            ask(7, "list_todos", json!({}))["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .starts_with("refused: todos_access_disabled")
+        assert_refusal(
+            &ask(7, "list_todos", json!({}))["result"],
+            "todos_access_disabled",
         );
         assert_eq!(
             ask(8, "ask_meetings", json!({"question":"What?"}))["result"]["isError"],
@@ -1126,7 +1255,7 @@ mod tests {
         );
         assert_eq!(res["result"]["isError"], json!(true));
         let err_text = res["result"]["content"][0]["text"].as_str().unwrap();
-        assert_eq!(err_text, "refused: audit_log_failed");
+        assert_refusal(&res["result"], "audit_log_failed");
         assert!(!err_text.contains("Ship the homepage"));
         assert_eq!(fs::read_to_string(&victim).unwrap(), "untouched");
     }
@@ -1260,10 +1389,7 @@ mod tests {
                 ),
                 (2, json!(false), json!(true))
             );
-            assert!(r[1]["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .starts_with(err));
+            assert_refusal(&r[1]["result"], err.strip_prefix("refused: ").unwrap());
         }
     }
 
@@ -1450,6 +1576,176 @@ mod tests {
         parse_lines(out)
     }
 
+    fn assert_refusal<'a>(result: &'a Value, code: &str) -> &'a str {
+        assert_eq!(result["isError"], json!(true), "{code}");
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let suffix = format!(" (code: {code})");
+        let fix = text
+            .strip_suffix(suffix.as_str())
+            .unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(
+            result["structuredContent"],
+            json!({"code": code, "fix": fix})
+        );
+        assert!(
+            fix.starts_with(char::is_uppercase) && fix.ends_with('.'),
+            "{text}"
+        );
+        text
+    }
+
+    #[test]
+    fn every_production_refusal_has_a_fix_and_matching_structured_code() {
+        for (label, src) in [
+            ("mcp.rs", include_str!("mcp.rs")),
+            ("mcp_store.rs", include_str!("mcp_store.rs")),
+            ("agent_ask.rs", include_str!("agent_ask.rs")),
+            ("agent_ask_bridge.rs", include_str!("agent_ask_bridge.rs")),
+        ] {
+            for literal in production_source(src, label).split("\"refused: ").skip(1) {
+                let (reason, _) = literal.split_once('"').unwrap();
+                if reason.is_empty() {
+                    continue;
+                }
+                let code = match reason.split_once(". ").map_or(reason, |(code, _)| code) {
+                    "peer uid mismatch" => "peer_uid_mismatch",
+                    "agent-ask socket path is a symlink"
+                    | "non-socket file exists at agent-ask socket path" => "unsafe_socket_path",
+                    code => code,
+                };
+                let reason = format!("refused: {reason}");
+                let reply = if label == "agent_ask_bridge.rs" {
+                    bridge_tool_err(&reason)
+                } else {
+                    refusal_response(refusal_details(&reason, RefusalOrigin::Local))
+                };
+                assert_refusal(&reply, code);
+            }
+        }
+
+        for (reason, code) in [
+            (
+                crate::agent_ask_bridge::ERR_QUESTIONS_OFF,
+                "agents_can_ask_disabled",
+            ),
+            (
+                crate::agent_ask_bridge::ERR_DECLINED,
+                "voice_question_declined",
+            ),
+            (
+                crate::agent_ask_bridge::ERR_TIMEOUT,
+                "voice_question_timeout",
+            ),
+            (
+                crate::agent_ask_bridge::ERR_NOT_RUNNING,
+                "voice_app_not_running",
+            ),
+            (crate::agent_ask_bridge::ERR_APP_QUIT, "voice_app_quit"),
+            (
+                crate::agent_ask_bridge::ERR_WINDOWS_UNSUPPORTED,
+                "voice_unsupported",
+            ),
+            (
+                crate::agent_ask_bridge::ERR_EMPTY_QUESTION,
+                "empty_question",
+            ),
+            (
+                crate::agent_ask_bridge::ERR_INVALID_REQUEST,
+                "voice_bridge_error",
+            ),
+        ] {
+            assert_refusal(&bridge_tool_err(reason), code);
+        }
+    }
+
+    #[test]
+    fn only_code_shaped_local_refusals_keep_unlisted_codes() {
+        let local = tool_err("refused: some_future_code");
+        assert_refusal(&local, "some_future_code");
+        assert_eq!(
+            local["structuredContent"]["fix"],
+            json!("Reopen Coco Voice and try the request again.")
+        );
+        assert_refusal(&tool_err("refused: not offered"), "not offered");
+
+        for reason in [
+            "refused: some_future_code. synthetic details",
+            "refused: synthetic details",
+            "refused: ",
+        ] {
+            let reply = tool_err(reason);
+            assert_refusal(&reply, "voice_bridge_error");
+            assert!(!reply.to_string().contains(reason));
+            assert!(!reply.to_string().contains("some_future_code"));
+        }
+    }
+
+    #[test]
+    fn raw_bridge_diagnostics_never_supply_a_refusal_code_or_fix() {
+        for diagnostic in [
+            "synthetic unclassified bridge diagnostic",
+            "refused: some_future_code",
+            "refused: some_future_code. synthetic details",
+            "refused: agent_access_disabled",
+        ] {
+            let reply = bridge_tool_err(diagnostic);
+            assert_refusal(&reply, "voice_bridge_error");
+            assert_eq!(
+                reply["structuredContent"]["fix"],
+                json!("Reopen Coco Voice and try the voice question again if you still need an answer.")
+            );
+            assert!(!reply.to_string().contains(diagnostic));
+            assert!(!reply.to_string().contains("some_future_code"));
+            assert!(!reply.to_string().contains("synthetic details"));
+            assert!(!reply.to_string().contains("agent_access_disabled"));
+        }
+    }
+
+    #[test]
+    fn initialize_points_each_tool_set_to_its_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        for tool_set in [McpToolSet::Full, McpToolSet::AskUserOnly] {
+            let replies = run_stream(
+                dir.path(),
+                tool_set,
+                &[json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"})],
+            );
+            let instructions = replies[0]["result"]["instructions"].as_str().unwrap();
+            assert!(
+                instructions.contains("without reconnecting"),
+                "{instructions}"
+            );
+            match tool_set {
+                McpToolSet::Full => {
+                    assert!(instructions.contains(AGENT_ACCESS_WHERE), "{instructions}");
+                    assert!(
+                        instructions.contains("full Meetings tool set"),
+                        "{instructions}"
+                    );
+                    assert!(
+                        instructions.contains("agent_access_status"),
+                        "{instructions}"
+                    );
+                }
+                McpToolSet::AskUserOnly => {
+                    assert!(
+                        instructions.contains("Settings → More settings"),
+                        "{instructions}"
+                    );
+                    assert!(
+                        instructions.contains("Agents can ask you"),
+                        "{instructions}"
+                    );
+                    assert!(!instructions.contains(AGENT_ACCESS_WHERE), "{instructions}");
+                    assert!(
+                        !instructions.contains("agent_access_status"),
+                        "{instructions}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn no_network_types_in_mcp_and_bridge_modules() {
         for (label, src) in [
@@ -1615,8 +1911,8 @@ mod tests {
         );
         assert_eq!(sym_reply[0]["result"]["isError"], json!(true));
         assert_eq!(
-            sym_reply[0]["result"]["content"][0]["text"],
-            json!("refused: audit_log_failed")
+            sym_reply[0]["result"]["structuredContent"]["code"],
+            json!("audit_log_failed")
         );
         assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
     }
@@ -1637,8 +1933,8 @@ mod tests {
         for reply in &replies[1..] {
             assert_eq!(reply["result"]["isError"], json!(true));
             assert_eq!(
-                reply["result"]["content"][0]["text"],
-                json!("refused: unknown_tool")
+                reply["result"]["structuredContent"]["code"],
+                json!("unknown_tool")
             );
         }
         let audit_len = fs::metadata(p.join("agent_reads.jsonl")).unwrap().len();
@@ -1679,8 +1975,8 @@ mod tests {
         for r in &busy_replies {
             assert_eq!(r["result"]["isError"], json!(true));
             assert_eq!(
-                r["result"]["content"][0]["text"],
-                json!("refused: store_unreadable")
+                r["result"]["structuredContent"]["code"],
+                json!("store_unreadable")
             );
         }
 
@@ -1700,7 +1996,7 @@ mod tests {
         for r in &corrupt_replies {
             assert_eq!(r["result"]["isError"], json!(true));
             let txt = r["result"]["content"][0]["text"].as_str().unwrap();
-            assert_eq!(txt, "refused: store_unreadable");
+            assert_refusal(&r["result"], "store_unreadable");
             assert!(!txt.contains("Product sync"));
         }
     }
@@ -1726,8 +2022,8 @@ mod tests {
         );
         assert_eq!(no_app[1]["result"]["isError"], json!(true));
         assert_eq!(
-            no_app[1]["result"]["content"][0]["text"],
-            json!(crate::agent_ask_bridge::ERR_NOT_RUNNING)
+            no_app[1]["result"]["structuredContent"]["code"],
+            json!("voice_app_not_running")
         );
 
         let state = std::sync::Arc::new(std::sync::Mutex::new(
@@ -1858,7 +2154,53 @@ mod tests {
     }
 
     #[test]
-    fn every_switch_refusal_path_starts_with_code_and_matches_en_translation_labels() {
+    fn live_only_agent_access_allows_current_transcript_and_refuses_other_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        seed_stores(p);
+        fs::write(
+            p.join("settings_store.json"),
+            r#"{"settings":{"agent_access_enabled":true,"agent_access_live":true,"agent_access_past":false,"agent_access_todos":false}}"#,
+        )
+        .unwrap();
+
+        let tool_call = |name: &str, args: Value| {
+            call(p, 1, "tools/call", json!({"name": name, "arguments": args}))
+        };
+        let live = tool_call("live_meeting_transcript", json!({}));
+        assert_eq!(live["result"]["isError"], json!(false));
+        let transcript: Value =
+            serde_json::from_str(live["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(transcript["segments"][0]["text"], json!("First live line"));
+
+        for (tool, args, code) in [
+            ("list_meetings", json!({}), "past_access_disabled"),
+            (
+                "get_meeting",
+                json!({"meeting_id": 1}),
+                "past_access_disabled",
+            ),
+            (
+                "get_meeting_markdown",
+                json!({"meeting_id": 1}),
+                "past_access_disabled",
+            ),
+            (
+                "ask_meetings",
+                json!({"question": "homepage"}),
+                "past_access_disabled",
+            ),
+            ("list_todos", json!({}), "todos_access_disabled"),
+        ] {
+            let reply = tool_call(tool, args);
+            assert_eq!(reply["result"]["isError"], json!(true), "{tool}");
+            let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains(code), "{tool}: {text}");
+        }
+    }
+
+    #[test]
+    fn every_switch_refusal_leads_with_the_fix_and_matches_en_labels() {
         let en_path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/i18n/locales/en/translation.json");
         let en: Value = serde_json::from_str(&fs::read_to_string(&en_path).unwrap()).unwrap();
@@ -1883,7 +2225,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path();
         let sf = p.join("settings_store.json");
-        let err_txt = |tool_set: McpToolSet, tool: &str, args: Value| -> String {
+        let err_txt = |tool_set: McpToolSet, tool: &str, args: Value, code: &str| -> String {
             let replies = run_stream(
                 p,
                 tool_set,
@@ -1894,11 +2236,9 @@ mod tests {
                     "params": { "name": tool, "arguments": args }
                 })],
             );
-            assert_eq!(replies[0]["result"]["isError"], json!(true), "{tool}");
-            replies[0]["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .to_string()
+            let text = assert_refusal(&replies[0]["result"], code);
+            assert!(text.contains("no reconnect needed"), "{text}");
+            text.to_string()
         };
 
         // 1. Master switch off -> agent_access_disabled across every meeting tool.
@@ -1915,26 +2255,26 @@ mod tests {
             ("ask_meetings", json!({"question": "roadmap"})),
             ("list_todos", json!({})),
         ] {
-            let msg = err_txt(McpToolSet::Full, tool, args);
-            assert!(msg.starts_with("refused: agent_access_disabled."), "{msg}");
+            let msg = err_txt(McpToolSet::Full, tool, args, "agent_access_disabled");
             assert!(msg.contains(agent_access_nav) && msg.contains(&agent_screen));
             assert_eq!(
                 msg,
-                "refused: agent_access_disabled. Agent access is off. Turn it on in Coco Voice: Meetings → Agent access."
+                "Agent access is off. Turn it on in Coco Voice: Meetings → Agent access. It takes effect right away, no reconnect needed. (code: agent_access_disabled)"
             );
         }
 
         // 2. Agents can ask off -> agents_can_ask_disabled across Full, AskUserOnly, and run_ask_user_tool.
         for ts in [McpToolSet::Full, McpToolSet::AskUserOnly] {
-            let msg = err_txt(ts, "ask_user", json!({"question": "Proceed?"}));
-            assert!(
-                msg.starts_with("refused: agents_can_ask_disabled."),
-                "{msg}"
+            let msg = err_txt(
+                ts,
+                "ask_user",
+                json!({"question": "Proceed?"}),
+                "agents_can_ask_disabled",
             );
             assert!(msg.contains(agents_can_ask_label) && msg.contains(&more_settings_screen));
             assert_eq!(
                 msg,
-                "refused: agents_can_ask_disabled. Agents can ask you is off. Turn it on in Coco Voice: Settings → More settings."
+                "Agents can ask you is off. Turn it on in Coco Voice: Settings → More settings. It takes effect right away, no reconnect needed. (code: agents_can_ask_disabled)"
             );
         }
         let mut q = AgentAskQueue::new("fn");
@@ -1946,10 +2286,7 @@ mod tests {
             &mut |_, _| Ok::<_, &'static str>("yes".to_string()),
         );
         assert_eq!(direct["isError"], json!(true));
-        assert_eq!(
-            direct["content"][0]["text"],
-            json!(switch_refusal(SwitchRefusal::AgentsCanAsk))
-        );
+        assert_refusal(&direct, "agents_can_ask_disabled");
 
         // 3. Master on, individual scopes off -> live, past (all 3 tools), and todos refusals.
         fs::write(
@@ -1958,14 +2295,18 @@ mod tests {
         )
         .unwrap();
 
-        let live_msg = err_txt(McpToolSet::Full, "live_meeting_transcript", json!({}));
-        assert!(live_msg.starts_with("refused: live_access_disabled."));
+        let live_msg = err_txt(
+            McpToolSet::Full,
+            "live_meeting_transcript",
+            json!({}),
+            "live_access_disabled",
+        );
         assert!(
             live_msg.contains(&format!("\"{live_label}\"")) && live_msg.contains(&agent_screen)
         );
         assert_eq!(
             live_msg,
-            "refused: live_access_disabled. Reading the meeting happening now is off. Turn on \"The meeting happening now\" in Meetings → Agent access."
+            "Reading the meeting happening now is off. Turn on \"The meeting happening now\" in Meetings → Agent access. It takes effect right away, no reconnect needed. (code: live_access_disabled)"
         );
 
         for (tool, args) in [
@@ -1974,25 +2315,28 @@ mod tests {
             ("get_meeting_markdown", json!({"meeting_id": 1})),
             ("ask_meetings", json!({"question": "roadmap"})),
         ] {
-            let past_msg = err_txt(McpToolSet::Full, tool, args);
-            assert!(past_msg.starts_with("refused: past_access_disabled."));
+            let past_msg = err_txt(McpToolSet::Full, tool, args, "past_access_disabled");
             assert!(
                 past_msg.contains(&format!("\"{past_label}\"")) && past_msg.contains(&agent_screen)
             );
             assert_eq!(
                 past_msg,
-                "refused: past_access_disabled. Reading past meetings is off. Turn on \"Past meetings\" in Meetings → Agent access."
+                "Reading past meetings is off. Turn on \"Past meetings\" in Meetings → Agent access. It takes effect right away, no reconnect needed. (code: past_access_disabled)"
             );
         }
 
-        let todos_msg = err_txt(McpToolSet::Full, "list_todos", json!({}));
-        assert!(todos_msg.starts_with("refused: todos_access_disabled."));
+        let todos_msg = err_txt(
+            McpToolSet::Full,
+            "list_todos",
+            json!({}),
+            "todos_access_disabled",
+        );
         assert!(
             todos_msg.contains(&format!("\"{todos_label}\"")) && todos_msg.contains(&agent_screen)
         );
         assert_eq!(
             todos_msg,
-            "refused: todos_access_disabled. Reading to-dos is off. Turn on \"To-dos\" in Meetings → Agent access."
+            "Reading to-dos is off. Turn on \"To-dos\" in Meetings → Agent access. It takes effect right away, no reconnect needed. (code: todos_access_disabled)"
         );
     }
 
@@ -2051,8 +2395,8 @@ mod tests {
         );
         assert_eq!(ask_only_call[0]["result"]["isError"], json!(true));
         assert_eq!(
-            ask_only_call[0]["result"]["content"][0]["text"],
-            json!("refused: unknown_tool")
+            ask_only_call[0]["result"]["structuredContent"]["code"],
+            json!("unknown_tool")
         );
 
         let off_dir = tempfile::tempdir().unwrap();
@@ -2146,8 +2490,8 @@ mod tests {
             );
             assert_eq!(fail_res["result"]["isError"], json!(true));
             assert_eq!(
-                fail_res["result"]["content"][0]["text"],
-                json!("refused: audit_log_failed")
+                fail_res["result"]["structuredContent"]["code"],
+                json!("audit_log_failed")
             );
             assert_eq!(fs::read_to_string(&victim).unwrap(), "untouched");
         }
@@ -2785,8 +3129,8 @@ mod tests {
         let foreign_res = poll(json!({"changes_since": other_tok}));
         assert_eq!(foreign_res["result"]["isError"], json!(true));
         assert_eq!(
-            foreign_res["result"]["content"][0]["text"],
-            json!("refused: sync_token_invalid")
+            foreign_res["result"]["structuredContent"]["code"],
+            json!("sync_token_invalid")
         );
 
         // Ahead-of-counter token is refused with sync_token_invalid.
@@ -2830,8 +3174,8 @@ mod tests {
         let ahead_res = poll(json!({"changes_since": ahead_tok}));
         assert_eq!(ahead_res["result"]["isError"], json!(true));
         assert_eq!(
-            ahead_res["result"]["content"][0]["text"],
-            json!("refused: sync_token_invalid")
+            ahead_res["result"]["structuredContent"]["code"],
+            json!("sync_token_invalid")
         );
 
         // Combining changes_since with query, from, to, or cursor is refused.
@@ -2843,10 +3187,7 @@ mod tests {
         ] {
             let bad = poll(extra);
             assert_eq!(bad["result"]["isError"], json!(true));
-            assert!(bad["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .starts_with("refused:"));
+            assert_refusal(&bad["result"], "changes_since_conflict");
         }
 
         // M8 read-only check: list_meetings and changes_since leave WAL/SHM/DB SHA-256 unchanged.
@@ -2982,8 +3323,8 @@ mod tests {
         assert!(!ask_names.contains(&"get_meeting_markdown"));
         assert_eq!(ask_list[1]["result"]["isError"], json!(true));
         assert_eq!(
-            ask_list[1]["result"]["content"][0]["text"],
-            json!("refused: unknown_tool")
+            ask_list[1]["result"]["structuredContent"]["code"],
+            json!("unknown_tool")
         );
 
         let sf = p.join("settings_store.json");
@@ -2995,10 +3336,7 @@ mod tests {
             json!({"name": "get_meeting_markdown", "arguments": {"meeting_id": 1}}),
         );
         assert_eq!(off["result"]["isError"], json!(true));
-        assert_eq!(
-            off["result"]["content"][0]["text"],
-            json!(switch_refusal(SwitchRefusal::AgentAccess))
-        );
+        assert_refusal(&off["result"], "agent_access_disabled");
 
         fs::write(
             &sf,
@@ -3012,10 +3350,7 @@ mod tests {
             json!({"name": "get_meeting_markdown", "arguments": {"meeting_id": 1}}),
         );
         assert_eq!(past_off["result"]["isError"], json!(true));
-        assert_eq!(
-            past_off["result"]["content"][0]["text"],
-            json!(switch_refusal(SwitchRefusal::PastAccess))
-        );
+        assert_refusal(&past_off["result"], "past_access_disabled");
 
         fs::write(
             &sf,
@@ -3038,8 +3373,8 @@ mod tests {
             );
             assert_eq!(res["result"]["isError"], json!(true));
             assert_eq!(
-                res["result"]["content"][0]["text"],
-                json!("refused: invalid_cursor")
+                res["result"]["structuredContent"]["code"],
+                json!("invalid_cursor")
             );
         }
         assert_eq!(fs::read(&db).unwrap(), b"corrupt-unopened-sqlite");
@@ -3313,8 +3648,8 @@ mod tests {
             );
             assert_eq!(err_res["result"]["isError"], json!(true));
             assert_eq!(
-                err_res["result"]["content"][0]["text"],
-                json!("refused: invalid_cursor")
+                err_res["result"]["structuredContent"]["code"],
+                json!("invalid_cursor")
             );
         }
         assert_eq!(sha(&db_path), db_sha_before);
@@ -3339,8 +3674,8 @@ mod tests {
         );
         assert_eq!(stale_res["result"]["isError"], json!(true));
         assert_eq!(
-            stale_res["result"]["content"][0]["text"],
-            json!("refused: invalid_cursor")
+            stale_res["result"]["structuredContent"]["code"],
+            json!("invalid_cursor")
         );
 
         assert!(rpc_line_max < MAX_LINE_BYTES);

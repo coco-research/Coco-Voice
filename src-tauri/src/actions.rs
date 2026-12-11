@@ -36,6 +36,7 @@ use tauri::Manager;
 use tauri::{AppHandle, Emitter};
 use tauri_specta::Event;
 
+const CLEANUP_DEADLINE: Duration = Duration::from_secs(20);
 const CANCELLATION_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 /// How long the overlay stays up after paste when a cleanup status was sent, so the
@@ -400,6 +401,49 @@ where
     }
 }
 
+struct CancelCleanupOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelCleanupOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+pub(crate) async fn cleanup_with_deadline<F, T>(
+    deadline: Duration,
+    operation: impl FnOnce(Arc<AtomicBool>) -> F,
+    on_timeout: impl FnOnce(CleanupStatus),
+) -> Result<T, tokio::time::error::Elapsed>
+where
+    F: Future<Output = T>,
+{
+    // Dropping the await alone cannot stop a blocking local-model worker.
+    let cancel = CancelCleanupOnDrop(Arc::new(AtomicBool::new(false)));
+    let result = tokio::time::timeout(deadline, operation(Arc::clone(&cancel.0))).await;
+    if result.is_err() {
+        cancel.0.store(true, Ordering::Release);
+        on_timeout(CleanupStatus::timed_out());
+    }
+    result
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+static APPLE_CLEANUP_SLOT: Lazy<Arc<tokio::sync::Semaphore>> =
+    Lazy::new(|| Arc::new(tokio::sync::Semaphore::new(1)));
+
+#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+fn spawn_apple_cleanup<T: Send + 'static>(
+    slot: &Arc<tokio::sync::Semaphore>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<tauri::async_runtime::JoinHandle<T>> {
+    let permit = Arc::clone(slot).try_acquire_owned().ok()?;
+    Some(tauri::async_runtime::spawn_blocking(move || {
+        // A timed-out caller detaches the worker; only the worker releases this permit.
+        let _permit = permit;
+        work()
+    }))
+}
+
 /// Live-dictation cancel signal for the on-device LLM.
 ///
 /// `started` is the generation counter snapshotted when recording stopped.
@@ -426,10 +470,7 @@ fn note_cancel_if_generation_moved(flag: &AtomicBool, started: u64, current: u64
 
 /// Poll the pipeline cancel counter and raise `flag` when it moves.
 ///
-/// Dropping the `generate_text` future does not stop the llama.cpp thread,
-/// and dropping this handle must not either: a cancel drops the cleanup
-/// future, so the watcher has to keep running and set the flag. Abort it
-/// only after generation returns.
+/// Dropping the cleanup future raises the same flag through CancelCleanupOnDrop.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn watch_generation_cancel(
     flag: Arc<AtomicBool>,
@@ -667,23 +708,33 @@ async fn post_process_transcription(
     local_llm_cancel: Option<LocalLlmCancel>,
     status_emitted: &mut bool,
     used_local_stock_prompt: &mut bool,
-) -> Option<String> {
+) -> Result<Option<String>, tokio::time::error::Elapsed> {
     #[cfg(all(test, feature = "meetings"))]
     POST_PROCESS_CALLS.fetch_add(1, Ordering::SeqCst);
     // Every provider path funnels through here: a blank result (zero-width
     // characters survive `trim`) must fall back to the raw transcript.
-    non_blank(
-        post_process_transcription_inner(
-            app,
-            settings,
-            transcription,
-            prior_output,
-            local_llm_cancel,
-            status_emitted,
-            used_local_stock_prompt,
-        )
-        .await,
+    let status_for_cleanup = &mut *status_emitted;
+    let result = cleanup_with_deadline(
+        CLEANUP_DEADLINE,
+        move |cancel| {
+            post_process_transcription_inner(
+                app,
+                settings,
+                transcription,
+                prior_output,
+                local_llm_cancel,
+                cancel,
+                status_for_cleanup,
+                used_local_stock_prompt,
+            )
+        },
+        |status| {
+            let _ = status.emit(app);
+        },
     )
+    .await;
+    *status_emitted |= result.is_err();
+    result.map(non_blank)
 }
 
 /// Resolves the prompt text and whether it is the unedited on-device stock
@@ -735,13 +786,14 @@ async fn post_process_transcription_inner(
     transcription: &str,
     prior_output: Option<&str>,
     local_llm_cancel: Option<LocalLlmCancel>,
+    cancel: Arc<AtomicBool>,
     status_emitted: &mut bool,
     used_local_stock_prompt: &mut bool,
 ) -> Option<String> {
     *used_local_stock_prompt = false;
     // Only the macOS-only on-device path reads the cancel signal.
     #[cfg(not(target_os = "macos"))]
-    let _ = &local_llm_cancel;
+    let _ = (&local_llm_cancel, &cancel);
 
     let prompt = match check_global_preconditions(
         transcription,
@@ -849,6 +901,7 @@ async fn post_process_transcription_inner(
             transcription,
             prior_output,
             local_llm_cancel,
+            cancel,
             status_emitted,
             streams_cleanup_progress(&provider.id),
         )
@@ -907,12 +960,18 @@ async fn post_process_transcription_inner(
                 *used_local_stock_prompt = provider_stock_prompt;
 
                 let token_limit = model.trim().parse::<i32>().unwrap_or(0);
-                return match apple_intelligence::process_text_with_system_prompt(
-                    &system_prompt,
-                    &user_content,
-                    token_limit,
-                ) {
-                    Ok(result) => {
+                let Some(work) = spawn_apple_cleanup(&APPLE_CLEANUP_SLOT, move || {
+                    apple_intelligence::process_text_with_system_prompt(
+                        &system_prompt,
+                        &user_content,
+                        token_limit,
+                    )
+                }) else {
+                    debug!("Apple Intelligence cleanup is still running; pasting the raw text");
+                    return None;
+                };
+                return match work.await {
+                    Ok(Ok(result)) => {
                         if result.trim().is_empty() {
                             debug!("Apple Intelligence returned an empty response");
                             None
@@ -925,8 +984,12 @@ async fn post_process_transcription_inner(
                             Some(result)
                         }
                     }
-                    Err(err) => {
+                    Ok(Err(err)) => {
                         error!("Apple Intelligence post-processing failed: {}", err);
+                        None
+                    }
+                    Err(err) => {
+                        error!("Apple Intelligence cleanup worker failed: {}", err);
                         None
                     }
                 };
@@ -1146,8 +1209,7 @@ fn emit_cleanup_progress(app: &AppHandle, text: &str, done: bool) {
     .emit(app);
 }
 
-/// Cancelling cleanup drops the caller future. Abort the preview then, and leave
-/// the cancel watcher alone so it can still stop the model.
+/// Dropping cleanup stops its preview and polling tasks.
 #[cfg(target_os = "macos")]
 struct AbortOnDrop(Option<tauri::async_runtime::JoinHandle<()>>);
 
@@ -1235,6 +1297,7 @@ async fn post_process_with_local_llm(
     transcription: &str,
     prior_output: Option<&str>,
     cancel: Option<LocalLlmCancel>,
+    deadline_cancel: Arc<AtomicBool>,
     status_emitted: &mut bool,
     stream_progress: bool,
 ) -> Option<String> {
@@ -1265,10 +1328,12 @@ async fn post_process_with_local_llm(
         (None, None)
     };
 
-    let cancel_watch = cancel.map(|cancel| {
-        let flag = Arc::new(AtomicBool::new(false));
-        let watcher = watch_generation_cancel(Arc::clone(&flag), cancel.started, cancel.audio);
-        (flag, watcher)
+    let _cancel_watch = cancel.map(|cancel| {
+        AbortOnDrop(Some(watch_generation_cancel(
+            Arc::clone(&deadline_cancel),
+            cancel.started,
+            cancel.audio,
+        )))
     });
     let generated = crate::local_llm::generate_text(
         &model_path,
@@ -1276,7 +1341,7 @@ async fn post_process_with_local_llm(
         &user_content,
         LOCAL_LLM_MAX_TOKENS,
         token_tx,
-        cancel_watch.as_ref().map(|(flag, _)| Arc::clone(flag)),
+        Some(deadline_cancel),
     )
     .await;
     // Stop the preview before paste. Abort returns at the next await, so this
@@ -1288,12 +1353,6 @@ async fn post_process_with_local_llm(
             let _ = handle.await;
         }
     }
-    // Finished run: stop polling. A dropped future skips this and leaves the
-    // watcher attached so it can still raise the flag.
-    if let Some((_, watcher)) = &cancel_watch {
-        watcher.abort();
-    }
-
     match generated {
         Ok(result) => {
             debug!(
@@ -1570,7 +1629,7 @@ pub(crate) async fn process_transcription_output(
             )
             .await
             {
-                Some(edited) => {
+                Ok(Some(edited)) => {
                     post_processed_text = Some(edited.clone());
                     final_text = edited;
                     // The guard clamps an implausibly long prior output to 0
@@ -1587,7 +1646,7 @@ pub(crate) async fn process_transcription_output(
                         }
                     }
                 }
-                None => {
+                Ok(None) | Err(_) => {
                     // No LLM edit was produced (e.g. no post-process provider or
                     // prompt is configured). There is nothing reliable to replace
                     // with, so fall back to appending the raw utterance.
@@ -1614,25 +1673,28 @@ pub(crate) async fn process_transcription_output(
             &mut used_local_stock_prompt,
         )
         .await;
-        let model_ran = non_blank(model_out.clone()).is_some();
-        let (next_final, next_processed) = apply_post_process_cleanup_core_with_policy(
-            &final_text,
-            true,
-            used_local_stock_prompt,
-            |_| model_out,
-        );
-        if let Some(processed_text) = next_processed {
-            post_processed_text = Some(processed_text);
-            final_text = next_final;
+        // An expired provider cannot change the raw-text fallback.
+        if let Ok(model_out) = model_out {
+            let model_ran = non_blank(model_out.clone()).is_some();
+            let (next_final, next_processed) = apply_post_process_cleanup_core_with_policy(
+                &final_text,
+                true,
+                used_local_stock_prompt,
+                |_| model_out,
+            );
+            if let Some(processed_text) = next_processed {
+                post_processed_text = Some(processed_text);
+                final_text = next_final;
 
-            if model_ran {
-                if let Some(prompt_id) = &settings.post_process_selected_prompt_id {
-                    if let Some(prompt) = settings
-                        .post_process_prompts
-                        .iter()
-                        .find(|prompt| &prompt.id == prompt_id)
-                    {
-                        post_process_prompt = Some(prompt.prompt.clone());
+                if model_ran {
+                    if let Some(prompt_id) = &settings.post_process_selected_prompt_id {
+                        if let Some(prompt) = settings
+                            .post_process_prompts
+                            .iter()
+                            .find(|prompt| &prompt.id == prompt_id)
+                        {
+                            post_process_prompt = Some(prompt.prompt.clone());
+                        }
                     }
                 }
             }
@@ -2564,6 +2626,50 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hung_cleanup_keeps_raw_text_and_reports_the_deadline() {
+        use std::time::{Duration, Instant};
+
+        let raw = "Invented fixture sentence.";
+        let started = Instant::now();
+        let mut status = None;
+        let result = tauri::async_runtime::block_on(super::cleanup_with_deadline(
+            Duration::from_millis(20),
+            |_| std::future::pending::<Option<String>>(),
+            |reason| status = Some(reason),
+        ));
+        let final_text = result.ok().flatten().unwrap_or_else(|| raw.to_string());
+        assert_eq!(final_text, raw);
+        assert_eq!(
+            status,
+            Some(crate::cleanup_resolver::CleanupStatus::timed_out())
+        );
+        assert!(started.elapsed() < Duration::from_millis(1020));
+    }
+
+    #[test]
+    fn blocked_apple_cleanup_rejects_the_next_call_until_the_worker_returns() {
+        let slot = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        let (release, blocked) = std::sync::mpsc::channel();
+        tauri::async_runtime::block_on(async {
+            let first = super::spawn_apple_cleanup(&slot, move || {
+                blocked
+                    .recv_timeout(std::time::Duration::from_secs(2))
+                    .unwrap();
+            })
+            .unwrap();
+            assert!(
+                super::spawn_apple_cleanup(&slot, || panic!("a second call started")).is_none()
+            );
+            release.send(()).unwrap();
+            first.await.unwrap();
+            super::spawn_apple_cleanup(&slot, || ())
+                .unwrap()
+                .await
+                .unwrap();
+        });
+    }
+
     #[cfg(target_os = "macos")]
     use super::local_llm_error_status;
     use super::{
