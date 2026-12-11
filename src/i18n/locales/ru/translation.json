@@ -904,6 +904,7 @@
       "tooLong": "Слишком длинно, вставлено как есть",
       "stoppedEarly": "Вставлено как есть",
       "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Модель не загружена, вставлено как есть",
       "fallbackNeedsYou": "Без постобработки",
       "fallbackThisTake": "Вставлено как есть"
@@ -918,6 +919,7 @@
       "tooLong": "Постобработка на этот раз не выполнена: текст слишком длинный для локальной модели.",
       "stoppedEarly": "Постобработка на этот раз не выполнена: локальная модель остановилась раньше времени.",
       "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Постобработка на этот раз не выполнена: локальная модель не загрузилась."
     },
     "announce": "{{sentence}} Вставлено как есть.",
@@ -1099,6 +1101,7 @@
       "notesSoFarPending": "Заметки появятся через несколько минут.",
       "nothingLeftOut": "Ничего не было упущено.",
       "nothingWasSaid": "Ничего не было сказано, поэтому заметок нет.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice закрылось во время создания заметок.",
       "reasonNoModel": "Модель очистки не загружена. Загрузите её в разделе Модели.",
       "reasonUnavailable": "Заметки пока недоступны в этой системе.",

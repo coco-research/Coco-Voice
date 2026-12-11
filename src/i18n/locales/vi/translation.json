@@ -904,6 +904,7 @@
       "tooLong": "Quá dài, đã dán nguyên văn",
       "stoppedEarly": "Đã dán nguyên văn",
       "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Lỗi tải mô hình, đã dán nguyên văn",
       "fallbackNeedsYou": "Chưa chỉnh sửa",
       "fallbackThisTake": "Đã dán nguyên văn"
@@ -918,6 +919,7 @@
       "tooLong": "Lần này xử lý sau không chạy: văn bản quá dài so với mô hình trên thiết bị.",
       "stoppedEarly": "Lần này xử lý sau không chạy: mô hình trên thiết bị đã dừng sớm.",
       "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Lần này xử lý sau không chạy: mô hình trên thiết bị không tải được."
     },
     "announce": "{{sentence}} Đã dán nguyên văn.",
@@ -1099,6 +1101,7 @@
       "notesSoFarPending": "Ghi chú sẽ xuất hiện sau vài phút.",
       "nothingLeftOut": "Không bỏ sót nội dung nào.",
       "nothingWasSaid": "Không có gì được nói nên không có ghi chú.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice đã đóng trong khi tạo ghi chú.",
       "reasonNoModel": "Chưa tải mô hình làm sạch nào. Hãy tải một mô hình trong mục Mô hình.",
       "reasonUnavailable": "Ghi chú chưa khả dụng trên hệ thống này.",

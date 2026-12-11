@@ -105,6 +105,11 @@ export function failureReasonMessage(
         "meetings.notes.reasonUnavailable",
         "Notes aren't available on this system yet.",
       );
+    case "transcription_failed":
+      return t(
+        "meetings.notes.reasonTranscriptionFailed",
+        "The audio was recorded, but none of it could be transcribed.",
+      );
     case "interrupted":
       return t(
         "meetings.notes.reasonInterrupted",

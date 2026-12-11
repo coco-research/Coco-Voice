@@ -112,10 +112,29 @@ impl NotesCall {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static NOTES_STAGE_CAPTURE: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn log_notes_stage(meeting_id: i64, stage: &'static str, started: Instant) {
+    let elapsed_ms = started.elapsed().as_millis();
+    let line = format!("meeting_id={meeting_id} stage={stage} elapsed_ms={elapsed_ms}");
+    #[cfg(test)]
+    NOTES_STAGE_CAPTURE.with(|capture| {
+        if let Some(lines) = capture.borrow_mut().as_mut() {
+            lines.push(line.clone());
+        }
+    });
+    log::info!("{line}");
+}
+
 pub(crate) struct DeadlineNotes<G> {
     inner: G,
     started: Instant,
     job_budget: Option<Duration>,
+    log_context: Option<(i64, Instant)>,
 }
 
 impl<G> DeadlineNotes<G> {
@@ -124,7 +143,13 @@ impl<G> DeadlineNotes<G> {
             inner,
             started: Instant::now(),
             job_budget: None,
+            log_context: None,
         }
+    }
+
+    pub(crate) fn for_meeting(mut self, meeting_id: i64, started: Instant) -> Self {
+        self.log_context = Some((meeting_id, started));
+        self
     }
 
     fn remaining(&self, per_call: Duration) -> Duration {
@@ -134,16 +159,43 @@ impl<G> DeadlineNotes<G> {
     }
 }
 
+impl<G: NotesGenerator> DeadlineNotes<G> {
+    fn model_call<T>(
+        &mut self,
+        start_stage: &'static str,
+        end_stage: &'static str,
+        run: impl FnOnce(&mut G, &NotesCall) -> Result<T>,
+    ) -> Result<T> {
+        if let Some((id, started)) = self.log_context {
+            log_notes_stage(id, start_stage, started);
+        }
+        let remaining = self.remaining(self.inner.call_timeout());
+        let result = NotesCall::run(remaining, |call| run(&mut self.inner, call));
+        if let Some((id, started)) = self.log_context {
+            log_notes_stage(id, end_stage, started);
+            if let Err(error) = &result {
+                let kind = if error.is::<NotesTimedOut>() {
+                    "model_call_timed_out"
+                } else {
+                    "model_call_failed"
+                };
+                log_notes_stage(id, kind, started);
+            }
+        }
+        result
+    }
+}
+
 impl<G: NotesGenerator> NotesGenerator for DeadlineNotes<G> {
     fn context_window(&mut self) -> Result<usize> {
-        NotesCall::run(self.remaining(self.inner.call_timeout()), |call| {
-            self.inner.context_window_with_deadline(call)
+        self.model_call("model_context_start", "model_context_end", |inner, call| {
+            inner.context_window_with_deadline(call)
         })
     }
 
     fn generate(&mut self, prompt: &str) -> Result<String> {
-        NotesCall::run(self.remaining(self.inner.call_timeout()), |call| {
-            self.inner.generate_with_deadline(prompt, call)
+        self.model_call("model_call_start", "model_call_end", |inner, call| {
+            inner.generate_with_deadline(prompt, call)
         })
     }
 
@@ -373,10 +425,8 @@ pub fn generate_meeting_notes_with_headings<G: NotesGenerator>(
                     }
                 }
                 Err(err) if err.is::<NotesTimedOut>() => return Err(err),
-                Err(err) => {
-                    warn!(
-                        "meeting {meeting_id}: merge reconciliation failed ({err:#}); keeping deterministic merged piece notes"
-                    );
+                Err(_) => {
+                    warn!("meeting {meeting_id}: merge reconciliation failed; keeping deterministic merged piece notes");
                     on_progress(NotesProgress {
                         calls_done: calls_total,
                         calls_total,
