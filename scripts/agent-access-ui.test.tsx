@@ -57,15 +57,37 @@ test("Agent access explains live-only sharing and the separate voice switch", ()
     "To share only the meeting happening now, turn off Past meetings and Decisions and to-dos.",
   );
   const subtitle = renderToStaticMarkup(
-    <>
-      {en.meetings.agent.subtitle} Agents asking you a question by voice is a
-      separate switch, in Settings → More settings.
-    </>,
+    <>{en.meetings.agent.accessAndVoiceHint}</>,
   );
   expect(html).toContain(subtitle + "</p>");
   const settingsPath =
     en.sidebar.settings + " → " + en.v022.settings.moreSettingsHeading;
   expect(settingsPath).toBe("Settings → More settings");
+});
+
+test("Agent access renders its subtitle from one translation key", async () => {
+  const hint = "Synthetic combined Agent access hint.";
+  const instance = i18next.createInstance();
+  await instance.init({
+    lng: "en",
+    resources: {
+      en: {
+        translation: {
+          ...en,
+          meetings: {
+            ...en.meetings,
+            agent: { ...en.meetings.agent, accessAndVoiceHint: hint },
+          },
+        },
+      },
+    },
+  });
+  const html = renderToStaticMarkup(
+    <I18nextProvider i18n={instance}>
+      <AgentAccessView />
+    </I18nextProvider>,
+  );
+  expect(html).toContain(`>${hint}</p>`);
 });
 
 test("Agent access identifies the decisions and to-dos switch and audit row", () => {
