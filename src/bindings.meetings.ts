@@ -98,6 +98,7 @@ export interface LeftOutSegmentView {
 
 export interface MeetingNotesSnapshot {
   meeting_id: number;
+  notes_without_transcript?: boolean;
   state: NotesStateKind;
   progress_label: string | null;
   progress_step?: number;
@@ -343,16 +344,8 @@ export const commands = {
       "catch_up_meeting",
       minutes !== undefined ? { meetingId, minutes } : { meetingId },
     ),
-  async meetingRetentionState(): Promise<MeetingRetentionState> {
-    try {
-      return await invoke<MeetingRetentionState>("meeting_retention_state");
-    } catch {
-      return {
-        delete_audio_after_notes: true,
-        transcript_delete_after_days: null,
-      };
-    }
-  },
+  meetingRetentionState: () =>
+    invoke<MeetingRetentionState>("meeting_retention_state"),
   changeDeleteAudioAfterNotesSetting: (enabled: boolean) =>
     callCmd<MeetingRetentionState>("change_delete_audio_after_notes_setting", {
       enabled,

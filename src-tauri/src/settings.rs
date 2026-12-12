@@ -698,6 +698,9 @@ pub struct AppSettings {
     #[serde(default)]
     pub transcript_delete_after_days: Option<u32>,
     #[cfg(feature = "meetings")]
+    #[serde(default)]
+    pub transcript_delete_enforced_since: Option<i64>,
+    #[cfg(feature = "meetings")]
     #[serde(default = "default_meeting_language")]
     pub meeting_language: String,
     #[cfg(feature = "meetings")]
@@ -1519,6 +1522,8 @@ pub fn get_default_settings() -> AppSettings {
         #[cfg(feature = "meetings")]
         transcript_delete_after_days: None,
         #[cfg(feature = "meetings")]
+        transcript_delete_enforced_since: None,
+        #[cfg(feature = "meetings")]
         meeting_language: default_meeting_language(),
         #[cfg(feature = "meetings")]
         meeting_custom_words: Vec::new(),
@@ -1548,6 +1553,15 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    #[cfg(feature = "meetings")]
+    pub(crate) fn set_transcript_delete_days(&mut self, days: Option<u32>) {
+        let days = days.filter(|d| *d > 0);
+        if days.is_none() || self.transcript_delete_after_days.unwrap_or(0) == 0 {
+            self.transcript_delete_enforced_since = None;
+        }
+        self.transcript_delete_after_days = days;
+    }
+
     pub(crate) fn post_process_api_key(
         &self,
         provider: &str,
@@ -2232,7 +2246,7 @@ fn settings_save_allowed(read_failed: bool) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub fn write_settings<R: tauri::Runtime>(app: &AppHandle<R>, mut settings: AppSettings) {
+fn write_settings<R: tauri::Runtime>(app: &AppHandle<R>, mut settings: AppSettings) {
     if !settings_save_allowed(STORE_READ_FAILED.load(Ordering::SeqCst)) {
         return;
     }
@@ -2256,7 +2270,7 @@ pub fn write_settings<R: tauri::Runtime>(app: &AppHandle<R>, mut settings: AppSe
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn write_settings<R: tauri::Runtime>(app: &AppHandle<R>, settings: AppSettings) {
+fn write_settings<R: tauri::Runtime>(app: &AppHandle<R>, settings: AppSettings) {
     if STORE_READ_FAILED.load(Ordering::SeqCst) {
         error!("Settings were read as defaults this session; not saving over the store");
         return;
@@ -2317,6 +2331,75 @@ pub fn save_settings_store<R: tauri::Runtime>(app: &AppHandle<R>) {
 /// Serializes read-modify-write cycles of the settings document so two
 /// concurrent writers cannot overwrite each other's changes.
 static SETTINGS_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Serialize Off and enforcement through commit. Never run a deletion on fallback
+/// settings or silently accept a failed save. The first enabled run only saves grace.
+#[cfg(feature = "meetings")]
+pub(crate) fn with_transcript_timer<T>(
+    app: &AppHandle,
+    f: impl FnOnce(&mut AppSettings) -> T,
+) -> Result<T, &'static str> {
+    with_transcript_timer_at(app, crate::portable::store_path(SETTINGS_STORE_PATH), f)
+}
+
+#[cfg(feature = "meetings")]
+fn with_transcript_timer_at<T, R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    path: std::path::PathBuf,
+    f: impl FnOnce(&mut AppSettings) -> T,
+) -> Result<T, &'static str> {
+    let _guard = SETTINGS_WRITE_LOCK
+        .lock()
+        .map_err(|_| "settings_lock_failed")?;
+    if STORE_READ_FAILED.load(Ordering::SeqCst) {
+        return Err("settings_open_failed");
+    }
+    #[cfg(target_os = "macos")]
+    let mut file = open_private_settings(app, path)?;
+    #[cfg(target_os = "macos")]
+    let mut raw = file
+        .values
+        .get("settings")
+        .cloned()
+        .ok_or("settings_open_failed")?;
+    #[cfg(not(target_os = "macos"))]
+    let store = app.store(path).map_err(|_| "settings_open_failed")?;
+    #[cfg(not(target_os = "macos"))]
+    let mut raw = store.get("settings").ok_or("settings_open_failed")?;
+    if !raw.is_object() {
+        return Err("settings_parse_failed");
+    }
+    let mut s: AppSettings =
+        serde_json::from_value(raw.clone()).map_err(|_| "settings_parse_failed")?;
+    let timer = |s: &AppSettings| {
+        (
+            s.transcript_delete_after_days,
+            s.transcript_delete_enforced_since,
+        )
+    };
+    let before = timer(&s);
+    let result = f(&mut s);
+    if before != timer(&s) {
+        raw["transcript_delete_after_days"] = serde_json::json!(s.transcript_delete_after_days);
+        raw["transcript_delete_enforced_since"] =
+            serde_json::json!(s.transcript_delete_enforced_since);
+        #[cfg(target_os = "macos")]
+        {
+            file.values.insert("settings".into(), raw);
+            file.save_document()?;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let previous = store.get("settings").ok_or("settings_open_failed")?;
+            store.set("settings", raw);
+            if store.save().is_err() {
+                store.set("settings", previous);
+                return Err("settings_save_failed");
+            }
+        }
+    }
+    Ok(result)
+}
 
 /// Runs `load -> f -> save` while holding the process-wide settings lock.
 /// Split out from `update_settings` so the locking can be unit tested without
@@ -3865,6 +3948,44 @@ mod tests {
                 .get("meetings_enabled")
                 .is_none());
         }
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn transcript_timer_persists_grace_and_rejects_malformed_input_before_enforcement() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let path = dir.path().join("timer.json");
+        std::fs::write(
+            &path,
+            r#"{"settings":{"transcript_delete_after_days":7,"other":42}}"#,
+        )
+        .unwrap();
+        with_transcript_timer_at(app.handle(), path.clone(), |s| {
+            assert_eq!(s.transcript_delete_after_days, Some(7));
+            assert_eq!(s.transcript_delete_enforced_since, None);
+            s.transcript_delete_enforced_since = Some(1_800_000_000);
+        })
+        .unwrap();
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(
+            raw["settings"]["transcript_delete_enforced_since"],
+            1_800_000_000
+        );
+        assert_eq!(raw["settings"]["other"], 42);
+
+        let bad = dir.path().join("bad.json");
+        std::fs::write(
+            &bad,
+            r#"{"settings":{"transcript_delete_after_days":"invalid"}}"#,
+        )
+        .unwrap();
+        let result: Result<(), _> =
+            with_transcript_timer_at(app.handle(), bad, |_| panic!("must fail closed"));
+        assert_eq!(result, Err("settings_parse_failed"));
     }
 
     /// T-mc4 (M-c3): store load path defaults `meetings_enabled` to true on fresh

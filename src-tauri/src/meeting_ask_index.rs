@@ -41,7 +41,7 @@ pub fn any_ask_clean_pending() -> bool {
     !guard.is_empty()
 }
 
-fn run_ask_store_clean(data_dir: &Path, compact: bool) -> Result<()> {
+pub(crate) fn run_ask_store_clean(data_dir: &Path, compact: bool) -> Result<()> {
     let idx = MeetingAskIndex::open(data_dir)?;
     idx.sync()?;
     if compact {

@@ -378,7 +378,7 @@ impl MeetingSession {
         let Some(active) = active else {
             return Vec::new();
         };
-        let warnings = finish_active(active, reason);
+        let warnings = finish_active(active, reason, self.app.as_ref());
         self.clear_runtime();
         warnings
     }
@@ -535,7 +535,11 @@ fn heard_audio(active: &Active) -> bool {
     active.feed.heard.load(Ordering::Relaxed)
 }
 
-fn finish_active(mut active: Active, reason: MeetingEnd) -> Vec<MeetingWarning> {
+fn finish_active(
+    mut active: Active,
+    reason: MeetingEnd,
+    app: Option<&AppHandle>,
+) -> Vec<MeetingWarning> {
     if let Some(mic) = active.mic.take() {
         mic.stop();
     }
@@ -581,6 +585,8 @@ fn finish_active(mut active: Active, reason: MeetingEnd) -> Vec<MeetingWarning> 
     {
         log::error!("meeting {} finalise failed", active.id);
         let _ = err;
+    } else if let Some(app) = app {
+        crate::meeting_history_ops::run_transcript_retention(app, &active.store);
     }
     if warnings.contains(&MeetingWarning::SystemAudioSilent) {
         if let Err(err) = active.store.mark_system_audio_silent(active.id) {

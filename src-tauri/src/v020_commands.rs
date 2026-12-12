@@ -27,9 +27,7 @@ pub struct HomeHealthStatusView {
 #[tauri::command]
 #[specta::specta]
 pub fn update_saved_blocks(app: AppHandle, blocks: Vec<SavedBlock>) -> Result<(), String> {
-    let mut s = settings::get_settings(&app);
-    s.saved_blocks = blocks;
-    settings::write_settings(&app, s);
+    settings::update_settings(&app, |s| s.saved_blocks = blocks);
     Ok(())
 }
 
@@ -67,7 +65,10 @@ pub fn remember_spelling_fix(app: AppHandle, wrong: String, right: String) -> Re
         &wrong,
         &right,
     ) {
-        settings::write_settings(&app, s);
+        settings::update_settings(&app, |current| {
+            current.custom_words = s.custom_words;
+            current.corrections = s.corrections;
+        });
     }
     Ok(())
 }
@@ -330,7 +331,9 @@ pub fn evaluate_update_notice_and_advance(app: AppHandle) -> Result<UpdateNotice
     let current_version = app.package_info().version.to_string();
     let notice = advance_update_notice(&mut s, &current_version);
     if s.whats_new_last_seen_version != before {
-        settings::write_settings(&app, s);
+        settings::update_settings(&app, |current| {
+            current.whats_new_last_seen_version = s.whats_new_last_seen_version;
+        });
     }
     Ok(notice)
 }
@@ -367,6 +370,8 @@ pub mod meetings_ext {
     #[derive(Clone, Debug, Serialize, Deserialize, Type)]
     pub struct MeetingNotesSnapshotDto {
         pub meeting_id: i64,
+        #[serde(default)]
+        pub notes_without_transcript: bool,
         pub state: String,
         pub progress_label: Option<String>,
         pub progress_step: Option<u32>,
@@ -479,6 +484,7 @@ pub mod meetings_ext {
         .map_err(|e| e.to_string())?;
         Ok(MeetingNotesSnapshotDto {
             meeting_id: snap.meeting_id,
+            notes_without_transcript: snap.notes_without_transcript,
             state: snap.state,
             progress_label: snap.progress_label,
             progress_step: snap.progress_step,
@@ -639,10 +645,10 @@ pub mod meetings_ext {
         app: AppHandle,
         days: Option<u32>,
     ) -> Result<MeetingRetentionState, String> {
-        let mut s = settings::get_settings(&app);
-        s.transcript_delete_after_days = days;
-        settings::write_settings(&app, s);
-        Ok(crate::meeting_retention::meeting_retention_state(app))
+        Ok(settings::with_transcript_timer(&app, |s| {
+            s.set_transcript_delete_days(days);
+            crate::meeting_retention::state_from_settings(s)
+        })?)
     }
 
     #[tauri::command(async)]
@@ -825,9 +831,7 @@ pub mod meetings_ext {
         app: AppHandle,
         words: Vec<String>,
     ) -> Result<Vec<String>, String> {
-        let mut s = settings::get_settings(&app);
-        s.meeting_custom_words = words.clone();
-        settings::write_settings(&app, s);
+        settings::update_settings(&app, |s| s.meeting_custom_words = words.clone());
         Ok(words)
     }
 }

@@ -331,6 +331,8 @@ fn initialize_core_logic(app_handle: &AppHandle) {
         // prior crash. Later `open_app` calls during a live meeting do not sweep.
         match managers::meetings::MeetingsStore::open_app(app_handle) {
             Ok(store) => {
+                // Check eligibility before crash recovery can mark a recording finished.
+                meeting_history_ops::run_transcript_retention(app_handle, &store);
                 if let Err(err) = store.recover_unfinished() {
                     log::warn!("meetings store recovery failed: {err}");
                 }
@@ -341,10 +343,9 @@ fn initialize_core_logic(app_handle: &AppHandle) {
                 if let Ok(data_dir) = portable::app_data_dir(app_handle) {
                     meeting_ask_index::sync_or_defer(&data_dir, true, "startup");
                 }
-                let mut s = settings::get_settings(app_handle);
+                let s = settings::get_settings(app_handle);
                 if let Ok(true) = store.seed_stock_templates_once(s.meeting_templates_seeded) {
-                    s.meeting_templates_seeded = true;
-                    settings::write_settings(app_handle, s);
+                    settings::update_settings(app_handle, |s| s.meeting_templates_seeded = true);
                 }
             }
             Err(err) => {

@@ -22,6 +22,7 @@ static PENDING_DELETE_ALL: Mutex<Option<String>> = Mutex::new(None);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct MeetingRetentionState {
     pub delete_audio_after_notes: bool,
+    pub transcript_delete_after_days: Option<u32>,
     pub meeting_audio_retention_secs: Option<i64>,
     pub save_notes_as_markdown: bool,
     pub notes_markdown_folder: Option<String>,
@@ -330,19 +331,22 @@ pub fn sync_meeting_markdown_file(
     Ok(Some(canon_written))
 }
 
-fn state_from_settings(s: settings::AppSettings) -> MeetingRetentionState {
+pub(crate) fn state_from_settings(s: &settings::AppSettings) -> MeetingRetentionState {
     MeetingRetentionState {
         delete_audio_after_notes: s.delete_audio_after_notes,
+        transcript_delete_after_days: s.transcript_delete_after_days.filter(|d| *d > 0),
         meeting_audio_retention_secs: s.meeting_audio_retention_secs,
         save_notes_as_markdown: s.save_notes_as_markdown,
-        notes_markdown_folder: s.notes_markdown_folder,
+        notes_markdown_folder: s.notes_markdown_folder.clone(),
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
-pub fn meeting_retention_state(app: AppHandle) -> MeetingRetentionState {
-    state_from_settings(settings::get_settings(&app))
+pub fn meeting_retention_state(app: AppHandle) -> Result<MeetingRetentionState, String> {
+    Ok(settings::with_transcript_timer(&app, |s| {
+        state_from_settings(s)
+    })?)
 }
 
 #[tauri::command(async)]
@@ -354,7 +358,7 @@ pub fn change_delete_audio_after_notes_setting(
     settings::update_settings(&app, |s| {
         s.delete_audio_after_notes = enabled;
     });
-    Ok(state_from_settings(settings::get_settings(&app)))
+    Ok(state_from_settings(&settings::get_settings(&app)))
 }
 
 /// Validates a user-selected Markdown notes folder before persisting it.
@@ -399,7 +403,7 @@ pub fn change_notes_markdown_folder_setting(
         s.save_notes_as_markdown = enabled && cleaned.is_some();
         s.notes_markdown_folder = cleaned;
     });
-    Ok(state_from_settings(settings::get_settings(&app)))
+    Ok(state_from_settings(&settings::get_settings(&app)))
 }
 
 #[tauri::command(async)]
@@ -449,12 +453,21 @@ mod tests {
 
     #[test]
     fn default_retention_and_markdown_folder_settings_are_safe() {
-        let defaults = crate::settings::get_default_settings();
+        let mut defaults = crate::settings::get_default_settings();
         assert!(crate::settings::default_delete_audio_after_notes());
         assert!(defaults.delete_audio_after_notes);
         assert!(!defaults.save_notes_as_markdown);
         assert_eq!(defaults.notes_markdown_folder, None);
         assert_eq!(defaults.meeting_audio_retention_secs, None);
+        assert_eq!(
+            state_from_settings(&defaults).transcript_delete_after_days,
+            None
+        );
+        defaults.set_transcript_delete_days(Some(7));
+        assert_eq!(
+            state_from_settings(&defaults).transcript_delete_after_days,
+            Some(7)
+        );
     }
 
     #[test]
