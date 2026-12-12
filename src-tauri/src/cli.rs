@@ -76,9 +76,19 @@ pub struct CliArgs {
     #[arg(
         long,
         value_name = "SET.jsonl",
-        conflicts_with_all = ["toggle_transcription", "toggle_post_process", "cancel", "transcribe_file", "list_devices", "list_models"]
+        conflicts_with_all = ["toggle_transcription", "toggle_post_process", "cancel", "transcribe_file", "take_eval", "list_devices", "list_models"]
     )]
     pub cleanup_eval: Option<PathBuf>,
+
+    /// Run the headless take pipeline (speech -> text rules -> cleanup) on one
+    /// 16 kHz mono WAV or a directory of WAVs, emitting JSONL on stdout and exiting.
+    /// No window, no tray, no paste, no history write, no download.
+    #[arg(
+        long,
+        value_name = "WAV|DIR",
+        conflicts_with_all = ["toggle_transcription", "toggle_post_process", "cancel", "transcribe_file", "cleanup_eval", "list_devices", "list_models"]
+    )]
+    pub take_eval: Option<PathBuf>,
 
     /// GGUF file for --cleanup-eval.
     #[arg(long, value_name = "MODEL.gguf", requires = "cleanup_eval")]
@@ -127,5 +137,39 @@ mod tests {
 
         let bare = CliArgs::try_parse_from(["coco-voice"]).unwrap();
         assert_eq!(bare.command, None);
+    }
+
+    #[test]
+    fn parses_take_eval_and_conflicts_with_other_headless_modes() {
+        let single = CliArgs::try_parse_from([
+            "coco-voice",
+            "--take-eval",
+            "/tmp/sample.wav",
+            "--model",
+            "parakeet-tdt-0.6b-v3",
+        ])
+        .unwrap();
+        assert_eq!(single.take_eval, Some(PathBuf::from("/tmp/sample.wav")));
+        assert_eq!(single.model.as_deref(), Some("parakeet-tdt-0.6b-v3"));
+
+        let dir = CliArgs::try_parse_from(["coco-voice", "--take-eval", "/tmp/takes"]).unwrap();
+        assert_eq!(dir.take_eval, Some(PathBuf::from("/tmp/takes")));
+
+        assert!(CliArgs::try_parse_from([
+            "coco-voice",
+            "--take-eval",
+            "/tmp/a.wav",
+            "--transcribe-file",
+            "/tmp/b.wav",
+        ])
+        .is_err());
+        assert!(CliArgs::try_parse_from([
+            "coco-voice",
+            "--take-eval",
+            "/tmp/a.wav",
+            "--cleanup-eval",
+            "/tmp/set.jsonl",
+        ])
+        .is_err());
     }
 }
