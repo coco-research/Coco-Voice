@@ -1082,7 +1082,7 @@ async fn post_process_transcription_inner(
                 return None;
             }
             #[cfg(target_os = "macos")]
-            Err(e) if e == crate::llm_client::PROVIDER_RESPONSE_CONTAINED_KEY => {
+            Err(crate::llm_client::LlmRequestError::ProviderResponseContainedKey) => {
                 *status_emitted |= report_cleanup_key_echo(app);
                 return None;
             }
@@ -1134,7 +1134,7 @@ async fn post_process_transcription_inner(
             None
         }
         #[cfg(target_os = "macos")]
-        Err(e) if e == crate::llm_client::PROVIDER_RESPONSE_CONTAINED_KEY => {
+        Err(crate::llm_client::LlmRequestError::ProviderResponseContainedKey) => {
             *status_emitted |= report_cleanup_key_echo(app);
             None
         }
