@@ -71,7 +71,10 @@ struct CatalogModel {
 /// Architectures served by llama.cpp for transcript cleanup (`qwen3_asr` and
 /// `canary_qwen` are transcribe-cpp speech archs and do not match).
 fn is_local_llm_arch(architecture: Option<&str>) -> bool {
-    matches!(architecture, Some("qwen2" | "qwen3" | "minicpm5"))
+    matches!(
+        architecture,
+        Some("qwen2" | "qwen3" | "minicpm5" | "gemma4")
+    )
 }
 
 #[derive(Clone, Deserialize)]
@@ -373,8 +376,7 @@ mod tests {
 
     #[test]
     fn each_catalog_role_has_a_known_option_outside_china() {
-        // Speech only until a local text model from outside China is in the catalog.
-        for speech in [true] {
+        for speech in [true, false] {
             assert!(
                 CATALOG.iter().any(|model| {
                     model.engine_type.is_speech() == speech
@@ -468,18 +470,41 @@ mod tests {
                     && sha == "ec2d5801640099e97d8d7e8003ad4d81f336e757811f03a26173dddf386602fd"
         ));
 
-        // Local LLMs offered in the catalog: Qwen3-4B-Instruct-2507 (default), Qwen3-4B, MiniCPM5-2B.
+        // Two Qwen models, MiniCPM5 and Gemma 4 E4B.
         // ASR archs that merely contain "qwen" stay speech models.
         let llms = CATALOG
             .iter()
             .filter(|d| !d.engine_type.is_speech())
             .count();
-        assert_eq!(llms, 3);
+        assert_eq!(llms, 4);
         let asr = CATALOG
             .iter()
             .find(|d| d.caps.architecture.as_deref() == Some("qwen3_asr"))
             .expect("qwen3_asr catalog entry");
         assert!(asr.engine_type.is_speech());
+    }
+
+    #[test]
+    fn gemma_e4b_is_an_unranked_local_alternative_to_the_default_qwen() {
+        let gemma = descriptor_for("ggml-org/gemma-4-E4B-it-GGUF");
+        assert!(matches!(&gemma.engine_type, EngineType::LlamaCpp));
+        assert_eq!(gemma.caps.architecture.as_deref(), Some("gemma4"));
+        assert!(local_llm_model_ids().contains(&gemma.id));
+        assert!(!gemma.recommended);
+        assert_eq!(gemma.recommended_rank, None);
+        assert_eq!(gemma.files[0].size_bytes, 4_590_807_392);
+        assert!(matches!(
+            &gemma.source,
+            ModelSource::HuggingFace { repo_id, revision, sha256: Some(sha), .. }
+                if repo_id == "ggml-org/gemma-4-E4B-it-GGUF"
+                    && revision == "8903cb408c7df39cde2ed15fac397e6d7be92951"
+                    && sha == "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2"
+        ));
+
+        let qwen = descriptor_for(QWEN3_2507_REPO);
+        assert_eq!(qwen.id, crate::settings::LOCAL_LLM_DEFAULT_MODEL_ID);
+        assert!(qwen.recommended);
+        assert_eq!(qwen.recommended_rank, Some(1));
     }
 
     #[test]

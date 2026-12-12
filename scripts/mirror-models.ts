@@ -7,6 +7,7 @@ export const MIRROR_TARGET_ORG = "coco-research";
 export const STAY_IDS = [
   "handy-computer/canary-qwen-2.5b-gguf",
   "handy-computer/cohere-transcribe-03-2026-gguf",
+  "ggml-org/gemma-4-E4B-it-GGUF",
 ] as const;
 
 const ALLOWED_LICENCES = new Set(["mit", "apache-2.0", "cc-by-4.0"]);
