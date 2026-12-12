@@ -378,74 +378,66 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
           </section>
         ) : null}
 
-        {status.state === "recording" && onRequestCatchUp ? (
-          <CatchUpCard
-            lines={catchUpLines}
-            open={catchUpOpen}
-            minutes={catchUpMinutes}
-            notEnoughSaid={catchUpNotEnoughSaid}
-            onSelectMinutes={onChangeCatchUpMinutes}
-            onRequestCatchUp={onRequestCatchUp}
-            onJumpToSegment={handleJumpToSegment}
-          />
-        ) : null}
+        <div className="grid grid-cols-1 @[1080px]/page:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-5 items-start">
+          <div className="min-w-0 space-y-3.5 @[1080px]/page:max-h-[calc(100vh-210px)] @[1080px]/page:overflow-y-auto @[1080px]/page:pe-1">
+            {status.state === "recording" && onRequestCatchUp ? (
+              <CatchUpCard
+                lines={catchUpLines}
+                open={catchUpOpen}
+                minutes={catchUpMinutes}
+                notEnoughSaid={catchUpNotEnoughSaid}
+                onSelectMinutes={onChangeCatchUpMinutes}
+                onRequestCatchUp={onRequestCatchUp}
+                onJumpToSegment={handleJumpToSegment}
+              />
+            ) : null}
 
-        {(!isRecording || hasNotesSoFar) && onNotepadChange ? (
-          <MeetingNotesSection
-            recording={isRecording}
-            stopping={isStopping}
-            snapshot={notesSnapshot}
-            notepadDraft={notepadDraft}
-            retrying={retryingNotes}
-            segments={segments}
-            hasSpokenSegments={hasSpokenSegments}
-            showNotesSoFarCard={isRecording}
-            onNotepadChange={onNotepadChange}
-            onJumpToSegment={handleJumpToSegment}
-            onRetry={handleRetry}
-          />
-        ) : null}
+            {onNotepadChange && (!isRecording || hasNotesSoFar || !isPaused) ? (
+              <MeetingNotesSection
+                recording={isRecording}
+                stopping={isStopping}
+                snapshot={notesSnapshot}
+                notepadDraft={notepadDraft}
+                retrying={retryingNotes}
+                segments={segments}
+                hasSpokenSegments={hasSpokenSegments}
+                showNotesSoFarCard={isRecording}
+                onNotepadChange={onNotepadChange}
+                onJumpToSegment={handleJumpToSegment}
+                onRetry={handleRetry}
+              />
+            ) : null}
 
-        <LiveTranscriptSection
-          status={status}
-          segments={segments}
-          hideHeaderControls={true}
-          jumpTarget={jumpTarget}
-          dictationShortcut={dictationShortcut}
-          pushToTalk={pushToTalk}
-          onStop={onStopMeeting}
-          onPause={onPauseMeeting}
-          onResume={onResumeMeeting}
-          searchQuery={searchQuery}
-          searchPlaceholder={
-            segments.length > 3
-              ? t(
-                  "meetings.storage.searchTranscriptPlaceholder",
-                  "Search this transcript",
-                )
-              : undefined
-          }
-          onSearchChange={segments.length > 3 ? setSearchQuery : undefined}
-        />
+            {isPaused && onAppendAudio ? (
+              <AddAudioControl onConfirmAppendAudio={onAppendAudio} />
+            ) : null}
+          </div>
 
-        {isPaused && onAppendAudio ? (
-          <AddAudioControl onConfirmAppendAudio={onAppendAudio} />
-        ) : null}
-
-        {isRecording && !hasNotesSoFar && !isPaused && onNotepadChange ? (
-          <MeetingNotesSection
-            recording={true}
-            snapshot={notesSnapshot}
-            notepadDraft={notepadDraft}
-            retrying={retryingNotes}
-            segments={segments}
-            hasSpokenSegments={hasSpokenSegments}
-            showNotesSoFarCard={true}
-            onNotepadChange={onNotepadChange}
-            onJumpToSegment={handleJumpToSegment}
-            onRetry={handleRetry}
-          />
-        ) : null}
+          <div className="min-w-0 @[1080px]/page:sticky @[1080px]/page:top-0">
+            <LiveTranscriptSection
+              status={status}
+              segments={segments}
+              hideHeaderControls={true}
+              jumpTarget={jumpTarget}
+              dictationShortcut={dictationShortcut}
+              pushToTalk={pushToTalk}
+              onStop={onStopMeeting}
+              onPause={onPauseMeeting}
+              onResume={onResumeMeeting}
+              searchQuery={searchQuery}
+              searchPlaceholder={
+                segments.length > 3
+                  ? t(
+                      "meetings.storage.searchTranscriptPlaceholder",
+                      "Search this transcript",
+                    )
+                  : undefined
+              }
+              onSearchChange={segments.length > 3 ? setSearchQuery : undefined}
+              transcriptScrollClassName="max-h-72 @[1080px]/page:max-h-[calc(100vh-270px)]"
+            />
+          </div>
+        </div>
       </PageContainer>
     );
   }
