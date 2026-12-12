@@ -1615,6 +1615,11 @@ fn get_settings_from_store_path<R: tauri::Runtime>(
     load_private_settings(app, store_path, true)
 }
 
+// Migration must not re-create a credential concurrently cleared by a key save.
+// Ordinary settings reads never wait for this gate. Explicit saves can overlap.
+#[cfg(target_os = "macos")]
+static KEY_CHANGES: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 #[cfg(target_os = "macos")]
 fn load_private_settings<R: tauri::Runtime>(
     app: &AppHandle<R>,
@@ -1622,14 +1627,33 @@ fn load_private_settings<R: tauri::Runtime>(
     migrate_keys: bool,
 ) -> AppSettings {
     static MIGRATION_ATTEMPTED: AtomicBool = AtomicBool::new(false);
-    let mut file = match open_private_settings(app, store_path) {
-        Ok(file) => file,
+    let migration_guard = if migrate_keys && !MIGRATION_ATTEMPTED.load(Ordering::SeqCst) {
+        KEY_CHANGES.try_write().ok()
+    } else {
+        None
+    };
+    let loaded = private_settings_path(app, store_path).and_then(|path| {
+        load_private_settings_at(&path, &KEYCHAIN, || {
+            migration_guard.is_some() && !MIGRATION_ATTEMPTED.swap(true, Ordering::SeqCst)
+        })
+    });
+    match loaded {
+        Ok(settings) => settings,
         Err(code) => {
             error!("{code}");
             STORE_READ_FAILED.store(true, Ordering::SeqCst);
-            return get_default_settings();
+            get_default_settings()
         }
-    };
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn load_private_settings_at(
+    path: &Path,
+    store: &impl SecretStore,
+    should_migrate: impl FnOnce() -> bool,
+) -> Result<AppSettings, &'static str> {
+    let mut file = open_private_settings_at(path)?;
     let mut updated = false;
     let mut settings =
         load_settings_value(file.values.get("settings").cloned(), |_| updated = true);
@@ -1637,22 +1661,57 @@ fn load_private_settings<R: tauri::Runtime>(
         // Keep malformed legacy entries on disk for recovery instead of
         // silently replacing a credential map with its deserialization default.
         error!("settings_legacy_keys_invalid");
-        return settings;
+        return Ok(settings);
     };
     settings
         .post_process_api_keys
         .extend(legacy.iter().map(|(id, value)| (id.clone(), value.clone())));
-    if migrate_keys
-        && legacy.values().any(|value| !value.is_empty())
-        && !MIGRATION_ATTEMPTED.swap(true, Ordering::SeqCst)
-    {
-        updated |= secret_store::migrate_legacy(&KEYCHAIN, &mut settings.post_process_api_keys);
-    }
     if updated && file.save(&settings).is_err() {
         error!("settings_save_failed");
-        settings.post_process_api_keys.extend(legacy.0);
     }
-    settings
+    let mut migrated = legacy.0;
+    migrated.retain(|_, value| !value.is_empty());
+    if migrated.is_empty() || !should_migrate() {
+        return Ok(settings);
+    }
+    drop(file);
+    let migrated_any = secret_store::migrate_legacy(store, &mut migrated);
+    if migrated_any {
+        match clear_migrated_keys_at(path, &settings.post_process_api_keys, migrated) {
+            Ok(current) => settings.post_process_api_keys.extend(current.0),
+            Err(code) => error!("{code}"),
+        }
+    }
+    Ok(settings)
+}
+
+#[cfg(target_os = "macos")]
+fn clear_migrated_keys_at(
+    path: &Path,
+    snapshot: &SecretMap,
+    migrated: HashMap<String, String>,
+) -> Result<SecretMap, &'static str> {
+    let mut file = open_private_settings_at(path)?;
+    let mut current = file.legacy_keys().ok_or("settings_legacy_keys_invalid")?;
+    let mut changed = false;
+    for (provider, remaining) in migrated {
+        if !remaining.is_empty() {
+            continue;
+        }
+        if let Some(value) = current.get_mut(&provider) {
+            if snapshot.get(&provider) == Some(&*value) && file.clear_legacy_key(&provider) {
+                value.clear();
+                changed = true;
+            }
+        } else {
+            // Do not reinsert a missing slot on disk or return its stale value.
+            current.insert(provider, String::new());
+        }
+    }
+    if changed {
+        file.save_document().map_err(|_| "settings_save_failed")?;
+    }
+    Ok(current)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1947,21 +2006,36 @@ struct PrivateSettingsFile {
 }
 
 #[cfg(target_os = "macos")]
+fn private_settings_path<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    store_path: std::path::PathBuf,
+) -> Result<std::path::PathBuf, &'static str> {
+    if store_path.is_absolute() {
+        Ok(store_path)
+    } else {
+        Ok(crate::portable::app_data_dir(app)
+            .map_err(|_| "settings_path_failed")?
+            .join(store_path))
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn open_private_settings<R: tauri::Runtime>(
     app: &AppHandle<R>,
     store_path: std::path::PathBuf,
 ) -> Result<PrivateSettingsFile, &'static str> {
+    open_private_settings_at(&private_settings_path(app, store_path)?)
+}
+
+#[cfg(target_os = "macos")]
+fn open_private_settings_at(path: &Path) -> Result<PrivateSettingsFile, &'static str> {
     use std::fs;
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
-    let path = if store_path.is_absolute() {
-        store_path
-    } else {
-        crate::portable::app_data_dir(app)
-            .map_err(|_| "settings_path_failed")?
-            .join(store_path)
-    };
+    if !path.is_absolute() {
+        return Err("settings_path_failed");
+    }
     let parent = path.parent().ok_or("settings_path_failed")?;
     fs::create_dir_all(parent).map_err(|_| "settings_path_failed")?;
     let scratch = parent.join(SETTINGS_WRITE_DIR);
@@ -1998,7 +2072,7 @@ fn open_private_settings<R: tauri::Runtime>(
     let values = match fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&path)
+        .open(path)
     {
         Ok(file)
             if file
@@ -2014,7 +2088,7 @@ fn open_private_settings<R: tauri::Runtime>(
         Err(_) => return Err("settings_open_failed"),
     };
     Ok(PrivateSettingsFile {
-        path,
+        path: path.to_path_buf(),
         values,
         _lock: lock,
     })
@@ -2031,6 +2105,22 @@ impl PrivateSettingsFile {
             Some(keys) => serde_json::from_value(keys.clone()).ok(),
             None => Some(default_post_process_api_keys()),
         }
+    }
+
+    fn clear_legacy_key(&mut self, provider: &str) -> bool {
+        let Some(slot) = self
+            .values
+            .get_mut("settings")
+            .and_then(|settings| settings.get_mut("post_process_api_keys"))
+            .and_then(|keys| keys.get_mut(provider))
+        else {
+            return false;
+        };
+        if !slot.as_str().is_some_and(|value| !value.is_empty()) {
+            return false;
+        }
+        *slot = serde_json::Value::String(String::new());
+        true
     }
 
     fn save(&mut self, settings: &AppSettings) -> Result<(), &'static str> {
@@ -2078,21 +2168,37 @@ pub(crate) fn write_post_process_key<R: tauri::Runtime>(
     provider: &str,
     value: &str,
 ) -> Result<(), &'static str> {
-    let mut file = open_private_settings(app, crate::portable::store_path(SETTINGS_STORE_PATH))?;
+    if value == secret_store::SAVED_KEY_MASK {
+        return Ok(());
+    }
+    let path = private_settings_path(app, crate::portable::store_path(SETTINGS_STORE_PATH))?;
+    // A poisoned guard refuses the save with the existing lock code.
+    let _key_guard = KEY_CHANGES.read().map_err(|_| "settings_lock_failed")?;
+    write_post_process_key_at(&path, &KEYCHAIN, provider, value)
+}
+
+#[cfg(target_os = "macos")]
+fn write_post_process_key_at(
+    path: &Path,
+    store: &impl SecretStore,
+    provider: &str,
+    value: &str,
+) -> Result<(), &'static str> {
+    let file = open_private_settings_at(path)?;
     // Validate against the locked document without starting a legacy migration.
     let settings = load_settings_value(file.values.get("settings").cloned(), |_| {});
     if settings.post_process_provider(provider).is_none() {
         return Err("provider_not_found");
     }
-    let mut legacy = file.legacy_keys().ok_or("settings_legacy_keys_invalid")?;
-    if secret_store::update_key(&KEYCHAIN, &mut legacy, provider, value)? {
-        let slot = file
-            .values
-            .get_mut("settings")
-            .and_then(|settings| settings.get_mut("post_process_api_keys"))
-            .and_then(|keys| keys.get_mut(provider))
-            .ok_or("settings_legacy_keys_invalid")?;
-        *slot = serde_json::Value::String(String::new());
+    file.legacy_keys().ok_or("settings_legacy_keys_invalid")?;
+    drop(file);
+    secret_store::update_key_item(store, provider, value)?;
+
+    // Concurrent explicit saves are last-writer-wins in the Keychain. Each
+    // clears only a non-empty plaintext slot in the re-opened document.
+    let mut file = open_private_settings_at(path)?;
+    file.legacy_keys().ok_or("settings_legacy_keys_invalid")?;
+    if file.clear_legacy_key(provider) {
         file.save_document()?;
     }
     Ok(())
@@ -2346,6 +2452,152 @@ fn truncate_voice_log(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    mod keychain_lock_tests {
+        use super::*;
+        use std::collections::HashSet;
+        use std::sync::{mpsc, Mutex};
+        use std::time::Duration;
+
+        const PROVIDER: &str = "openai";
+        const LEGACY: &str = "invented-g3-legacy";
+        const NEW: &str = "invented-g3-new";
+        const WAIT: Duration = Duration::from_secs(5);
+
+        struct SlowStore {
+            values: Mutex<HashMap<String, String>>,
+            entered: mpsc::Sender<()>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+
+        impl SecretStore for SlowStore {
+            fn saved_providers(&self) -> Result<HashSet<String>, &'static str> {
+                Ok(self.values.lock().unwrap().keys().cloned().collect())
+            }
+
+            fn get(&self, provider: &str) -> Result<Option<String>, &'static str> {
+                Ok(self.values.lock().unwrap().get(provider).cloned())
+            }
+
+            fn set(&self, provider: &str, value: &str) -> Result<(), &'static str> {
+                let _ = self.entered.send(());
+                self.release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(15))
+                    .map_err(|_| "keychain_write_failed")?;
+                self.values
+                    .lock()
+                    .unwrap()
+                    .insert(provider.to_string(), value.to_string());
+                Ok(())
+            }
+
+            fn delete(&self, provider: &str) -> Result<(), &'static str> {
+                self.values.lock().unwrap().remove(provider);
+                Ok(())
+            }
+        }
+
+        fn fixture_path(dir: &tempfile::TempDir) -> std::path::PathBuf {
+            let path = dir.path().canonicalize().unwrap().join(SETTINGS_STORE_PATH);
+            write_fixture(&path, LEGACY);
+            path
+        }
+
+        fn write_fixture(path: &Path, value: &str) {
+            let mut settings = get_default_settings();
+            settings
+                .post_process_api_keys
+                .insert(PROVIDER.into(), value.into());
+            let document = serde_json::json!({ "settings": settings });
+            std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
+        }
+
+        fn plaintext_on_disk(path: &Path) -> String {
+            let document: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            document["settings"]["post_process_api_keys"][PROVIDER]
+                .as_str()
+                .unwrap()
+                .to_string()
+        }
+
+        fn while_store_is_blocked<T: Send, U: Send>(
+            writer: impl FnOnce(&SlowStore) -> T + Send,
+            during: impl FnOnce(&SlowStore) -> U + Send,
+        ) -> (T, U, SlowStore) {
+            let (entered, started) = mpsc::channel();
+            let (release, resume) = mpsc::channel();
+            let store = SlowStore {
+                values: Mutex::new(HashMap::new()),
+                entered,
+                release: Mutex::new(resume),
+            };
+            let (result, observed) = std::thread::scope(|scope| {
+                let worker = scope.spawn(|| writer(&store));
+                let did_enter = started.recv_timeout(WAIT).is_ok();
+                let (done, observation) = mpsc::channel();
+                let store_ref = &store;
+                let reader = scope.spawn(move || {
+                    if did_enter {
+                        let _ = done.send(during(store_ref));
+                    }
+                });
+                let observed = observation.recv_timeout(WAIT);
+                // Release the fake, and join both threads, before any assertion.
+                let _ = release.send(());
+                let result = worker.join().unwrap();
+                reader.join().unwrap();
+                assert!(did_enter, "the fake Keychain write did not start");
+                let observed = observed.expect("the settings operation blocked on Keychain I/O");
+                (result, observed)
+            });
+            (result, observed, store)
+        }
+
+        #[test]
+        fn key_save_allows_settings_reads_during_keychain_write() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = fixture_path(&dir);
+            let (save, read, store) = while_store_is_blocked(
+                |store| write_post_process_key_at(&path, store, PROVIDER, NEW),
+                |store| load_private_settings_at(&path, store, || false),
+            );
+            assert!(save.is_ok());
+            assert!(read.unwrap().post_process_api_keys[PROVIDER] == LEGACY);
+            assert!(plaintext_on_disk(&path).is_empty());
+            assert!(store.get(PROVIDER).unwrap().as_deref() == Some(NEW));
+        }
+
+        #[test]
+        fn legacy_migration_allows_settings_reads_during_keychain_write() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = fixture_path(&dir);
+            let (migrated, read, store) = while_store_is_blocked(
+                |store| load_private_settings_at(&path, store, || true),
+                |store| load_private_settings_at(&path, store, || false),
+            );
+            assert!(read.unwrap().post_process_api_keys[PROVIDER] == LEGACY);
+            assert!(migrated.unwrap().post_process_api_keys[PROVIDER].is_empty());
+            assert!(plaintext_on_disk(&path).is_empty());
+            assert!(store.get(PROVIDER).unwrap().as_deref() == Some(LEGACY));
+        }
+
+        #[test]
+        fn legacy_migration_preserves_plaintext_changed_during_keychain_write() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = fixture_path(&dir);
+            let (migrated, (), store) = while_store_is_blocked(
+                |store| load_private_settings_at(&path, store, || true),
+                |_| write_fixture(&path, NEW),
+            );
+            assert!(migrated.unwrap().post_process_api_keys[PROVIDER] == NEW);
+            assert!(plaintext_on_disk(&path) == NEW);
+            assert!(store.get(PROVIDER).unwrap().as_deref() == Some(LEGACY));
+        }
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
