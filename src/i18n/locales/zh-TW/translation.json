@@ -1255,12 +1255,13 @@
       "whenDate": "{{month}} {{day}} ({{weekday}}) {{time}}",
       "whenToday": "今天 {{time}}",
       "whenYesterday": "昨天 {{time}}",
-      "todosLabel": "待辦事項",
-      "todosDescription": "來自您最近 14 天的會議",
+      "todosLabel": "決定與待辦事項",
+      "todosDescription": "會議中的決定與待辦事項，不含逐字稿",
       "readAskUser": "{{agent}} 向您提出了一個問題 · {{when}}",
       "readAskMeetings": "{{agent}} 在您的會議中搜尋了「{{query}}」 · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} 搜尋了您的會議 · {{when}}",
       "readTodos": "{{agent}} 讀取了您的待辦事項 · {{when}}",
+      "readActions": "{{agent}} 已讀取你的決定與待辦事項 · {{when}}",
       "activeBeforeCaptureNotice": "代理程式存取已開啟：在逐字稿產生期間，您的 AI 代理程式可以讀取這場會議。"
     },
     "upcoming": {

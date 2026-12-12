@@ -1255,12 +1255,13 @@
       "whenDate": "{{month}} {{day}} ({{weekday}}) {{time}}",
       "whenToday": "今日 {{time}}",
       "whenYesterday": "昨日 {{time}}",
-      "todosLabel": "To-Do",
-      "todosDescription": "直近 14 日間の会議から",
+      "todosLabel": "決定事項とタスク",
+      "todosDescription": "会議の決定事項とタスク（文字起こしは含みません）",
       "readAskUser": "{{agent}} があなたに質問しました · {{when}}",
       "readAskMeetings": "{{agent}} が会議から「{{query}}」を検索しました · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} が会議を検索しました · {{when}}",
       "readTodos": "{{agent}} が To-Do を読み取りました · {{when}}",
+      "readActions": "{{agent}} があなたの決定事項とタスクを読み取りました · {{when}}",
       "activeBeforeCaptureNotice": "エージェント連携がオンです：文字起こし中に AI エージェントがこの会議を読み取れます。"
     },
     "upcoming": {

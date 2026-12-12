@@ -1255,12 +1255,13 @@
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Сьогодні {{time}}",
       "whenYesterday": "Учора {{time}}",
-      "todosLabel": "Завдання",
-      "todosDescription": "Із ваших зустрічей за останні 14 днів",
+      "todosLabel": "Рішення й завдання",
+      "todosDescription": "Рішення й завдання з ваших зустрічей без розшифрування",
       "readAskUser": "{{agent}} поставив вам запитання · {{when}}",
       "readAskMeetings": "{{agent}} шукав у ваших зустрічах «{{query}}» · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} шукав у ваших зустрічах · {{when}}",
       "readTodos": "{{agent}} прочитав ваші завдання · {{when}}",
+      "readActions": "{{agent}} прочитав ваші рішення й завдання · {{when}}",
       "activeBeforeCaptureNotice": "Доступ агента ввімкнено: ваш ШІ-агент може читати цю зустріч під час розшифрування."
     },
     "upcoming": {

@@ -1255,12 +1255,13 @@
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "היום {{time}}",
       "whenYesterday": "אתמול {{time}}",
-      "todosLabel": "משימות",
-      "todosDescription": "מהפגישות שלך ב-14 הימים האחרונים",
+      "todosLabel": "החלטות ומשימות",
+      "todosDescription": "החלטות ומשימות מהפגישות שלך, ללא התמלול",
       "readAskUser": "{{agent}} שאל אותך שאלה · {{when}}",
       "readAskMeetings": "{{agent}} חיפש בפגישות שלך \"{{query}}\" · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} חיפש בפגישות שלך · {{when}}",
       "readTodos": "{{agent}} קרא את המשימות שלך · {{when}}",
+      "readActions": "{{agent}} קרא את ההחלטות והמשימות שלך · {{when}}",
       "activeBeforeCaptureNotice": "גישת סוכן מופעלת: סוכן ה-AI שלך יכול לקרוא את הפגישה הזו בזמן שהיא מתומללת."
     },
     "upcoming": {

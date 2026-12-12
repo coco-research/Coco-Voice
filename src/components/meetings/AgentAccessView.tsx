@@ -91,7 +91,8 @@ export function normalizeAgentReadRow(raw: AgentReadInput): AgentReadAuditRow {
       k === "list" ||
       k === "ask_user" ||
       k === "ask_meetings" ||
-      k === "todos"
+      k === "todos" ||
+      k === "actions"
         ? k
         : "notes";
     return {
@@ -110,6 +111,7 @@ export function normalizeAgentReadRow(raw: AgentReadInput): AgentReadAuditRow {
     ask_user: "ask_user",
     ask_meetings: "ask_meetings",
     list_todos: "todos",
+    list_meeting_actions: "actions",
   };
   const kind: AgentReadKind = LEGACY_TOOL_KIND[legacyTool] ?? "notes";
   const parsedTs = Number.parseInt(raw.when_label ?? "", 10);
@@ -267,6 +269,12 @@ export function formatAgentReadLine(
       return t(
         "meetings.agent.readTodos",
         "{{agent}} read your to-dos · {{when}}",
+        opts,
+      );
+    case "actions":
+      return t(
+        "meetings.agent.readActions",
+        "{{agent}} read your decisions and to-dos · {{when}}",
         opts,
       );
   }
@@ -494,10 +502,10 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
                 checked={enabled && allowTodos}
                 disabled={!enabled}
                 onChange={onToggleTodos}
-                label={t("meetings.agent.todosLabel", "To-dos")}
+                label={t("meetings.agent.todosLabel", "Decisions and to-dos")}
                 description={t(
                   "meetings.agent.todosDescription",
-                  "From your last 14 days of meetings",
+                  "Decisions and to-dos from your meetings, without the transcript",
                 )}
                 descriptionMode="inline"
                 grouped={true}

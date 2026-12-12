@@ -1255,12 +1255,13 @@
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Idag {{time}}",
       "whenYesterday": "Igår {{time}}",
-      "todosLabel": "Att göra",
-      "todosDescription": "Från dina möten de senaste 14 dagarna",
+      "todosLabel": "Beslut och uppgifter",
+      "todosDescription": "Beslut och uppgifter från dina möten, utan transkriptionen",
       "readAskUser": "{{agent}} ställde en fråga till dig · {{when}}",
       "readAskMeetings": "{{agent}} sökte i dina möten efter \"{{query}}\" · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} sökte i dina möten · {{when}}",
       "readTodos": "{{agent}} läste dina att göra-punkter · {{when}}",
+      "readActions": "{{agent}} läste dina beslut och uppgifter · {{when}}",
       "activeBeforeCaptureNotice": "Agentåtkomst är på: din AI-agent kan läsa det här mötet medan det transkriberas."
     },
     "upcoming": {
