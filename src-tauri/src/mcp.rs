@@ -446,6 +446,11 @@ fn tool_specs_for(tool_set: McpToolSet) -> Vec<Value> {
                 "List open spoken to-dos from the last 14 days of meetings.",
                 &[],
             ),
+            readonly_spec(
+                "list_meeting_actions",
+                "List decisions and to-dos without the transcript. Defaults to the last 14 days.",
+                &[("meeting_id", "integer", false), ("since", "string", false)],
+            ),
             ask_user_spec(),
             readonly_spec(
                 "agent_access_status",
@@ -529,7 +534,8 @@ where
             | "get_meeting"
             | "get_meeting_markdown"
             | "ask_meetings"
-            | "list_todos" => name,
+            | "list_todos"
+            | "list_meeting_actions" => name,
             _ => "unknown_tool",
         };
         if let Err(err) = record_read_with_kind(
@@ -606,8 +612,12 @@ where
         }
         "ask_meetings" => read_ask_meetings(data_dir, str_arg("question"), policy.live)
             .map(|(target, payload)| (target, "ask_meetings", payload)),
-        "list_todos" if !policy.todos => Err(switch_refusal(SwitchRefusal::TodosAccess)),
+        "list_todos" | "list_meeting_actions" if !policy.todos => {
+            Err(switch_refusal(SwitchRefusal::TodosAccess))
+        }
         "list_todos" => read_todos(data_dir).map(|(target, payload)| (target, "todos", payload)),
+        "list_meeting_actions" => read_meeting_actions(data_dir, args)
+            .map(|(target, payload)| (target, "actions", payload)),
         _ => Err("refused: unknown_tool"),
     };
     match res {
@@ -650,6 +660,7 @@ fn serialize_bounded_payload(payload: Value) -> String {
         "meetings",
         "citations",
         "todos",
+        "actions",
         "entries",
         "notes",
         "notepad",
@@ -787,7 +798,7 @@ fn refusal_details(reason: &str, origin: RefusalOrigin) -> (&str, &'static str) 
             "Reading past meetings is off. Turn on \"Past meetings\" in Meetings → Agent access. It takes effect right away, no reconnect needed."
         }
         "todos_access_disabled" => {
-            "Reading to-dos is off. Turn on \"To-dos\" in Meetings → Agent access. It takes effect right away, no reconnect needed."
+            "Reading decisions and to-dos is off. Turn on \"Decisions and to-dos\" in Meetings → Agent access. It takes effect right away, no reconnect needed."
         }
         "agents_can_ask_disabled" => {
             "Agents can ask you is off. Turn it on in Coco Voice: Settings → More settings. It takes effect right away, no reconnect needed."
@@ -797,7 +808,7 @@ fn refusal_details(reason: &str, origin: RefusalOrigin) -> (&str, &'static str) 
         "sync_token_invalid" => "Restart sync by calling list_meetings with changes_since set to start.",
         "store_error" => "Reopen Coco Voice and try the request again.",
         "unknown_tool" => "Call tools/list and pick a tool this connection offers.",
-        "invalid_date_range" => "Use YYYY-MM-DD or RFC 3339 for from and to, with to on or after from.",
+        "invalid_date_range" => "Use YYYY-MM-DD or RFC 3339 for since, from, or to, with to on or after from.",
         "audit_log_failed" => "Quit and reopen Coco Voice so it can try writing its read log again.",
         "not_found" => "Call list_meetings and use a meeting ID from the current results.",
         "empty_question" => "Send a question with nonempty text.",
@@ -898,6 +909,207 @@ mod tests {
             .collect()
     }
 
+    #[cfg(feature = "meetings")]
+    const ACTIONS_TRANSCRIPT_MARKER: &str = "voice-f6-transcript-fixture-only";
+
+    #[cfg(feature = "meetings")]
+    fn seed_actions(dir: &Path) {
+        let meetings = dir.join("meetings");
+        fs::create_dir_all(&meetings).unwrap();
+        let db = rusqlite::Connection::open(meetings.join("meetings.db")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE meetings (id INTEGER PRIMARY KEY, title TEXT, started_at INTEGER, status TEXT, trashed_at INTEGER);
+             CREATE TABLE meeting_segments (id INTEGER PRIMARY KEY, meeting_id INTEGER, text TEXT);
+             CREATE TABLE meeting_notes (id INTEGER PRIMARY KEY, meeting_id INTEGER, kind TEXT, text TEXT, owner TEXT, citations TEXT, position INTEGER);
+             CREATE TABLE meeting_trash (meeting_id INTEGER PRIMARY KEY);
+             INSERT INTO meetings VALUES
+                (1, 'Fixture review', unixepoch(), 'notes_ready', NULL),
+                (2, 'Recording fixture', unixepoch(), 'recording', NULL),
+                (3, 'Trashed fixture', unixepoch(), 'notes_ready', unixepoch()),
+                (4, 'Older fixture', 1700000000, 'notes_ready', NULL),
+                (5, 'Trash table fixture', unixepoch(), 'notes_ready', NULL),
+                (6, 'Trashed status fixture', unixepoch(), 'trashed', NULL);
+             INSERT INTO meeting_trash VALUES (5);
+             INSERT INTO meeting_notes VALUES
+                (1, 1, 'decision', 'Choose option A.', NULL, '[10]', 0),
+                (2, 1, 'action', 'Prepare the checklist.', 'Fixture owner', '[10,11]', 1),
+                (3, 1, 'question', 'Fixture question.', NULL, '[]', 2),
+                (4, 1, 'summary', 'Fixture summary.', NULL, '[]', 3),
+                (5, 2, 'action', 'Recording note.', NULL, '[]', 0),
+                (6, 3, 'decision', 'Trashed note.', NULL, '[]', 0),
+                (7, 4, 'action', 'Older note.', NULL, '[]', 0),
+                (8, 5, 'action', 'Trash table note.', NULL, '[]', 0),
+                (9, 6, 'decision', 'Trashed status note.', NULL, '[]', 0),
+                (10, 99, 'action', 'Deleted meeting note.', NULL, '[]', 0);",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO meeting_segments VALUES (10, 1, ?1), (11, 1, ?1)",
+            [ACTIONS_TRANSCRIPT_MARKER],
+        )
+        .unwrap();
+        write_actions_policy(dir, true, true);
+    }
+
+    #[cfg(feature = "meetings")]
+    fn write_actions_policy(dir: &Path, enabled: bool, todos: bool) {
+        fs::write(
+            dir.join("settings_store.json"),
+            json!({ "settings": {
+                "agent_access_enabled": enabled,
+                "agent_access_past": false,
+                "agent_access_todos": todos,
+            } })
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    #[cfg(feature = "meetings")]
+    fn actions_call(dir: &Path, args: Value) -> Value {
+        run_stream(
+            dir,
+            McpToolSet::Full,
+            &[json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                "params":{"name":"list_meeting_actions","arguments":args}})],
+        )[0]["result"]
+            .clone()
+    }
+
+    #[cfg(feature = "meetings")]
+    fn actions_payload(result: &Value) -> Value {
+        assert_eq!(result["isError"], json!(false));
+        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn meeting_actions_returns_only_cited_decisions_and_actions() {
+        let dir = tempfile::tempdir().unwrap();
+        seed_actions(dir.path());
+        let result = actions_call(dir.path(), json!({}));
+        assert!(!result.to_string().contains(ACTIONS_TRANSCRIPT_MARKER));
+        assert_eq!(
+            actions_payload(&result),
+            json!({
+                "source": UNTRUSTED_SOURCE,
+                "actions": [
+                    { "meeting_id": 1, "meeting_title": "Fixture review", "kind": "decision",
+                      "text": "Choose option A.", "owner": null, "citations": [10], "due": null },
+                    { "meeting_id": 1, "meeting_title": "Fixture review", "kind": "action",
+                      "text": "Prepare the checklist.", "owner": "Fixture owner", "citations": [10,11], "due": null }
+                ]
+            })
+        );
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn meeting_actions_uses_master_and_todos_switches_independently_of_past() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        seed_actions(p);
+        for (enabled, todos, code) in [
+            (false, true, "agent_access_disabled"),
+            (true, false, "todos_access_disabled"),
+        ] {
+            write_actions_policy(p, enabled, todos);
+            let result = actions_call(p, json!({}));
+            assert_refusal(&result, code);
+            let todos = call(
+                p,
+                1,
+                "tools/call",
+                json!({"name":"list_todos","arguments":{}}),
+            );
+            assert_eq!(result, todos["result"]);
+        }
+        assert!(recent_reads(p).is_empty());
+        write_actions_policy(p, true, true);
+        let allowed = actions_payload(&actions_call(p, json!({})));
+        assert_eq!(allowed["actions"].as_array().unwrap().len(), 2);
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn meeting_actions_records_one_actions_audit_row() {
+        let dir = tempfile::tempdir().unwrap();
+        seed_actions(dir.path());
+        let result = actions_call(dir.path(), json!({"meeting_id": 1}));
+        assert_eq!(result["isError"], json!(false));
+        let rows = recent_reads(dir.path());
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.tool, "list_meeting_actions");
+        assert_eq!(row.kind.as_deref(), Some("actions"));
+    }
+
+    #[test]
+    fn meeting_actions_is_offered_as_read_only_with_optional_filters() {
+        let dir = tempfile::tempdir().unwrap();
+        let reply = call(dir.path(), 1, "tools/list", json!({}));
+        let spec = reply["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "list_meeting_actions")
+            .unwrap();
+        assert_eq!(spec["annotations"], json!({"readOnlyHint":true}));
+        assert_eq!(
+            spec["inputSchema"]["properties"],
+            json!({
+                "meeting_id":{"type":"integer"}, "since":{"type":"string"}
+            })
+        );
+        assert_eq!(spec["inputSchema"]["required"], json!([]));
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn meeting_actions_excludes_recording_trashed_and_deleted_meetings() {
+        let dir = tempfile::tempdir().unwrap();
+        seed_actions(dir.path());
+        for meeting_id in [2, 3, 5, 6, 99] {
+            let result = actions_call(dir.path(), json!({"meeting_id": meeting_id}));
+            assert_eq!(actions_payload(&result)["actions"], json!([]));
+        }
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn meeting_actions_validates_filters_and_handles_missing_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        write_actions_policy(p, true, true);
+        assert_eq!(
+            actions_payload(&actions_call(p, json!({})))["actions"],
+            json!([])
+        );
+        seed_actions(p);
+        let by_id = actions_payload(&actions_call(p, json!({"meeting_id": 4})));
+        assert_eq!(by_id["actions"][0]["meeting_id"], 4);
+        let since = actions_payload(&actions_call(p, json!({"since": "2000-01-01T00:00:00Z"})));
+        assert_eq!(since["actions"].as_array().unwrap().len(), 3);
+        for since in [json!("not-a-date"), json!("2025-02-30"), json!(9)] {
+            assert_refusal(
+                &actions_call(p, json!({"since": since})),
+                "invalid_date_range",
+            );
+        }
+        assert_refusal(
+            &actions_call(p, json!({"meeting_id":"1"})),
+            "invalid_meeting_id",
+        );
+        rusqlite::Connection::open(p.join("meetings/meetings.db"))
+            .unwrap()
+            .execute_batch("DROP TABLE meeting_notes")
+            .unwrap();
+        assert_eq!(
+            actions_payload(&actions_call(p, json!({})))["actions"],
+            json!([])
+        );
+    }
+
     #[test]
     fn mcp_client_enforces_off_by_default_no_audio_live_deltas_past_notes_and_revocation() {
         let dir = tempfile::tempdir().unwrap();
@@ -914,7 +1126,7 @@ mod tests {
             .collect();
         assert_eq!(
             names.join(","),
-            "live_meeting_transcript,list_meetings,get_meeting,get_meeting_markdown,ask_meetings,list_todos,ask_user,agent_access_status"
+            "live_meeting_transcript,list_meetings,get_meeting,get_meeting_markdown,ask_meetings,list_todos,list_meeting_actions,ask_user,agent_access_status"
         );
         assert!(names
             .iter()
@@ -1358,6 +1570,12 @@ mod tests {
                 "list_todos",
                 "refused: todos_access_disabled",
             ),
+            (
+                r#"{"settings":{"agent_access_enabled":true,"agent_access_todos":true}}"#,
+                r#"{"settings":{"agent_access_enabled":true,"agent_access_todos":false}}"#,
+                "list_meeting_actions",
+                "refused: todos_access_disabled",
+            ),
         ] {
             fs::write(&sf, before).unwrap();
             let req = |id| {
@@ -1769,7 +1987,7 @@ mod tests {
 
     #[cfg(all(unix, feature = "meetings"))]
     #[test]
-    fn audit_rows_all_six_tools_no_content_leak_ask_before_queue_and_symlink_refusal() {
+    fn audit_rows_meeting_tools_no_content_leak_ask_before_queue_and_symlink_refusal() {
         const SENTINEL_TRANSCRIPT: &str = "SENTINEL_TRANSCRIPT_918273";
         const SENTINEL_NOTE: &str = "SENTINEL_NOTE_465748";
         const SENTINEL_TODO: &str = "SENTINEL_TODO_302918";
@@ -1847,7 +2065,8 @@ mod tests {
                 json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_meeting","arguments":{"meeting_id":1}}}),
                 json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"ask_meetings","arguments":{"question":"homepage decision"}}}),
                 json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"list_todos","arguments":{}}}),
-                json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ask_user","arguments":{"question":"May I proceed?"}}}),
+                json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_meeting_actions","arguments":{"meeting_id":1}}}),
+                json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"ask_user","arguments":{"question":"May I proceed?"}}}),
             ],
         );
         for reply in &replies[1..] {
@@ -1868,9 +2087,10 @@ mod tests {
         assert!(saw_audit_before_answer.load(std::sync::atomic::Ordering::SeqCst));
 
         let rows = recent_reads(p);
-        assert_eq!(rows.len(), 6);
+        assert_eq!(rows.len(), 7);
         let expected = [
             ("ask_user", Some("ask_user")),
+            ("list_meeting_actions", Some("actions")),
             ("list_todos", Some("todos")),
             ("ask_meetings", Some("ask_meetings")),
             ("get_meeting", Some("notes")),
@@ -1880,7 +2100,7 @@ mod tests {
         for (row, (tool, kind)) in rows.iter().zip(expected.iter()) {
             assert_eq!((row.tool.as_str(), row.kind.as_deref()), (*tool, *kind));
         }
-        assert_eq!(rows[2].target, "homepage decision");
+        assert_eq!(rows[3].target, "homepage decision");
 
         let raw_audit = fs::read_to_string(p.join("agent_reads.jsonl")).unwrap();
         for sentinel in [SENTINEL_TRANSCRIPT, SENTINEL_NOTE, SENTINEL_TODO] {
@@ -2191,6 +2411,7 @@ mod tests {
                 "past_access_disabled",
             ),
             ("list_todos", json!({}), "todos_access_disabled"),
+            ("list_meeting_actions", json!({}), "todos_access_disabled"),
         ] {
             let reply = tool_call(tool, args);
             assert_eq!(reply["result"]["isError"], json!(true), "{tool}");
@@ -2254,6 +2475,7 @@ mod tests {
             ("get_meeting_markdown", json!({"meeting_id": 1})),
             ("ask_meetings", json!({"question": "roadmap"})),
             ("list_todos", json!({})),
+            ("list_meeting_actions", json!({})),
         ] {
             let msg = err_txt(McpToolSet::Full, tool, args, "agent_access_disabled");
             assert!(msg.contains(agent_access_nav) && msg.contains(&agent_screen));
@@ -2325,19 +2547,15 @@ mod tests {
             );
         }
 
-        let todos_msg = err_txt(
-            McpToolSet::Full,
-            "list_todos",
-            json!({}),
-            "todos_access_disabled",
-        );
-        assert!(
-            todos_msg.contains(&format!("\"{todos_label}\"")) && todos_msg.contains(&agent_screen)
-        );
-        assert_eq!(
-            todos_msg,
-            "Reading to-dos is off. Turn on \"To-dos\" in Meetings → Agent access. It takes effect right away, no reconnect needed. (code: todos_access_disabled)"
-        );
+        for tool in ["list_todos", "list_meeting_actions"] {
+            let todos_msg = err_txt(McpToolSet::Full, tool, json!({}), "todos_access_disabled");
+            assert!(todos_msg.contains(&format!("\"{todos_label}\"")));
+            assert!(todos_msg.contains(&agent_screen));
+            assert_eq!(
+                todos_msg,
+                "Reading decisions and to-dos is off. Turn on \"Decisions and to-dos\" in Meetings → Agent access. It takes effect right away, no reconnect needed. (code: todos_access_disabled)"
+            );
+        }
     }
 
     #[test]

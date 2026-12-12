@@ -1255,12 +1255,13 @@
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Dzisiaj {{time}}",
       "whenYesterday": "Wczoraj {{time}}",
-      "todosLabel": "Zadania",
-      "todosDescription": "Ze spotkań z ostatnich 14 dni",
+      "todosLabel": "Decyzje i zadania",
+      "todosDescription": "Decyzje i zadania z Twoich spotkań, bez transkrypcji",
       "readAskUser": "{{agent}} zadał Ci pytanie · {{when}}",
       "readAskMeetings": "{{agent}} przeszukał Twoje spotkania pod kątem „{{query}}” · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} przeszukał Twoje spotkania · {{when}}",
       "readTodos": "{{agent}} odczytał Twoje zadania · {{when}}",
+      "readActions": "{{agent}} odczytał Twoje decyzje i zadania · {{when}}",
       "activeBeforeCaptureNotice": "Dostęp agenta jest włączony: Twój agent AI może czytać to spotkanie na bieżąco podczas transkrypcji."
     },
     "upcoming": {
