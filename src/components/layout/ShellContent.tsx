@@ -10,6 +10,7 @@ import {
 import { HistorySettings } from "../settings/history/HistorySettings";
 import { ModelsSettings } from "../settings/models/ModelsSettings";
 import { WordsAndCleanupV022 } from "../settings/post-processing/PostProcessingSettings";
+import { PageContainer } from "../ui";
 import {
   isMeetingSection,
   SHELL_ROUTES,
@@ -53,9 +54,10 @@ export function ShellContent({
     const hasMeetingsRecordView =
       section === "meetings-record" && showMeetings && meetingsUi !== null;
     return (
-      <section
+      <PageContainer
+        as="section"
         data-route-domain="meetings"
-        className="max-w-3xl w-full mx-auto space-y-3"
+        className="space-y-3"
       >
         <h1 className="text-2xl font-semibold">{t(label)}</h1>
         {hasMeetingsRecordView ? (
@@ -69,20 +71,21 @@ export function ShellContent({
             )}
           </p>
         )}
-      </section>
+      </PageContainer>
     );
   }
   if (section === "voice-profiles")
     return (
-      <section
+      <PageContainer
+        as="section"
         data-route-domain="voice"
-        className="max-w-3xl w-full mx-auto space-y-3"
+        className="space-y-3"
       >
         <h1 className="text-2xl font-semibold">
           {t("sidebar.perAppProfiles")}
         </h1>
         <p role="status">{t("sidebar.profilesReady")}</p>
-      </section>
+      </PageContainer>
     );
   if (section === "voice-words") return <WordsAndCleanupV022 />;
   if (section === "models") return <ModelsSettings />;

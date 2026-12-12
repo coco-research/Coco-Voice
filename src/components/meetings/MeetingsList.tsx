@@ -33,6 +33,7 @@ import { MeetingNotesSection } from "./MeetingNotesPanel";
 import { AskMeetingsView } from "./AskMeetingsView";
 import { NOTEPAD_SAVE_DEBOUNCE_MS } from "./RecordMeetingPage";
 import { formatShortDateDddDDMon } from "./UpcomingMeetings";
+import { PageContainer } from "../ui";
 import {
   MEETING_EXTRAS_READY_EVENT,
   MEETING_NOTES_FAILED_EVENT,
@@ -209,10 +210,7 @@ export function MeetingsListSection({
     : t("meetings.list.emptyList");
 
   return (
-    <div
-      data-testid="meeting-history-section"
-      className="max-w-3xl w-full mx-auto"
-    >
+    <PageContainer data-testid="meeting-history-section">
       <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-logo-primary">
         {t("meetings.sidebar")}
       </p>
@@ -373,7 +371,7 @@ export function MeetingsListSection({
           })}
         </ul>
       )}
-    </div>
+    </PageContainer>
   );
 }
 
@@ -822,10 +820,7 @@ export function MeetingsList({
     );
 
     return (
-      <div
-        data-testid="meeting-detail-view"
-        className="max-w-3xl w-full mx-auto space-y-3"
-      >
+      <PageContainer data-testid="meeting-detail-view" className="space-y-3">
         {isLiveActive && liveStatus ? (
           <OlderNoteWhileRecordingBanner
             liveTitle={liveBannerTitle}
@@ -1103,7 +1098,7 @@ export function MeetingsList({
             ) : null
           }
         />
-      </div>
+      </PageContainer>
     );
   }
 
