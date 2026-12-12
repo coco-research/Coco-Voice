@@ -5,17 +5,20 @@ import { findMissingStaticI18nKeys } from "./i18n-key-scan";
 
 const rootDir = join(import.meta.dir, "..");
 
-test("all locales include the Agent access hints and both switch placeholders", () => {
+test("all 22 locales include the combined Agent access hint and both switch placeholders", () => {
   const locales = join(rootDir, "src", "i18n", "locales");
-  for (const entry of readdirSync(locales, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const { liveOnlyHint, askIsSeparate } = JSON.parse(
+  const entries = readdirSync(locales, { withFileTypes: true }).filter((entry) =>
+    entry.isDirectory(),
+  );
+  expect(entries).toHaveLength(22);
+  for (const entry of entries) {
+    const { liveOnlyHint, accessAndVoiceHint } = JSON.parse(
       readFileSync(join(locales, entry.name, "translation.json"), "utf8"),
     ).meetings.agent;
     expect(liveOnlyHint).toMatch(/\S/);
     expect(liveOnlyHint).toContain("{{past}}");
     expect(liveOnlyHint).toContain("{{todos}}");
-    expect(askIsSeparate).toMatch(/\S/);
+    expect(accessAndVoiceHint).toMatch(/\S/);
   }
 });
 

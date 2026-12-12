@@ -436,7 +436,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
       </div>
 
       <p className="text-[13px] leading-[19px] text-mid-gray">
-        {`${t("meetings.agent.subtitle")} ${t("meetings.agent.askIsSeparate")}`}
+        {t("meetings.agent.accessAndVoiceHint")}
       </p>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch">
