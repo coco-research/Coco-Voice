@@ -2475,7 +2475,9 @@ mod tests {
 
         fn write_fixture(path: &Path, value: &str) {
             let mut settings = get_default_settings();
-            settings.post_process_api_keys.insert(PROVIDER.into(), value.into());
+            settings
+                .post_process_api_keys
+                .insert(PROVIDER.into(), value.into());
             let document = serde_json::json!({ "settings": settings });
             std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
         }
