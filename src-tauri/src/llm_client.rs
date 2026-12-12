@@ -365,7 +365,12 @@ pub async fn fetch_models(
                 .text()
                 .await
                 .unwrap_or_else(|_| "Unknown error".to_string());
-            return Err(format!("Model list request failed ({}): {}", status, error_text).into());
+            return Err(format!(
+                "Model list request failed ({}) ({} chars)",
+                status,
+                error_text.chars().count()
+            )
+            .into());
         }
     }
 
@@ -424,6 +429,57 @@ mod tests {
     fn default_client_timeouts_are_pinned() {
         assert_eq!(LLM_REQUEST_TIMEOUT, Duration::from_secs(30));
         assert_eq!(LLM_CONNECT_TIMEOUT, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn fetch_models_omits_the_provider_error_body() {
+        use serde_json::json;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        const CANARY: &str = "fictional-model-list-canary";
+        tauri::async_runtime::block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let provider: PostProcessProvider = serde_json::from_value(json!({
+                "id": "fixture",
+                "label": "Fixture",
+                "base_url": format!("http://{}", listener.local_addr().unwrap()),
+            }))
+            .unwrap();
+            let body = format!("Refusé: {CANARY}");
+            let reply = async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut headers = BufReader::new(&mut socket).lines();
+                while let Some(line) = headers.next_line().await.unwrap() {
+                    if line.is_empty() {
+                        break;
+                    }
+                }
+                let response = format!(
+                    "HTTP/1.1 401 Unauthorized\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            };
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(fetch_models(&provider, String::new()), reply)
+            })
+            .await
+            .expect("the loopback request must finish");
+
+            let error = result.unwrap_err().to_string();
+            assert!(!error.contains(CANARY));
+            #[cfg(target_os = "macos")]
+            assert_eq!(error, "Model list request failed (401)");
+            #[cfg(not(target_os = "macos"))]
+            assert_eq!(
+                error,
+                format!(
+                    "Model list request failed ({}) ({} chars)",
+                    reqwest::StatusCode::UNAUTHORIZED,
+                    body.chars().count()
+                )
+            );
+        });
     }
 
     #[test]
