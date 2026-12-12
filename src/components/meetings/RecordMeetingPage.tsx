@@ -12,6 +12,7 @@ import {
   type MeetingStatus,
 } from "../../bindings.meetings";
 import { useSettings } from "../../hooks/useSettings";
+import { PageContainer } from "../ui";
 import {
   AgentAccessActiveNotice,
   useAgentAccessEnabled,
@@ -267,9 +268,9 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
     const hasNotesSoFar = (notesSnapshot?.lines?.length ?? 0) > 0;
     const handleRetry = onRetryNotes ?? (() => {});
     return (
-      <div
+      <PageContainer
         data-testid="page-2-record-meeting"
-        className="max-w-3xl w-full mx-auto space-y-3.5"
+        className="space-y-3.5"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-[14rem] flex-1">
@@ -445,16 +446,13 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
             onRetry={handleRetry}
           />
         ) : null}
-      </div>
+      </PageContainer>
     );
   }
 
   if (!consentOpen && comingUpOpen && !startRefusal) {
     return (
-      <div
-        data-testid="page-2-coming-up-view"
-        className="max-w-3xl w-full mx-auto space-y-3"
-      >
+      <PageContainer data-testid="page-2-coming-up-view" className="space-y-3">
         {renderInlineConsent ? (
           <ConsentDialog
             open={consentOpen}
@@ -471,15 +469,12 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
           onStartNotes={onStartUpcoming}
           onBack={onCloseComingUp}
         />
-      </div>
+      </PageContainer>
     );
   }
 
   return (
-    <div
-      data-testid="page-2-record-meeting"
-      className="max-w-3xl w-full mx-auto space-y-3.5"
-    >
+    <PageContainer data-testid="page-2-record-meeting" className="space-y-3.5">
       <div className="space-y-1">
         <p className={EYEBROW}>{t("meetings.sidebar")}</p>
         <h2 className="text-[22px] leading-[28px] font-semibold tracking-[-0.02em] text-text">
@@ -525,7 +520,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
             <h3 className="text-[15px] font-semibold text-text">
               {t("meetings.record.startNowHeading")}
             </h3>
-            <p className="text-[13px] leading-[19px] text-mid-gray">
+            <p className="max-w-[70ch] text-[13px] leading-[19px] text-mid-gray">
               {t(
                 "meetings.record.startNowDescription",
                 "Records you (Me) from your microphone and everyone else (Others) from the sound of the call. Transcribed on this Mac. You will be asked to tell the room first.",
@@ -559,7 +554,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
                   "Your Mac's sound isn't being recorded",
                 )}
               </h3>
-              <p className="text-[13px] leading-[19px] text-mid-gray">
+              <p className="max-w-[70ch] text-[13px] leading-[19px] text-mid-gray">
                 {startProblem.kind === "permission"
                   ? t(
                       "meetings.startProblem.permissionBody",
@@ -658,7 +653,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
           </p>
         </>
       ) : null}
-    </div>
+    </PageContainer>
   );
 };
 
