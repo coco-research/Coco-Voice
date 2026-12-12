@@ -552,7 +552,6 @@ where
         "live_meeting_transcript" if !policy.live => Err(Refusal::LiveAccessDisabled),
         "live_meeting_transcript" => {
             read_live_meeting(data_dir, int_arg("after_segment_id").unwrap_or(0))
-                .map_err(store_refusal)
                 .map(|(target, payload)| (target, "live", payload))
         }
         "list_meetings" | "get_meeting" | "get_meeting_markdown" | "ask_meetings"
@@ -560,12 +559,12 @@ where
         {
             Err(Refusal::PastAccessDisabled)
         }
-        "list_meetings" => read_list_meetings(data_dir, args)
-            .map_err(store_refusal)
-            .map(|(target, payload)| (target, "list", payload)),
+        "list_meetings" => {
+            read_list_meetings(data_dir, args).map(|(target, payload)| (target, "list", payload))
+        }
         "get_meeting" => int_arg("meeting_id")
             .ok_or(Refusal::InvalidMeetingId)
-            .and_then(|id| read_past_meeting(data_dir, id).map_err(store_refusal))
+            .and_then(|id| read_past_meeting(data_dir, id))
             .map(|(target, payload)| {
                 let has_notes = payload["notes"].as_array().is_some_and(|a| !a.is_empty())
                     || payload["notepad"].as_array().is_some_and(|a| !a.is_empty());
@@ -583,20 +582,15 @@ where
                 .and_then(|id| {
                     cursor.and_then(|c| {
                         read_past_meeting_markdown(data_dir, id, c)
-                            .map_err(store_refusal)
                             .map(|(target, payload)| (target, "notes", payload))
                     })
                 })
         }
         "ask_meetings" => read_ask_meetings(data_dir, str_arg("question"), policy.live)
-            .map_err(store_refusal)
             .map(|(target, payload)| (target, "ask_meetings", payload)),
         "list_todos" | "list_meeting_actions" if !policy.todos => Err(Refusal::TodosAccessDisabled),
-        "list_todos" => read_todos(data_dir)
-            .map_err(store_refusal)
-            .map(|(target, payload)| (target, "todos", payload)),
+        "list_todos" => read_todos(data_dir).map(|(target, payload)| (target, "todos", payload)),
         "list_meeting_actions" => read_meeting_actions(data_dir, args)
-            .map_err(store_refusal)
             .map(|(target, payload)| (target, "actions", payload)),
         _ => Err(Refusal::UnknownTool),
     };
@@ -696,31 +690,6 @@ fn serialize_bounded_payload(payload: Value) -> String {
     let fallback = json!({ "truncated": true }).to_string();
     debug_assert!(fallback.len() <= MAX_TEXT_BYTES);
     fallback
-}
-
-// Only F6 store calls return these static errors. Socket replies are already typed.
-fn store_refusal(reason: &'static str) -> Refusal {
-    match reason {
-        "refused: changes_since_conflict" => Refusal::ChangesSinceConflict,
-        "refused: empty_question" => Refusal::EmptyQuestion,
-        "refused: invalid_arguments" => Refusal::InvalidArguments,
-        "refused: invalid_cursor" => Refusal::InvalidCursor,
-        "refused: invalid_date_range" => Refusal::InvalidDateRange,
-        "refused: invalid_limit" => Refusal::InvalidLimit,
-        "refused: invalid_meeting_id" => Refusal::InvalidMeetingId,
-        "refused: meeting_is_live" => Refusal::MeetingIsLive,
-        "refused: meetings_not_in_build" => Refusal::MeetingsNotInBuild,
-        "refused: not_found" => Refusal::NotFound,
-        "refused: payload_too_large" => Refusal::PayloadTooLarge,
-        "refused: store_error" => Refusal::StoreError,
-        "refused: store_unreadable" => Refusal::StoreUnreadable,
-        "refused: sync_token_invalid" => Refusal::SyncTokenInvalid,
-        "refused: unsafe_data_dir" => Refusal::UnsafeDataDir,
-        "refused: unsafe_meetings_dir" => Refusal::UnsafeMeetingsDir,
-        "refused: unsafe_store_file" => Refusal::UnsafeStoreFile,
-        UPDATE_PENDING_REFUSAL => Refusal::UpdatePending,
-        _ => Refusal::StoreError,
-    }
 }
 
 /// A refusal produced by trusted local code or carried by the typed socket reply.
@@ -1975,12 +1944,22 @@ mod tests {
     }
 
     #[test]
-    fn every_f6_store_refusal_matches_its_structured_code() {
-        let prod = production_source(include_str!("mcp_store.rs"), "mcp_store.rs");
-        for literal in prod.split('"') {
-            if let Some(reason) = literal.strip_prefix("refused: ") {
-                let code = reason.split_once(". ").map_or(reason, |(code, _)| code);
-                assert_refusal(&tool_err(store_refusal(literal)), code);
+    fn every_production_refusal_has_a_fix_and_matching_structured_code() {
+        for (label, src) in [
+            ("mcp.rs", include_str!("mcp.rs")),
+            ("mcp_store.rs", include_str!("mcp_store.rs")),
+            ("agent_ask.rs", include_str!("agent_ask.rs")),
+            ("agent_ask_bridge.rs", include_str!("agent_ask_bridge.rs")),
+        ] {
+            let prod = production_source(src, label);
+            let audit_literals = if label == "mcp.rs" { 1 } else { 0 };
+            assert_eq!(
+                prod.matches("\"refused: ").count(),
+                audit_literals,
+                "{label}"
+            );
+            if audit_literals == 1 {
+                assert!(prod.contains("\"refused: unknown_tool\""));
             }
         }
     }
