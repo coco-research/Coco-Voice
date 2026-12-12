@@ -1255,12 +1255,13 @@
       "whenDate": "{{weekday}}, {{day}}. {{month}} {{time}}",
       "whenToday": "Heute {{time}}",
       "whenYesterday": "Gestern {{time}}",
-      "todosLabel": "Aufgaben",
-      "todosDescription": "Aus deinen Besprechungen der letzten 14 Tage",
+      "todosLabel": "Entscheidungen und Aufgaben",
+      "todosDescription": "Entscheidungen und Aufgaben aus deinen Besprechungen, ohne Transkript",
       "readAskUser": "{{agent}} hat dir eine Frage gestellt · {{when}}",
       "readAskMeetings": "{{agent}} hat deine Besprechungen nach „{{query}}“ durchsucht · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} hat deine Besprechungen durchsucht · {{when}}",
       "readTodos": "{{agent}} hat deine Aufgaben gelesen · {{when}}",
+      "readActions": "{{agent}} hat deine Entscheidungen und Aufgaben gelesen · {{when}}",
       "activeBeforeCaptureNotice": "Agentenzugriff ist aktiv: Dein KI-Agent kann diese Besprechung lesen, während sie transkribiert wird."
     },
     "upcoming": {

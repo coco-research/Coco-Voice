@@ -83,6 +83,7 @@ pub fn audit_read_kind(tool: &str, kind_hint: Option<&str>) -> &'static str {
             "ask_user" => return "ask_user",
             "ask_meetings" => return "ask_meetings",
             "todos" => return "todos",
+            "actions" => return "actions",
             "status" => return "status",
             "refused" => return "refused",
             _ => {}
@@ -96,6 +97,7 @@ pub fn audit_read_kind(tool: &str, kind_hint: Option<&str>) -> &'static str {
         "ask_user" => "ask_user",
         "ask_meetings" => "ask_meetings",
         "list_todos" => "todos",
+        "list_meeting_actions" => "actions",
         "agent_access_status" => "status",
         _ => "notes",
     }
@@ -145,6 +147,7 @@ fn sanitize_audit_tool(raw: &str) -> String {
             | "ask_user"
             | "ask_meetings"
             | "list_todos"
+            | "list_meeting_actions"
     ) {
         clean
     } else {
@@ -1548,6 +1551,80 @@ pub fn read_todos(data_dir: &Path) -> Result<(String, Value), &'static str> {
         "todos".into(),
         json!({ "source": UNTRUSTED_SOURCE, "todos": todos }),
     ))
+}
+
+/// Read stored decisions and actions without querying transcript segments.
+pub fn read_meeting_actions(
+    data_dir: &Path,
+    args: &Value,
+) -> Result<(String, Value), &'static str> {
+    if !args.is_null() && !args.is_object() {
+        return Err("refused: invalid_arguments");
+    }
+    let meeting_id = match args.get("meeting_id") {
+        None | Some(Value::Null) => None,
+        Some(id) => Some(id.as_i64().ok_or("refused: invalid_meeting_id")?),
+    };
+    let since = match opt_str_field(args, "since").map_err(|_| "refused: invalid_date_range")? {
+        Some(since) => Some(parse_date_bound(since, false, &Local)?),
+        None if meeting_id.is_none() => Some(
+            Utc::now()
+                .timestamp()
+                .saturating_sub(TODOS_LOOKBACK_DAYS * 86_400),
+        ),
+        None => None,
+    };
+    let payload = |actions: Vec<Value>| {
+        (
+            "actions".into(),
+            json!({ "source": UNTRUSTED_SOURCE, "actions": actions }),
+        )
+    };
+    let Some(mut conn) = open_ro_in_meetings(data_dir, "meetings.db")? else {
+        return Ok(payload(Vec::new()));
+    };
+    // Check schema and active status against the same read snapshot.
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Deferred)
+        .map_err(|_| "refused: store_unreadable")?;
+    if !has_table(&tx, "meetings")? || !has_table(&tx, "meeting_notes")? {
+        return Ok(payload(Vec::new()));
+    }
+    let sql = format!(
+        "SELECT meetings.id, meetings.title, n.kind, n.text, n.owner, n.citations
+         FROM meeting_notes n JOIN meetings ON meetings.id = n.meeting_id
+         WHERE n.kind IN ('decision', 'action') AND COALESCE(meetings.status, '') != 'recording'{}
+           AND (?1 IS NULL OR meetings.id = ?1) AND (?2 IS NULL OR meetings.started_at >= ?2)
+         ORDER BY meetings.started_at DESC, meetings.id DESC, n.position, n.id LIMIT ?3",
+        active_clause(&tx)?
+    );
+    let mut statement = tx.prepare(&sql).map_err(|_| "refused: store_unreadable")?;
+    let rows = statement
+        .query_map(params![meeting_id, since, MAX_ITEMS as i64], |row| {
+            // Same as read_past_meeting_markdown: bad citations JSON fails the read.
+            let citations: Vec<i64> =
+                serde_json::from_str(&row.get::<_, String>(5)?).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        5,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })?;
+            Ok(json!({
+                "meeting_id": row.get::<_, i64>(0)?,
+                "meeting_title": row.get::<_, String>(1)?,
+                "kind": row.get::<_, String>(2)?,
+                "text": row.get::<_, String>(3)?,
+                "owner": row.get::<_, Option<String>>(4)?,
+                "citations": citations,
+                "due": null,
+            }))
+        })
+        .map_err(|_| "refused: store_unreadable")?;
+    let actions = rows
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|_| "refused: store_unreadable")?;
+    Ok(payload(actions))
 }
 
 fn load_segments(conn: &Connection, id: i64, after_id: i64, limit: usize) -> Vec<Value> {

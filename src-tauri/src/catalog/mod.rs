@@ -40,6 +40,8 @@ struct CatalogModel {
     #[serde(default)]
     source_repo: Option<String>,
     name: String,
+    maker: String,
+    country: String,
     description: String,
     architecture: Option<String>,
     /// Catalog family (`voxtral`, `parakeet`, …). Absent on older rows.
@@ -142,6 +144,8 @@ impl TryFrom<CatalogModel> for ModelDescriptor {
                 sha256,
             },
             name: m.name,
+            maker: m.maker,
+            country: m.country,
             description: m.description,
             engine_type: if is_local_llm_arch(m.architecture.as_deref()) {
                 EngineType::LlamaCpp
@@ -353,6 +357,32 @@ mod tests {
     #[test]
     fn catalog_parses_and_is_nonempty() {
         assert!(!CATALOG.is_empty(), "bundled catalog should contain models");
+    }
+
+    #[test]
+    fn every_catalog_model_has_origin_metadata() {
+        let root: CatalogRoot = serde_json::from_str(include_str!("catalog.json")).unwrap();
+        for row in root.models {
+            assert!(!row.maker.trim().is_empty(), "{}", row.id);
+            assert!(!row.country.trim().is_empty(), "{}", row.id);
+            let descriptor = descriptor_for(&row.id);
+            assert_eq!(descriptor.maker, row.maker);
+            assert_eq!(descriptor.country, row.country);
+        }
+    }
+
+    #[test]
+    fn each_catalog_role_has_a_known_option_outside_china() {
+        // Speech only until a local text model from outside China is in the catalog.
+        for speech in [true] {
+            assert!(
+                CATALOG.iter().any(|model| {
+                    model.engine_type.is_speech() == speech
+                        && !matches!(model.country.trim(), "" | "China" | "unknown")
+                }),
+                "missing documented alternative for speech={speech}"
+            );
+        }
     }
 
     #[test]
@@ -1101,6 +1131,8 @@ mod tests {
                 "id": "handy-computer/example-gguf",
                 "source_repo": source_repo,
                 "name": "Example",
+                "maker": "Fixture",
+                "country": "unknown",
                 "description": "",
                 "architecture": null,
                 "languages": [],

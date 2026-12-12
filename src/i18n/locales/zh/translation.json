@@ -1255,12 +1255,13 @@
       "whenDate": "{{month}} {{day}} ({{weekday}}) {{time}}",
       "whenToday": "今天 {{time}}",
       "whenYesterday": "昨天 {{time}}",
-      "todosLabel": "待办事项",
-      "todosDescription": "来自您最近 14 天的会议",
+      "todosLabel": "决定和待办事项",
+      "todosDescription": "你在会议中的决定和待办事项，不含转录文本",
       "readAskUser": "{{agent}} 向您提了一个问题 · {{when}}",
       "readAskMeetings": "{{agent}} 在您的会议中搜索了“{{query}}” · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} 搜索了您的会议 · {{when}}",
       "readTodos": "{{agent}} 读取了您的待办事项 · {{when}}",
+      "readActions": "{{agent}} 读取了你的决定和待办事项 · {{when}}",
       "activeBeforeCaptureNotice": "智能体访问已开启：在转写进行时，您的 AI 智能体可以读取本次会议。"
     },
     "upcoming": {

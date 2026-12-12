@@ -152,6 +152,10 @@ pub struct CorrectionPair {
 pub struct PostProcessProvider {
     pub id: String,
     pub label: String,
+    #[serde(default)]
+    pub maker: String,
+    #[serde(default)]
+    pub country: String,
     pub base_url: String,
     #[serde(default)]
     pub allow_base_url_edit: bool,
@@ -963,6 +967,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "openai".to_string(),
             label: "OpenAI".to_string(),
+            maker: "OpenAI".into(),
+            country: "United States".into(),
             base_url: "https://api.openai.com/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -971,6 +977,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "zai".to_string(),
             label: "Z.AI".to_string(),
+            maker: "Zhipu AI".into(),
+            country: "China".into(),
             base_url: "https://api.z.ai/api/paas/v4".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -979,6 +987,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "openrouter".to_string(),
             label: "OpenRouter".to_string(),
+            // Serves models from many makers; the maker depends on the model chosen.
+            maker: "unknown".into(),
+            country: "unknown".into(),
             base_url: "https://openrouter.ai/api/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -987,6 +998,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "anthropic".to_string(),
             label: "Anthropic".to_string(),
+            maker: "Anthropic".into(),
+            country: "United States".into(),
             base_url: "https://api.anthropic.com/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -995,6 +1008,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "groq".to_string(),
             label: "Groq".to_string(),
+            // Serves models from many makers; the maker depends on the model chosen.
+            maker: "unknown".into(),
+            country: "unknown".into(),
             base_url: "https://api.groq.com/openai/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -1003,6 +1019,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "cerebras".to_string(),
             label: "Cerebras".to_string(),
+            // Serves models from many makers; the maker depends on the model chosen.
+            maker: "unknown".into(),
+            country: "unknown".into(),
             base_url: "https://api.cerebras.ai/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -1019,6 +1038,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         providers.push(PostProcessProvider {
             id: APPLE_INTELLIGENCE_PROVIDER_ID.to_string(),
             label: "Apple Intelligence".to_string(),
+            maker: "Apple".into(),
+            country: "United States".into(),
             base_url: "apple-intelligence://local".to_string(),
             allow_base_url_edit: false,
             models_endpoint: None,
@@ -1030,6 +1051,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
     providers.push(PostProcessProvider {
         id: "bedrock_mantle".to_string(),
         label: "AWS Bedrock (Mantle)".to_string(),
+        // Serves models from many makers; the maker depends on the model chosen.
+        maker: "unknown".into(),
+        country: "unknown".into(),
         base_url: "https://bedrock-mantle.us-east-1.api.aws/v1".to_string(),
         allow_base_url_edit: false,
         models_endpoint: Some("/models".to_string()),
@@ -1042,6 +1066,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
     providers.push(PostProcessProvider {
         id: LOCAL_LLM_PROVIDER_ID.to_string(),
         label: "Local (llama.cpp)".to_string(),
+        maker: "unknown".into(),
+        country: "unknown".into(),
         base_url: "llama-cpp://local".to_string(),
         allow_base_url_edit: false,
         models_endpoint: None,
@@ -1052,6 +1078,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
     providers.push(PostProcessProvider {
         id: "custom".to_string(),
         label: "Custom".to_string(),
+        maker: "unknown".into(),
+        country: "unknown".into(),
         base_url: "http://localhost:11434/v1".to_string(),
         allow_base_url_edit: true,
         models_endpoint: Some("/models".to_string()),
@@ -1229,6 +1257,11 @@ fn ensure_post_process_defaults(settings: &mut AppSettings) -> bool {
             .find(|p| p.id == provider.id)
         {
             Some(existing) => {
+                if existing.maker != provider.maker || existing.country != provider.country {
+                    existing.maker = provider.maker;
+                    existing.country = provider.country;
+                    changed = true;
+                }
                 // Sync supports_structured_output field for existing providers (migration)
                 if existing.supports_structured_output != provider.supports_structured_output {
                     debug!(
@@ -3146,6 +3179,41 @@ mod tests {
         assert!(!debug_output.contains("sk-proj-secret-key-12345"));
         assert!(!debug_output.contains("sk-ant-secret-key-67890"));
         assert!(debug_output.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn providers_have_origin_metadata_and_a_known_cloud_option_outside_china() {
+        let providers = default_post_process_providers();
+        for provider in &providers {
+            assert!(!provider.maker.trim().is_empty(), "{}", provider.id);
+            assert!(!provider.country.trim().is_empty(), "{}", provider.id);
+        }
+        assert!(providers.iter().any(|provider| {
+            provider.base_url.starts_with("https://")
+                && !matches!(provider.country.trim(), "" | "China" | "unknown")
+        }));
+    }
+
+    #[test]
+    fn older_providers_gain_metadata_without_changing_the_selected_model() {
+        let mut settings = get_default_settings();
+        settings
+            .post_process_models
+            .insert("openai".into(), "fixture".into());
+        let old = serde_json::json!({
+            "id": "openai",
+            "label": "Fixture",
+            "base_url": "https://example.invalid"
+        });
+        *settings.post_process_provider_mut("openai").unwrap() =
+            serde_json::from_value(old).unwrap();
+        assert!(ensure_post_process_defaults(&mut settings));
+        let provider = settings.post_process_provider("openai").unwrap();
+        assert_eq!(provider.maker, "OpenAI");
+        assert_eq!(provider.country, "United States");
+        assert_eq!(provider.base_url, "https://example.invalid");
+        assert_eq!(settings.post_process_models["openai"], "fixture");
+        assert!(!ensure_post_process_defaults(&mut settings));
     }
 
     #[cfg(target_os = "macos")]

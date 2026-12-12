@@ -1255,12 +1255,13 @@
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "اليوم {{time}}",
       "whenYesterday": "أمس {{time}}",
-      "todosLabel": "المهام",
-      "todosDescription": "من اجتماعاتك خلال آخر 14 يوماً",
+      "todosLabel": "القرارات والمهام",
+      "todosDescription": "القرارات والمهام من اجتماعاتك، بدون نص التفريغ",
       "readAskUser": "طرح {{agent}} عليك سؤالاً · {{when}}",
       "readAskMeetings": "بحث {{agent}} في اجتماعاتك عن \"{{query}}\" · {{when}}",
       "readAskMeetingsNoQuery": "بحث {{agent}} في اجتماعاتك · {{when}}",
       "readTodos": "قرأ {{agent}} مهامك · {{when}}",
+      "readActions": "قرأ {{agent}} قراراتك ومهامك · {{when}}",
       "activeBeforeCaptureNotice": "وصول الوكيل قيد التشغيل: يمكن لوكيل الذكاء الاصطناعي قراءة هذا الاجتماع أثناء تفريغه نصياً."
     },
     "upcoming": {

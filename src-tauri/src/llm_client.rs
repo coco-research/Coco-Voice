@@ -433,6 +433,8 @@ mod tests {
             let provider = PostProcessProvider {
                 id: "fixture".into(),
                 label: "Fixture".into(),
+                maker: "Fixture".into(),
+                country: "unknown".into(),
                 base_url: format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port()),
                 allow_base_url_edit: false,
                 models_endpoint: None,

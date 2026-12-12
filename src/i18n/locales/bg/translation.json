@@ -1255,12 +1255,13 @@
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Днес {{time}}",
       "whenYesterday": "Вчера {{time}}",
-      "todosLabel": "Задачи",
-      "todosDescription": "От срещите ви през последните 14 дни",
+      "todosLabel": "Решения и задачи",
+      "todosDescription": "Решения и задачи от срещите ви, без транскрипцията",
       "readAskUser": "{{agent}} ви зададе въпрос · {{when}}",
       "readAskMeetings": "{{agent}} потърси в срещите ви за „{{query}}“ · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} потърси в срещите ви · {{when}}",
       "readTodos": "{{agent}} прочете задачите ви · {{when}}",
+      "readActions": "{{agent}} прочете решенията и задачите ви · {{when}}",
       "activeBeforeCaptureNotice": "Достъпът за агенти е включен: вашият AI агент може да чете тази среща, докато се транскрибира."
     },
     "upcoming": {

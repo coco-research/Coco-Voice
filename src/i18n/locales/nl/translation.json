@@ -1255,12 +1255,13 @@
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Vandaag {{time}}",
       "whenYesterday": "Gisteren {{time}}",
-      "todosLabel": "Taken",
-      "todosDescription": "Uit je vergaderingen van de afgelopen 14 dagen",
+      "todosLabel": "Besluiten en taken",
+      "todosDescription": "Besluiten en taken uit je vergaderingen, zonder transcript",
       "readAskUser": "{{agent}} stelde je een vraag · {{when}}",
       "readAskMeetings": "{{agent}} zocht in je vergaderingen naar \"{{query}}\" · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} zocht in je vergaderingen · {{when}}",
       "readTodos": "{{agent}} las je taken · {{when}}",
+      "readActions": "{{agent}} heeft je besluiten en taken gelezen · {{when}}",
       "activeBeforeCaptureNotice": "Agenttoegang staat aan: je AI-agent kan deze vergadering lezen terwijl die wordt getranscribeerd."
     },
     "upcoming": {
