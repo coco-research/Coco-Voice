@@ -1,4 +1,4 @@
-use crate::audio_toolkit::{apply_custom_words, filter_transcription_output};
+use crate::audio_toolkit::apply_custom_words;
 use crate::managers::audio::AudioRecordingManager;
 use crate::managers::model::{EngineType, ModelManager};
 use crate::settings::{
@@ -704,11 +704,23 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
     #[cfg(feature = "meetings")]
     fn transcribe_holding_meeting_lock(
         &self,
-        _guard: MutexGuard<'_, ()>,
+        guard: MutexGuard<'_, ()>,
         audio: Vec<f32>,
         is_meeting_chunk: bool,
         cancelled: Option<&dyn Fn() -> bool>,
     ) -> Result<String> {
+        self.transcribe_holding_meeting_lock_timed(guard, audio, is_meeting_chunk, cancelled)
+            .map(|t| t.text)
+    }
+
+    #[cfg(feature = "meetings")]
+    fn transcribe_holding_meeting_lock_timed(
+        &self,
+        _guard: MutexGuard<'_, ()>,
+        audio: Vec<f32>,
+        is_meeting_chunk: bool,
+        cancelled: Option<&dyn Fn() -> bool>,
+    ) -> Result<TimedTranscription> {
         if self.availability() == EngineAvailability::LeasedToStream {
             match cancelled {
                 Some(cancelled) => {
@@ -749,9 +761,9 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
         // engine that runs this chunk is the one observed now, not before.
         #[cfg(test)]
         if self.engine_is_fake() {
-            return self.transcribe_fake(audio, is_meeting_chunk);
+            return self.transcribe_fake_timed(audio, is_meeting_chunk);
         }
-        self.transcribe_for_caller(audio, is_meeting_chunk)
+        self.transcribe_for_caller_timed(audio, is_meeting_chunk)
     }
 
     /// Meeting chunks and dictation both enter here. The meeting path does not
@@ -782,6 +794,16 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
         audio: Vec<f32>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<String> {
+        self.transcribe_with_meeting_lock_unless_timed(audio, cancelled)
+            .map(|t| t.text)
+    }
+
+    #[cfg(feature = "meetings")]
+    pub(crate) fn transcribe_with_meeting_lock_unless_timed(
+        &self,
+        audio: Vec<f32>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<TimedTranscription> {
         let guard = loop {
             match self.meeting_lock.try_lock() {
                 Ok(guard) => break guard,
@@ -797,7 +819,7 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
         if cancelled() {
             return Err(Self::meeting_wait_cancelled());
         }
-        self.transcribe_holding_meeting_lock(guard, audio, false, Some(cancelled))
+        self.transcribe_holding_meeting_lock_timed(guard, audio, false, Some(cancelled))
     }
 
     /// A meeting chunk. Never calls `transcribe()` without the meeting lock.
@@ -937,7 +959,12 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
     }
 
     #[cfg(all(test, feature = "meetings"))]
-    fn transcribe_fake(&self, audio: Vec<f32>, is_meeting_chunk: bool) -> Result<String> {
+    fn transcribe_fake_timed(
+        &self,
+        audio: Vec<f32>,
+        is_meeting_chunk: bool,
+    ) -> Result<TimedTranscription> {
+        let speech_start = Instant::now();
         if self.fake_fails_under_lease.swap(false, Ordering::SeqCst) {
             self.active_engine_lease.store(1, Ordering::Release);
             let _ = self.lock_engine().take();
@@ -960,6 +987,7 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
         // meeting lock, observes it gone.
         thread::sleep(Duration::from_millis(40));
         *self.lock_engine() = Some(engine);
+        let speech_ms = u64::try_from(speech_start.elapsed().as_millis()).unwrap_or(u64::MAX);
         let n = self.fake_seq.fetch_add(1, Ordering::SeqCst);
         let _ = audio;
         if let Some(raw) = self
@@ -969,18 +997,32 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
             .clone()
         {
             let settings = get_settings(&self.app_handle);
-            return Ok(if is_meeting_chunk {
+            let rules_start = Instant::now();
+            let text = if is_meeting_chunk {
                 apply_words_unless_prompted(
-                    raw,
+                    raw.clone(),
                     active_words(&settings, true),
                     settings.word_correction_threshold,
                     false,
                 )
             } else {
-                post_process_transcription_text(raw, &settings, false)
+                post_process_transcription_text(raw.clone(), &settings, false)
+            };
+            let rules_ms = u64::try_from(rules_start.elapsed().as_millis()).unwrap_or(u64::MAX);
+            return Ok(TimedTranscription {
+                text_raw: raw,
+                text,
+                speech_ms,
+                rules_ms,
             });
         }
-        Ok(format!("chunk-{n}"))
+        let chunk = format!("chunk-{n}");
+        Ok(TimedTranscription {
+            text_raw: chunk.clone(),
+            text: chunk,
+            speech_ms,
+            rules_ms: 0,
+        })
     }
 
     pub fn is_model_loaded(&self) -> bool {
@@ -2020,10 +2062,11 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
     /// to batch transcription. `Err` means finalize itself failed or timed out.
     /// A timeout may still leave the worker holding the engine, so callers
     /// should only fall back to batch once `wait_for_engine()` succeeds.
-    pub fn finalize_stream(&self) -> Result<Option<String>> {
+    pub(crate) fn finalize_stream_timed(&self) -> Result<Option<TimedTranscription>> {
         let Some(tx) = self.router.take() else {
             return Ok(None);
         };
+        let speech_start = Instant::now();
         let (reply_tx, reply_rx) = mpsc::channel();
         if tx.send(StreamCmd::Finalize(reply_tx)).is_err() {
             return Ok(None);
@@ -2046,14 +2089,22 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
                 ));
             }
         };
+        let speech_ms = u64::try_from(speech_start.elapsed().as_millis()).unwrap_or(u64::MAX);
 
         let settings = get_settings(&self.app_handle);
+        let rules_start = Instant::now();
         // Streaming models do not receive a decode prompt, so custom words
         // always go through the shared fuzzy post-correction path.
-        let filtered = post_process_transcription_text(raw, &settings, false);
+        let filtered = post_process_transcription_text(raw.clone(), &settings, false);
+        let rules_ms = u64::try_from(rules_start.elapsed().as_millis()).unwrap_or(u64::MAX);
 
         self.maybe_unload_immediately("streaming transcription");
-        Ok(Some(filtered))
+        Ok(Some(TimedTranscription {
+            text_raw: raw,
+            text: filtered,
+            speech_ms,
+            rules_ms,
+        }))
     }
 
     /// Abandon any active stream without producing text (e.g. on cancel).
@@ -2082,10 +2133,19 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
     }
 
     pub fn transcribe(&self, audio: Vec<f32>) -> Result<String> {
-        self.transcribe_for_caller(audio, false)
+        self.transcribe_for_caller_timed(audio, false)
+            .map(|t| t.text)
     }
 
-    fn transcribe_for_caller(&self, audio: Vec<f32>, is_meeting_chunk: bool) -> Result<String> {
+    pub(crate) fn transcribe_timed(&self, audio: Vec<f32>) -> Result<TimedTranscription> {
+        self.transcribe_for_caller_timed(audio, false)
+    }
+
+    fn transcribe_for_caller_timed(
+        &self,
+        audio: Vec<f32>,
+        is_meeting_chunk: bool,
+    ) -> Result<TimedTranscription> {
         #[cfg(debug_assertions)]
         if std::env::var("HANDY_FORCE_TRANSCRIPTION_FAILURE").is_ok() {
             return Err(anyhow::anyhow!(
@@ -2104,7 +2164,12 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
         if audio.is_empty() {
             debug!("Empty audio vector");
             self.maybe_unload_immediately("empty audio");
-            return Ok(String::new());
+            return Ok(TimedTranscription {
+                text_raw: String::new(),
+                text: String::new(),
+                speech_ms: 0,
+                rules_ms: 0,
+            });
         }
 
         // Check if model is loaded, if not try to load it
@@ -2382,21 +2447,26 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
             }
         };
 
+        let speech_ms = u64::try_from(st.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let text_raw = result;
+
         // Apply fuzzy word correction if custom words are configured — UNLESS the
         // words were already handed to the model as an initial prompt (whisper
         // family). We don't pass a prompt to non-whisper models (it requires the
         // whisper-kind run extension), so they still get fuzzy correction here,
         // same as the ONNX engines.
+        let rules_start = std::time::Instant::now();
         let filtered_result = if is_meeting_chunk {
             apply_words_unless_prompted(
-                result,
+                text_raw.clone(),
                 active_words(&settings, true),
                 settings.word_correction_threshold,
                 model_is_whisper,
             )
         } else {
-            post_process_transcription_text(result, &settings, model_is_whisper)
+            post_process_transcription_text(text_raw.clone(), &settings, model_is_whisper)
         };
+        let rules_ms = u64::try_from(rules_start.elapsed().as_millis()).unwrap_or(u64::MAX);
 
         let et = std::time::Instant::now();
         let translation_note = if translate_to_english {
@@ -2428,8 +2498,23 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
 
         self.maybe_unload_immediately("transcription");
 
-        Ok(final_result)
+        Ok(TimedTranscription {
+            text_raw,
+            text: final_result,
+            speech_ms,
+            rules_ms,
+        })
     }
+}
+
+/// Output of speech inference + post-transcription text rules (`custom_words`,
+/// fillers, stutter collapse) with separate stage timings.
+#[derive(Debug, Clone)]
+pub(crate) struct TimedTranscription {
+    pub text_raw: String,
+    pub text: String,
+    pub speech_ms: u64,
+    pub rules_ms: u64,
 }
 
 struct StreamPerf {
@@ -2663,7 +2748,7 @@ pub(crate) fn apply_words_unless_prompted(
     }
 }
 
-fn post_process_transcription_text(
+pub(crate) fn post_process_transcription_text(
     raw: String,
     settings: &AppSettings,
     custom_words_already_prompted: bool,

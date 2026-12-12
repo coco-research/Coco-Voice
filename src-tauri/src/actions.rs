@@ -178,15 +178,15 @@ fn transcribe_batch(
     tm: &TranscriptionManager,
     samples: Vec<f32>,
     is_cancelled: &dyn Fn() -> bool,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<crate::managers::transcription::TimedTranscription> {
     #[cfg(feature = "meetings")]
     {
-        tm.transcribe_with_meeting_lock_unless(samples, is_cancelled)
+        tm.transcribe_with_meeting_lock_unless_timed(samples, is_cancelled)
     }
     #[cfg(not(feature = "meetings"))]
     {
         let _ = is_cancelled;
-        tm.transcribe(samples)
+        tm.transcribe_timed(samples)
     }
 }
 
@@ -1448,6 +1448,9 @@ async fn maybe_convert_chinese_variant(
 
 pub(crate) struct ProcessedTranscription {
     pub final_text: String,
+    /// Text after deterministic rules (custom words, fillers, stutter collapse,
+    /// OpenCC, spoken self-correction) and before LLM clean-up.
+    pub text_rules: String,
     pub post_processed_text: Option<String>,
     pub post_process_prompt: Option<String>,
     /// Number of characters the paste path should delete (via Backspace) before
@@ -1459,6 +1462,8 @@ pub(crate) struct ProcessedTranscription {
     /// "not cleaned" row that the paste path keeps up for [`STATUS_OVERLAY_GRACE`].
     pub status_emitted: bool,
     pub effective_language: String,
+    pub rules_ms: u64,
+    pub cleanup_ms: u64,
 }
 
 /// Resolve the persisted language *intent* into the language the currently-loaded
@@ -1576,11 +1581,15 @@ pub(crate) async fn process_transcription_output(
         .and_then(|r| r.post_process_override)
         .unwrap_or(post_process);
     let mut final_text = transcription.to_string();
+    let mut text_rules = String::new();
     let mut post_processed_text: Option<String> = None;
     let mut post_process_prompt: Option<String> = None;
     let mut replace_char_count: usize = 0;
     let mut status_emitted = false;
+    let mut rules_ms: u64 = 0;
+    let mut cleanup_ms: u64 = 0;
 
+    let pre_rules_start = Instant::now();
     // Resolve the language the transcription actually ran in (the persisted
     // intent coerced against the loaded model's capabilities) so OpenCC keys off
     // the effective language rather than a possibly-stale intent.
@@ -1615,8 +1624,11 @@ pub(crate) async fn process_transcription_output(
             }
         }
     }
+    rules_ms = rules_ms
+        .saturating_add(u64::try_from(pre_rules_start.elapsed().as_millis()).unwrap_or(u64::MAX));
 
     if correction {
+        text_rules = final_text.clone();
         // CORRECTION MODE (explicit hotkey): unconditionally treat this utterance
         // as an edit of the last output. We never sniff the words — the dedicated
         // "correction" hotkey is the only trigger.
@@ -1629,6 +1641,7 @@ pub(crate) async fn process_transcription_output(
             let prev_char_count =
                 crate::utils::pasted_grapheme_count(&prior_output, settings.append_trailing_space);
             let mut _used_local_stock_prompt = false;
+            let cleanup_start = Instant::now();
             match post_process_transcription(
                 app,
                 settings,
@@ -1664,6 +1677,7 @@ pub(crate) async fn process_transcription_output(
                     debug!("Correction mode produced no edit; appending transcription instead");
                 }
             }
+            cleanup_ms = u64::try_from(cleanup_start.elapsed().as_millis()).unwrap_or(u64::MAX);
         } else {
             // No fresh prior output within the TTL — nothing to replace, so this
             // utterance is pasted as a normal (append) dictation.
@@ -1672,7 +1686,13 @@ pub(crate) async fn process_transcription_output(
     } else if post_process {
         // Normal post-processing. Word-sniffing has been removed, so a fresh
         // dictation is NEVER silently reinterpreted as an edit of a prior output.
+        let self_corr_start = Instant::now();
         let pre_text = crate::audio_toolkit::text::rewrite_spoken_self_corrections(&final_text);
+        rules_ms = rules_ms.saturating_add(
+            u64::try_from(self_corr_start.elapsed().as_millis()).unwrap_or(u64::MAX),
+        );
+        text_rules = pre_text.clone();
+        let cleanup_start = Instant::now();
         let mut used_local_stock_prompt = false;
         let model_out = post_process_transcription(
             app,
@@ -1710,10 +1730,12 @@ pub(crate) async fn process_transcription_output(
                 }
             }
         }
+        cleanup_ms = u64::try_from(cleanup_start.elapsed().as_millis()).unwrap_or(u64::MAX);
     } else if final_text != transcription {
         post_processed_text = Some(final_text.clone());
     }
 
+    let post_rules_start = Instant::now();
     // Deterministic user correction map: the final output pass on the pasted text.
     // Runs after LLM post-processing (above) and after apply_custom_words (which
     // runs earlier in the transcription pipeline), so the user always gets a
@@ -1744,6 +1766,11 @@ pub(crate) async fn process_transcription_output(
             post_processed_text = Some(final_text.clone());
         }
     }
+    rules_ms = rules_ms
+        .saturating_add(u64::try_from(post_rules_start.elapsed().as_millis()).unwrap_or(u64::MAX));
+    if !post_process && !correction {
+        text_rules = final_text.clone();
+    }
 
     // Remember this dictation so a later correction-hotkey press can edit it.
     // Stored for BOTH plain and post-processed dictations, and updated after a
@@ -1753,11 +1780,14 @@ pub(crate) async fn process_transcription_output(
 
     ProcessedTranscription {
         final_text,
+        text_rules,
         post_processed_text,
         post_process_prompt,
         replace_char_count,
         status_emitted,
         effective_language,
+        rules_ms,
+        cleanup_ms,
     }
 }
 
@@ -1971,6 +2001,8 @@ impl ShortcutAction for TranscribeAction {
 
             let stop_recording_time = Instant::now();
             if let Some(samples) = rm.stop_recording(&binding_id, cancel_generation) {
+                let drain_ms =
+                    u64::try_from(stop_recording_time.elapsed().as_millis()).unwrap_or(u64::MAX);
                 debug!(
                     "Recording stopped and samples retrieved in {:?}, sample count: {}",
                     stop_recording_time.elapsed(),
@@ -2019,7 +2051,7 @@ impl ShortcutAction for TranscribeAction {
                     // running, finalize it and use its text (all audio was already fed to the
                     // stream); otherwise batch-transcribe the samples.
                     let transcription_time = Instant::now();
-                    let transcription_result = match tm.finalize_stream() {
+                    let transcription_result = match tm.finalize_stream_timed() {
                         // A finalized stream with usable text wins. An empty result
                         // (no active stream, produced nothing, or a finalize error
                         // after the engine was returned) falls back to a full batch
@@ -2027,7 +2059,7 @@ impl ShortcutAction for TranscribeAction {
                         // the worker may still hold the engine: wait a bounded time
                         // for it to come back and then fall back to batch, otherwise
                         // surface the timeout error.
-                        Ok(Some(text)) if !text.trim().is_empty() => Ok(text),
+                        Ok(Some(timed)) if !timed.text.trim().is_empty() => Ok(timed),
                         Ok(_) => transcribe_batch(&tm, samples, &|| {
                             rm.was_cancelled_since(cancel_generation)
                         }),
@@ -2067,7 +2099,10 @@ impl ShortcutAction for TranscribeAction {
                     }
 
                     match transcription_result {
-                        Ok(transcription) => {
+                        Ok(timed_transcription) => {
+                            let speech_ms = timed_transcription.speech_ms;
+                            let asr_rules_ms = timed_transcription.rules_ms;
+                            let transcription = timed_transcription.text;
                             debug!(
                                 "Transcription completed in {:?}: {} chars",
                                 transcription_time.elapsed(),
@@ -2217,6 +2252,14 @@ impl ShortcutAction for TranscribeAction {
                             let captured_overlay_gen = crate::overlay::capture_overlay_generation();
 
                             if processed.final_text.is_empty() {
+                                let timings = crate::take_eval::TakeStageTimings {
+                                    drain_ms,
+                                    speech_ms,
+                                    rules_ms: asr_rules_ms.saturating_add(processed.rules_ms),
+                                    cleanup_ms: processed.cleanup_ms,
+                                    paste_delay_ms: 0,
+                                };
+                                crate::take_eval::log_take_timing(&timings, "");
                                 finish_overlay(&ah, delay_hide, captured_overlay_gen);
                             } else {
                                 let ah_clone = ah.clone();
@@ -2246,6 +2289,7 @@ impl ShortcutAction for TranscribeAction {
                                 }
                                 let rm_for_paste = Arc::clone(&rm);
                                 let paste_method = notice_settings.paste_method;
+                                let timing_text_for_word_count = final_text.clone();
                                 #[cfg(target_os = "macos")]
                                 let pasted_for_fix_offer = final_text.clone();
                                 // Sleeps in paste must not run on the UI thread.
@@ -2336,6 +2380,17 @@ impl ShortcutAction for TranscribeAction {
                                     utils::hide_recording_overlay(&ah);
                                     change_tray_icon(&ah, TrayIconState::Idle);
                                 } else {
+                                    let timings = crate::take_eval::TakeStageTimings {
+                                        drain_ms,
+                                        speech_ms,
+                                        rules_ms: asr_rules_ms.saturating_add(processed.rules_ms),
+                                        cleanup_ms: processed.cleanup_ms,
+                                        paste_delay_ms: notice_settings.paste_delay_ms,
+                                    };
+                                    crate::take_eval::log_take_timing(
+                                        &timings,
+                                        &timing_text_for_word_count,
+                                    );
                                     let maybe_outcome = pill_outcome(
                                         &outcome_input,
                                         paste_method,
