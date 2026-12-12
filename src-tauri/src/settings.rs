@@ -977,8 +977,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "zai".to_string(),
             label: "Z.AI".to_string(),
-            maker: "Z.ai".into(),
-            country: "Singapore".into(),
+            maker: "Zhipu AI".into(),
+            country: "China".into(),
             base_url: "https://api.z.ai/api/paas/v4".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -987,8 +987,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "openrouter".to_string(),
             label: "OpenRouter".to_string(),
-            maker: "OpenRouter".into(),
-            country: "United States".into(),
+            // Serves models from many makers; the maker depends on the model chosen.
+            maker: "unknown".into(),
+            country: "unknown".into(),
             base_url: "https://openrouter.ai/api/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -1007,7 +1008,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "groq".to_string(),
             label: "Groq".to_string(),
-            maker: "Groq".into(),
+            // Serves models from many makers; the maker depends on the model chosen.
+            maker: "unknown".into(),
             country: "unknown".into(),
             base_url: "https://api.groq.com/openai/v1".to_string(),
             allow_base_url_edit: false,
@@ -1017,7 +1019,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "cerebras".to_string(),
             label: "Cerebras".to_string(),
-            maker: "Cerebras".into(),
+            // Serves models from many makers; the maker depends on the model chosen.
+            maker: "unknown".into(),
             country: "unknown".into(),
             base_url: "https://api.cerebras.ai/v1".to_string(),
             allow_base_url_edit: false,
@@ -1048,8 +1051,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
     providers.push(PostProcessProvider {
         id: "bedrock_mantle".to_string(),
         label: "AWS Bedrock (Mantle)".to_string(),
-        maker: "Amazon Web Services".into(),
-        country: "United States".into(),
+        // Serves models from many makers; the maker depends on the model chosen.
+        maker: "unknown".into(),
+        country: "unknown".into(),
         base_url: "https://bedrock-mantle.us-east-1.api.aws/v1".to_string(),
         allow_base_url_edit: false,
         models_endpoint: Some("/models".to_string()),
