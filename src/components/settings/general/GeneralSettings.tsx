@@ -16,6 +16,7 @@ import { MuteWhileRecording } from "../MuteWhileRecording";
 import { ModelSettingsCard } from "./ModelSettingsCard";
 import { ToggleSwitch } from "../../ui/ToggleSwitch";
 import { TrayMenuSurface } from "../../whats-new/UpdateAndTraySurfaces";
+import { PageContainer } from "../../ui";
 
 export const GeneralSettings: React.FC = () => {
   const { t } = useTranslation();
@@ -28,7 +29,7 @@ export const GeneralSettings: React.FC = () => {
   const pushToTalk = getSetting("push_to_talk");
   const isLinux = type() === "linux";
   return (
-    <div className="max-w-3xl w-full mx-auto space-y-6">
+    <PageContainer className="space-y-6">
       <SettingsGroup title={t("settings.general.title")}>
         <ShortcutInput shortcutId="transcribe" grouped={true} />
         <PushToTalk descriptionMode="tooltip" grouped={true} />
@@ -121,6 +122,6 @@ export const GeneralSettings: React.FC = () => {
       </SettingsGroup>
       <AgentsCanAskCard />
       <ReadFocusedTextCard />
-    </div>
+    </PageContainer>
   );
 };
