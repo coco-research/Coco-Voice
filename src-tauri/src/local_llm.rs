@@ -432,7 +432,7 @@ fn detect_family(
         LocalLlmFamily::MiniCpm5
     } else {
         match architecture {
-            Some("granite") => LocalLlmFamily::Granite42,
+            Some("granite" | "granitehybrid") => LocalLlmFamily::Granite42,
             Some("mistral3") => LocalLlmFamily::Mistral3,
             Some("gemma4") => LocalLlmFamily::Gemma4,
             _ => LocalLlmFamily::Plain,
@@ -1600,6 +1600,7 @@ mod tests {
     fn non_chinese_families_use_their_architecture_and_sampler() {
         for (arch, family) in [
             ("granite", LocalLlmFamily::Granite42),
+            ("granitehybrid", LocalLlmFamily::Granite42),
             ("mistral3", LocalLlmFamily::Mistral3),
             ("gemma4", LocalLlmFamily::Gemma4),
             ("unrecognized", LocalLlmFamily::Plain),
