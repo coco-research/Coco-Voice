@@ -2737,6 +2737,36 @@
       "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
     },
     {
+      "id": "ggml-org/gemma-4-E4B-it-GGUF",
+      "maker": "Google",
+      "country": "United States",
+      "name": "Gemma 4 E4B, Google",
+      "description": "Google's Apache-2.0 on-device model runs offline via llama.cpp for transcription cleanup, meeting notes, and Ask.",
+      "architecture": "gemma4",
+      "base_model": "google/gemma-4-E4B-it",
+      "license": "apache-2.0",
+      "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",
+      "languages": [],
+      "capabilities": {
+        "streaming": true,
+        "translate": false,
+        "lang_detect": false
+      },
+      "speed_score": null,
+      "accuracy_score": null,
+      "files": [
+        {
+          "filename": "gemma-4-E4B-it-Q4_0.gguf",
+          "quant": "Q4_0",
+          "size_bytes": 4590807392
+        }
+      ],
+      "default_quant": "Q4_0",
+      "recommended": false,
+      "recommended_rank": null,
+      "sha256": "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2"
+    },
+    {
       "id": "openbmb/MiniCPM5-2B-GGUF",
       "maker": "OpenBMB",
       "country": "unknown",
