@@ -1255,12 +1255,13 @@
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Hoje {{time}}",
       "whenYesterday": "Ontem {{time}}",
-      "todosLabel": "Tarefas",
-      "todosDescription": "Das suas reuniões dos últimos 14 dias",
+      "todosLabel": "Decisões e tarefas",
+      "todosDescription": "Decisões e tarefas das suas reuniões, sem a transcrição",
       "readAskUser": "{{agent}} fez uma pergunta a você · {{when}}",
       "readAskMeetings": "{{agent}} pesquisou \"{{query}}\" nas suas reuniões · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} pesquisou nas suas reuniões · {{when}}",
       "readTodos": "{{agent}} leu suas tarefas · {{when}}",
+      "readActions": "{{agent}} leu suas decisões e tarefas · {{when}}",
       "activeBeforeCaptureNotice": "O acesso do agente está ativado: seu agente de IA pode ler esta reunião enquanto ela é transcrita."
     },
     "upcoming": {

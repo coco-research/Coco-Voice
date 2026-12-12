@@ -1255,12 +1255,13 @@
       "whenDate": "{{weekday}}, {{day}} {{month}} {{time}}",
       "whenToday": "Hôm nay {{time}}",
       "whenYesterday": "Hôm qua {{time}}",
-      "todosLabel": "Việc cần làm",
-      "todosDescription": "Từ các cuộc họp trong 14 ngày gần đây của bạn",
+      "todosLabel": "Quyết định và việc cần làm",
+      "todosDescription": "Quyết định và việc cần làm từ các cuộc họp của bạn, không kèm bản chép lời",
       "readAskUser": "{{agent}} đã hỏi bạn một câu hỏi · {{when}}",
       "readAskMeetings": "{{agent}} đã tìm \"{{query}}\" trong các cuộc họp của bạn · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} đã tìm kiếm trong các cuộc họp của bạn · {{when}}",
       "readTodos": "{{agent}} đã đọc danh sách việc cần làm của bạn · {{when}}",
+      "readActions": "{{agent}} đã đọc các quyết định và việc cần làm của bạn · {{when}}",
       "activeBeforeCaptureNotice": "Quyền truy cập tác nhân đang bật: tác nhân AI của bạn có thể đọc cuộc họp này trong khi đang chép lời."
     },
     "upcoming": {

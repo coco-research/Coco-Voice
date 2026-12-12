@@ -1255,12 +1255,13 @@
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Bugün {{time}}",
       "whenYesterday": "Dün {{time}}",
-      "todosLabel": "Yapılacaklar",
-      "todosDescription": "Son 14 gündeki toplantılarınızdan",
+      "todosLabel": "Kararlar ve yapılacaklar",
+      "todosDescription": "Toplantılarınızdaki kararlar ve yapılacaklar, konuşma dökümü olmadan",
       "readAskUser": "{{agent}} size bir soru sordu · {{when}}",
       "readAskMeetings": "{{agent}} toplantılarınızda \"{{query}}\" aramasını yaptı · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} toplantılarınızda arama yaptı · {{when}}",
       "readTodos": "{{agent}} yapılacaklarınızı okudu · {{when}}",
+      "readActions": "{{agent}} kararlarınızı ve yapılacaklar listenizi okudu · {{when}}",
       "activeBeforeCaptureNotice": "Aracı erişimi açık: yapay zekâ aracınız bu toplantıyı yazıya dökülürken okuyabilir."
     },
     "upcoming": {

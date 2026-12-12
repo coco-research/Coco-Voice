@@ -1255,12 +1255,13 @@
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "आज {{time}}",
       "whenYesterday": "हिजो {{time}}",
-      "todosLabel": "गर्नुपर्ने कामहरू",
-      "todosDescription": "पछिल्ला १४ दिनका बैठकहरूबाट",
+      "todosLabel": "निर्णय र गर्नुपर्ने कामहरू",
+      "todosDescription": "तपाईंका बैठकका निर्णय र गर्नुपर्ने कामहरू, प्रतिलिपि बिना",
       "readAskUser": "{{agent}} ले तपाईंलाई प्रश्न सोध्यो · {{when}}",
       "readAskMeetings": "{{agent}} ले तपाईंका बैठकहरूमा \"{{query}}\" खोज्यो · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} ले तपाईंका बैठकहरूमा खोज्यो · {{when}}",
       "readTodos": "{{agent}} ले तपाईंका गर्नुपर्ने कामहरू पढ्यो · {{when}}",
+      "readActions": "{{agent}} ले तपाईंका निर्णय र गर्नुपर्ने कामहरू पढ्यो · {{when}}",
       "activeBeforeCaptureNotice": "एजेन्ट पहुँच अन छ: ट्रान्सक्राइब हुँदाहुँदै तपाईंको AI एजेन्टले यो बैठक पढ्न सक्छ।"
     },
     "upcoming": {

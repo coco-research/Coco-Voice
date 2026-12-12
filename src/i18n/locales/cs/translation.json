@@ -1255,12 +1255,13 @@
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Dnes {{time}}",
       "whenYesterday": "Včera {{time}}",
-      "todosLabel": "Úkoly",
-      "todosDescription": "Z vašich schůzek za posledních 14 dní",
+      "todosLabel": "Rozhodnutí a úkoly",
+      "todosDescription": "Rozhodnutí a úkoly z vašich schůzek bez přepisu",
       "readAskUser": "{{agent}} vám položil otázku · {{when}}",
       "readAskMeetings": "{{agent}} prohledal vaše schůzky na dotaz „{{query}}“ · {{when}}",
       "readAskMeetingsNoQuery": "{{agent}} prohledal vaše schůzky · {{when}}",
       "readTodos": "{{agent}} přečetl vaše úkoly · {{when}}",
+      "readActions": "{{agent}} si přečetl vaše rozhodnutí a úkoly · {{when}}",
       "activeBeforeCaptureNotice": "Přístup agenta je zapnutý: váš AI agent může tuto schůzku číst během přepisu."
     },
     "upcoming": {
