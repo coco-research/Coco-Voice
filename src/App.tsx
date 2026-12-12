@@ -443,8 +443,8 @@ function App() {
           />
           {/* Scrollable content area */}
           <div className="flex-1 flex flex-col overflow-hidden">
-            <div className="flex-1 overflow-y-auto">
-              <div className="flex flex-col items-center p-4 gap-4">
+            <main className="@container/page flex-1 overflow-y-auto">
+              <div className="flex flex-col w-full min-w-0 px-8 py-6 gap-4">
                 <AccessibilityPermissions />
                 {renderShellSection(currentSection, meetingsUi, {
                   about: <AboutSettings />,
@@ -454,7 +454,7 @@ function App() {
                   onFixStaleAccessibility: handleFixStaleAccessibilityFromHome,
                 })}
               </div>
-            </div>
+            </main>
           </div>
         </div>
         {/* Fixed footer at bottom */}
