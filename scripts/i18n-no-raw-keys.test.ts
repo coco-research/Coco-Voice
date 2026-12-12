@@ -7,8 +7,8 @@ const rootDir = join(import.meta.dir, "..");
 
 test("all 22 locales include the combined Agent access hint and both switch placeholders", () => {
   const locales = join(rootDir, "src", "i18n", "locales");
-  const entries = readdirSync(locales, { withFileTypes: true }).filter((entry) =>
-    entry.isDirectory(),
+  const entries = readdirSync(locales, { withFileTypes: true }).filter(
+    (entry) => entry.isDirectory(),
   );
   expect(entries).toHaveLength(22);
   for (const entry of entries) {
