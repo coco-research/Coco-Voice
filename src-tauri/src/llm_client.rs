@@ -442,7 +442,7 @@ mod tests {
             let provider: PostProcessProvider = serde_json::from_value(json!({
                 "id": "fixture",
                 "label": "Fixture",
-                "base_url": format!("http://{}", listener.local_addr().unwrap()),
+                "base_url": format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port()),
             }))
             .unwrap();
             let body = format!("Refusé: {CANARY}");
