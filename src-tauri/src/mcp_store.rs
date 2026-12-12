@@ -2578,6 +2578,35 @@ mod tests {
         assert_eq!(dt_ids, vec![2], "datetime `to` must be exclusive");
     }
 
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn m8_live_and_list_payloads_omit_internal_transcription_state() {
+        use crate::managers::meetings::{MeetingChannel, MeetingsStore};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let past_id = store.start_meeting("Past fixture", "parakeet").unwrap();
+        store
+            .insert_failed_segment(past_id, 0, 1000, MeetingChannel::Me)
+            .unwrap();
+        store.finalise(past_id, false).unwrap();
+        let live_id = store.start_meeting("Live fixture", "parakeet").unwrap();
+        let segment_id = store
+            .insert_segment(live_id, 0, 1000, MeetingChannel::Me, "Fixture speech")
+            .unwrap();
+
+        let (_, live) = read_live_meeting(dir.path(), 0).unwrap();
+        assert_eq!(live["recording"], true);
+        assert_eq!(live["meeting"]["id"].as_i64(), Some(live_id));
+        assert_eq!(live["segments"][0]["id"].as_i64(), Some(segment_id));
+        let (_, list) = read_list_meetings(dir.path(), &json!({})).unwrap();
+        assert_eq!(list["meetings"][0]["id"].as_i64(), Some(past_id));
+        for payload in [live, list] {
+            let json = serde_json::to_string(&payload).unwrap();
+            assert!(!json.contains("\"transcription_state\":"));
+        }
+    }
+
     #[test]
     fn r2_v7_update_pending_and_corrupt_row_decode_fail_closed() {
         let dir = tempfile::tempdir().unwrap();

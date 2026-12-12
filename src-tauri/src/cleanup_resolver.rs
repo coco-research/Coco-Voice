@@ -70,6 +70,7 @@ pub enum CleanupStatusReason {
     TooLong,
     StoppedEarly,
     TimedOut,
+    Busy,
     ModelLoadFailed,
 }
 
@@ -118,6 +119,14 @@ impl CleanupStatus {
 
     pub fn timed_out() -> Self {
         Self::this_take_only(CleanupStatusReason::TimedOut)
+    }
+
+    #[cfg_attr(
+        not(all(target_os = "macos", target_arch = "aarch64")),
+        allow(dead_code)
+    )]
+    pub fn busy() -> Self {
+        Self::this_take_only(CleanupStatusReason::Busy)
     }
 
     // The three below are only used for the macOS-only on-device model.

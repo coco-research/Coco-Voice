@@ -904,6 +904,7 @@
       "tooLong": "Zu lang, unverändert eingefügt",
       "stoppedEarly": "Unverändert eingefügt",
       "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Modell lädt nicht, unverändert eingefügt",
       "fallbackNeedsYou": "Nicht überarbeitet",
       "fallbackThisTake": "Unverändert eingefügt"
@@ -918,6 +919,7 @@
       "tooLong": "Nachbearbeitung wurde diesmal nicht ausgeführt: Der Text war zu lang für das lokale Modell.",
       "stoppedEarly": "Nachbearbeitung wurde diesmal nicht ausgeführt: Das lokale Modell hat zu früh gestoppt.",
       "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Nachbearbeitung wurde diesmal nicht ausgeführt: Das lokale Modell wurde nicht geladen."
     },
     "announce": "{{sentence}} Unverändert eingefügt.",
@@ -1099,6 +1101,7 @@
       "notesSoFarPending": "Notizen erscheinen nach einigen Minuten.",
       "nothingLeftOut": "Nichts wurde ausgelassen.",
       "nothingWasSaid": "Es wurde nichts gesagt, daher gibt es keine Notizen.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice wurde beim Erstellen der Notizen geschlossen.",
       "reasonNoModel": "Kein Bereinigungsmodell heruntergeladen. Lade eines unter Modelle herunter.",
       "reasonUnavailable": "Notizen sind auf diesem System noch nicht verfügbar.",

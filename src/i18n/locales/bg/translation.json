@@ -904,6 +904,7 @@
       "tooLong": "Твърде дълго, поставено както е",
       "stoppedEarly": "Поставено както е",
       "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Моделът не се зареди, поставено както е",
       "fallbackNeedsYou": "Без постобработка",
       "fallbackThisTake": "Поставено както е"
@@ -918,6 +919,7 @@
       "tooLong": "Постобработката не се изпълни този път: текстът е твърде дълъг за локалния модел.",
       "stoppedEarly": "Постобработката не се изпълни този път: локалният модел спря рано.",
       "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Постобработката не се изпълни този път: локалният модел не се зареди."
     },
     "announce": "{{sentence}} Текстът е поставен както е.",
@@ -1099,6 +1101,7 @@
       "notesSoFarPending": "Бележките се появяват след няколко минути.",
       "nothingLeftOut": "Нищо не е пропуснато.",
       "nothingWasSaid": "Нищо не беше казано, затова няма бележки.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice се затвори по време на изготвянето на бележките.",
       "reasonNoModel": "Няма изтеглен модел за изчистване. Изтеглете един в Модели.",
       "reasonUnavailable": "Бележките все още не са налични на тази система.",

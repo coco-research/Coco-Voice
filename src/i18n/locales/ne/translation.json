@@ -904,6 +904,7 @@
       "tooLong": "धेरै लामो, जस्ताको तस्तै पेस्ट गरियो",
       "stoppedEarly": "जस्ताको तस्तै पेस्ट गरियो",
       "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "मोडेल लोड भएन, जस्ताको तस्तै पेस्ट गरियो",
       "fallbackNeedsYou": "सुधार गरिएन",
       "fallbackThisTake": "जस्ताको तस्तै पेस्ट गरियो"
@@ -918,6 +919,7 @@
       "tooLong": "यस पटक पोस्ट प्रोसेस चलेन: पाठ यन्त्र-भित्रको मोडेलका लागि धेरै लामो थियो।",
       "stoppedEarly": "यस पटक पोस्ट प्रोसेस चलेन: यन्त्र-भित्रको मोडेल चाँडै रोकियो।",
       "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "यस पटक पोस्ट प्रोसेस चलेन: यन्त्र-भित्रको मोडेल लोड भएन।"
     },
     "announce": "{{sentence}} जस्ताको तस्तै पेस्ट गरियो।",
@@ -1099,6 +1101,7 @@
       "notesSoFarPending": "केही मिनेटपछि नोटहरू देखा पर्छन्।",
       "nothingLeftOut": "केही पनि छुटेको छैन।",
       "nothingWasSaid": "केही भनिएन, त्यसैले कुनै नोट छैन।",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "नोट बनाउँदै गर्दा Coco Voice बन्द भयो।",
       "reasonNoModel": "कुनै सुधार मोडेल डाउनलोड गरिएको छैन। मोडेलहरूबाट डाउनलोड गर्नुहोस्।",
       "reasonUnavailable": "यस प्रणालीमा नोटहरू अझै उपलब्ध छैनन्।",

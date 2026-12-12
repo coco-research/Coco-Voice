@@ -904,6 +904,7 @@
       "tooLong": "Too long, pasted as said",
       "stoppedEarly": "Pasted as said",
       "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Model didn't load, pasted as said",
       "fallbackNeedsYou": "Not cleaned",
       "fallbackThisTake": "Pasted as said"
@@ -918,6 +919,7 @@
       "tooLong": "Cleanup didn't run this time: the text was too long for the on-device model.",
       "stoppedEarly": "Cleanup didn't run this time: the on-device model stopped early.",
       "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Cleanup didn't run this time: the on-device model didn't load."
     },
     "announce": "{{sentence}} Pasted as said.",
@@ -1099,6 +1101,7 @@
       "notesSoFarPending": "Notes appear after a few minutes.",
       "nothingLeftOut": "Nothing was left out.",
       "nothingWasSaid": "Nothing was said, so there are no notes.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice closed while making notes.",
       "reasonNoModel": "No clean-up model is downloaded. Get one in Models.",
       "reasonUnavailable": "Notes aren't available on this system yet.",

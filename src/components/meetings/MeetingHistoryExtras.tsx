@@ -11,6 +11,7 @@ import { useAgentAccessEnabled } from "./AgentAccessActiveNotice";
 import { ConsentDialog, formatMeetingClock } from "./MeetingEntryPanels";
 import { MeetingsList } from "./MeetingsList";
 import { runOptimisticCommand } from "./optimisticCommand";
+import { PageContainer } from "../ui";
 
 const DOT_FILLED = "●";
 const MORE_DOTS = "…";
@@ -718,7 +719,7 @@ export const MeetingHistoryHub: React.FC<{
   ];
 
   return (
-    <div className="max-w-3xl w-full mx-auto space-y-3">
+    <PageContainer className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">{tabRow}</div>
       {trashAudioLeftWarning && (
         <p
@@ -787,6 +788,6 @@ export const MeetingHistoryHub: React.FC<{
           }}
         />
       ) : null}
-    </div>
+    </PageContainer>
   );
 };

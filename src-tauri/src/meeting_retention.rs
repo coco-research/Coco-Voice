@@ -82,8 +82,8 @@ pub fn maybe_remove_audio_after_notes(
     if !delete_after_notes {
         return;
     }
-    if let Err(err) = store.delete_meeting_audio(meeting_id) {
-        log::warn!("meeting {meeting_id}: post-notes audio cleanup failed: {err:#}");
+    if store.delete_meeting_audio(meeting_id).is_err() {
+        log::warn!("meeting {meeting_id}: post-notes audio cleanup failed");
     }
 }
 

@@ -904,6 +904,7 @@
       "tooLong": "Troppo lungo, incollato così com'è",
       "stoppedEarly": "Incollato così com'è",
       "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Modello non caricato, testo invariato",
       "fallbackNeedsYou": "Non migliorato",
       "fallbackThisTake": "Incollato così com'è"
@@ -918,6 +919,7 @@
       "tooLong": "La post-elaborazione non è stata eseguita questa volta: il testo era troppo lungo per il modello sul dispositivo.",
       "stoppedEarly": "La post-elaborazione non è stata eseguita questa volta: il modello sul dispositivo si è fermato in anticipo.",
       "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "La post-elaborazione non è stata eseguita questa volta: il modello sul dispositivo non si è caricato."
     },
     "announce": "{{sentence}} Incollato così com'è.",
@@ -1099,6 +1101,7 @@
       "notesSoFarPending": "Le note compaiono dopo qualche minuto.",
       "nothingLeftOut": "Non è stato tralasciato nulla.",
       "nothingWasSaid": "Non è stato detto nulla, quindi non ci sono note.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice si è chiuso durante la creazione delle note.",
       "reasonNoModel": "Nessun modello di pulizia scaricato. Scaricane uno in Modelli.",
       "reasonUnavailable": "Le note non sono ancora disponibili su questo sistema.",

@@ -904,6 +904,7 @@
       "tooLong": "För lång, infogad oförändrad",
       "stoppedEarly": "Infogad oförändrad",
       "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Modell ej laddad, infogad oförändrad",
       "fallbackNeedsYou": "Inte förbättrad",
       "fallbackThisTake": "Infogad oförändrad"
@@ -918,6 +919,7 @@
       "tooLong": "Efterbearbetning kördes inte den här gången: texten var för lång för den lokala modellen.",
       "stoppedEarly": "Efterbearbetning kördes inte den här gången: den lokala modellen stoppade i förtid.",
       "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Efterbearbetning kördes inte den här gången: den lokala modellen laddades inte."
     },
     "announce": "{{sentence}} Infogad oförändrad.",
@@ -1099,6 +1101,7 @@
       "notesSoFarPending": "Anteckningar visas efter några minuter.",
       "nothingLeftOut": "Inget lämnades utanför.",
       "nothingWasSaid": "Inget sades, så det finns inga anteckningar.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice stängdes medan anteckningarna skapades.",
       "reasonNoModel": "Ingen putsmodell nedladdad. Hämta en under Modeller.",
       "reasonUnavailable": "Anteckningar är inte tillgängliga på detta system ännu.",

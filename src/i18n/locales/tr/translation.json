@@ -904,6 +904,7 @@
       "tooLong": "Çok uzun, aynen yapıştırıldı",
       "stoppedEarly": "Aynen yapıştırıldı",
       "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Model yüklenmedi, aynen yapıştırıldı",
       "fallbackNeedsYou": "Düzenlenmedi",
       "fallbackThisTake": "Aynen yapıştırıldı"
@@ -918,6 +919,7 @@
       "tooLong": "Son işlem bu kez çalışmadı: metin cihaz içi model için çok uzundu.",
       "stoppedEarly": "Son işlem bu kez çalışmadı: cihaz içi model erken durdu.",
       "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Son işlem bu kez çalışmadı: cihaz içi model yüklenmedi."
     },
     "announce": "{{sentence}} Aynen yapıştırıldı.",
@@ -1099,6 +1101,7 @@
       "notesSoFarPending": "Notlar birkaç dakika sonra görünür.",
       "nothingLeftOut": "Hiçbir şey atlanmadı.",
       "nothingWasSaid": "Hiçbir şey söylenmediği için not yok.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Notlar oluşturulurken Coco Voice kapandı.",
       "reasonNoModel": "İndirilmiş düzeltme modeli yok. Modeller bölümünden indirin.",
       "reasonUnavailable": "Notlar bu sistemde henüz kullanılamıyor.",

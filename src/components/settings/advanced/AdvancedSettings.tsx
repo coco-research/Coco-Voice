@@ -21,6 +21,7 @@ import { KeyboardImplementationSelector } from "../debug/KeyboardImplementationS
 import { VoiceActivityDetection } from "../VoiceActivityDetection";
 import { AccelerationSelector } from "../AccelerationSelector";
 import { LazyStreamClose } from "../LazyStreamClose";
+import { PageContainer } from "../../ui";
 
 export const AdvancedSettings: React.FC = () => {
   const { t } = useTranslation();
@@ -29,7 +30,7 @@ export const AdvancedSettings: React.FC = () => {
   const meetingsUi = useMeetingsUi();
 
   return (
-    <div className="max-w-3xl w-full mx-auto space-y-6">
+    <PageContainer className="space-y-6">
       <SettingsGroup title={t("settings.advanced.groups.app")}>
         <StartHidden descriptionMode="tooltip" grouped={true} />
         <AutostartToggle descriptionMode="tooltip" grouped={true} />
@@ -74,6 +75,6 @@ export const AdvancedSettings: React.FC = () => {
           <LazyStreamClose descriptionMode="tooltip" grouped={true} />
         </SettingsGroup>
       )}
-    </div>
+    </PageContainer>
   );
 };

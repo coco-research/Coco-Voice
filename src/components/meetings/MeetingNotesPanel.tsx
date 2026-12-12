@@ -105,6 +105,11 @@ export function failureReasonMessage(
         "meetings.notes.reasonUnavailable",
         "Notes aren't available on this system yet.",
       );
+    case "transcription_failed":
+      return t(
+        "meetings.notes.reasonTranscriptionFailed",
+        "The audio was recorded, but none of it could be transcribed.",
+      );
     case "interrupted":
       return t(
         "meetings.notes.reasonInterrupted",
@@ -331,7 +336,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
         <h4 className="text-[12px] font-semibold text-mid-gray">
           {rawHeading ? headingKey : t(headingKey)}
         </h4>
-        <ul className="space-y-0.5 text-[12.5px] text-text">
+        <ul className="max-w-[70ch] space-y-0.5 text-[12.5px] text-text">
           {items.map((item, idx) => {
             const timeLabel = formatNoteTime(item.start_ms);
             const cite = `[${timeLabel}]`;
@@ -562,7 +567,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
               {t("meetings.notes.failed")}
             </p>
             {failureReasonMessage(snapshot.failure_reason, t) ? (
-              <p className="text-[12px] text-mid-gray">
+              <p className="max-w-[70ch] text-[12px] text-mid-gray">
                 {failureReasonMessage(snapshot.failure_reason, t)}
               </p>
             ) : null}
@@ -601,7 +606,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
           </span>
         </div>
         {citedLines.length > 0 ? (
-          <ul className="space-y-1.5 text-[13.5px] text-text">
+          <ul className="max-w-[70ch] space-y-1.5 text-[13.5px] text-text">
             {citedLines.map((item, idx) => {
               const timeLabel = formatNoteTime(item.start_ms);
               const cite = `[${timeLabel}]`;
@@ -708,7 +713,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
             )}
           </div>
         </div>
-        <p className="text-[12px] text-mid-gray">
+        <p className="max-w-[70ch] text-[12px] text-mid-gray">
           {t(
             "meetings.notes.leftOutRule",
             "Ideas that were rejected or left as maybe are not notes. They stay in the transcript.",
@@ -782,7 +787,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
               {customGroups}
               <p
                 data-testid="notes-cite-rule"
-                className="pt-0.5 text-[11px] leading-[15px] text-mid-gray"
+                className="max-w-[70ch] pt-0.5 text-[11px] leading-[15px] text-mid-gray"
               >
                 {t("meetings.notes.citeRule")}
               </p>
