@@ -10,6 +10,7 @@ import type { SettingsTarget } from "../SettingsV022Page";
 import { SettingsGroup } from "../../ui/SettingsGroup";
 import { SettingContainer } from "../../ui/SettingContainer";
 import { Button } from "../../ui/Button";
+import { PageContainer } from "../../ui";
 import { AppDataDirectory } from "../AppDataDirectory";
 import { AppLanguageSelector } from "../AppLanguageSelector";
 import { ShowWhatsNewOnUpdate } from "../ShowWhatsNewOnUpdate";
@@ -127,7 +128,7 @@ export const AboutSettings: React.FC<{
   };
 
   return (
-    <div data-route-domain="shared" className="max-w-3xl w-full mx-auto">
+    <PageContainer data-route-domain="shared">
       <div className="space-y-3">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-logo-primary">
@@ -295,6 +296,6 @@ export const AboutSettings: React.FC<{
           <LogDirectory grouped={true} />
         </SettingsGroup>
       </div>
-    </div>
+    </PageContainer>
   );
 };

@@ -142,6 +142,10 @@ pre,
   .text-stroke {
     -webkit-text-stroke: 2px var(--color-text-stroke);
   }
+
+  .prose-measure {
+    max-width: 70ch;
+  }
 }
 
 .logo-primary {

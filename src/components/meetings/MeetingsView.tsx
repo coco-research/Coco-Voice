@@ -14,6 +14,7 @@ import type {
   MeetingWarning,
 } from "../../bindings.meetings";
 import { Button } from "../ui/Button";
+import { PageContainer } from "../ui";
 import {
   formatMeetingParticipantsLine,
   segmentChannelLabel,
@@ -241,16 +242,16 @@ export function MeetingsView() {
   };
 
   if (loading && status === null) {
-    return <div className="max-w-3xl w-full mx-auto" />;
+    return <PageContainer />;
   }
 
   if (status === null || status.meeting_id === null || startedAt === null) {
     return (
-      <div className="max-w-3xl w-full mx-auto">
+      <PageContainer>
         <p className="text-sm text-mid-gray">
           {t(errorKey ?? "meetings.view.noMeeting")}
         </p>
-      </div>
+      </PageContainer>
     );
   }
 
@@ -274,7 +275,7 @@ export function MeetingsView() {
     : "h-2 w-2 rounded-full bg-mid-gray";
 
   return (
-    <div className="max-w-3xl w-full mx-auto">
+    <PageContainer>
       <header className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="truncate text-lg font-semibold text-text">
@@ -369,6 +370,6 @@ export function MeetingsView() {
         <p>{t("meetings.view.hints.headphones")}</p>
         <p>{t("meetings.view.hints.dictation")}</p>
       </footer>
-    </div>
+    </PageContainer>
   );
 }
