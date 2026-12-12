@@ -4,6 +4,8 @@
   "models": [
     {
       "id": "handy-computer/canary-180m-flash-gguf",
+      "maker": "NVIDIA",
+      "country": "United States",
       "slug": "canary-180m-flash",
       "name": "Canary 180M Flash",
       "architecture": "canary",
@@ -62,6 +64,8 @@
     },
     {
       "id": "handy-computer/cohere-transcribe-03-2026-gguf",
+      "maker": "Cohere Labs",
+      "country": "Canada",
       "slug": "cohere-transcribe-03-2026",
       "name": "Cohere Transcribe",
       "architecture": "cohere_asr",
@@ -120,6 +124,8 @@
     },
     {
       "id": "handy-computer/whisper-medium-gguf",
+      "maker": "OpenAI",
+      "country": "United States",
       "slug": "whisper-medium",
       "name": "Whisper Medium",
       "architecture": "whisper",
@@ -178,6 +184,8 @@
     },
     {
       "id": "handy-computer/Voxtral-Mini-4B-Realtime-2602-gguf",
+      "maker": "Mistral",
+      "country": "France",
       "slug": "Voxtral-Mini-4B-Realtime-2602",
       "name": "Voxtral Mini 4B Realtime",
       "architecture": "voxtral_realtime",
@@ -236,6 +244,8 @@
     },
     {
       "id": "handy-computer/parakeet-ultra-gguf",
+      "maker": "Moondream",
+      "country": "unknown",
       "slug": "parakeet-ultra",
       "name": "Parakeet Ultra",
       "architecture": "parakeet",
@@ -294,6 +304,8 @@
     },
     {
       "id": "handy-computer/parakeet-tdt-0.6b-v3-gguf",
+      "maker": "NVIDIA",
+      "country": "United States",
       "slug": "parakeet-tdt-0.6b-v3",
       "name": "Parakeet TDT 0.6B v3",
       "architecture": "parakeet",
@@ -352,6 +364,8 @@
     },
     {
       "id": "handy-computer/parakeet-tdt-0.6b-v2-gguf",
+      "maker": "NVIDIA",
+      "country": "United States",
       "slug": "parakeet-tdt-0.6b-v2",
       "name": "Parakeet TDT 0.6B v2",
       "architecture": "parakeet",
@@ -410,6 +424,8 @@
     },
     {
       "id": "handy-computer/Qwen3-ASR-0.6B-gguf",
+      "maker": "Alibaba Cloud",
+      "country": "China",
       "slug": "Qwen3-ASR-0.6B",
       "name": "Qwen3-ASR 0.6B",
       "architecture": "qwen3_asr",
@@ -468,6 +484,8 @@
     },
     {
       "id": "handy-computer/canary-1b-flash-gguf",
+      "maker": "NVIDIA",
+      "country": "United States",
       "slug": "canary-1b-flash",
       "name": "Canary 1B Flash",
       "architecture": "canary",
@@ -526,6 +544,8 @@
     },
     {
       "id": "handy-computer/canary-1b-v2-gguf",
+      "maker": "NVIDIA",
+      "country": "United States",
       "slug": "canary-1b-v2",
       "name": "Canary 1B v2",
       "architecture": "canary",
@@ -584,6 +604,8 @@
     },
     {
       "id": "handy-computer/canary-qwen-2.5b-gguf",
+      "maker": "NVIDIA",
+      "country": "United States",
       "slug": "canary-qwen-2.5b",
       "name": "Canary-Qwen 2.5B",
       "architecture": "canary_qwen",
@@ -642,6 +664,8 @@
     },
     {
       "id": "handy-computer/gigaam-v3-ctc-gguf",
+      "maker": "ai-sage",
+      "country": "unknown",
       "slug": "gigaam-v3-ctc",
       "name": "GigaAM v3 CTC",
       "architecture": "gigaam",
@@ -700,6 +724,8 @@
     },
     {
       "id": "handy-computer/gigaam-v3-e2e-ctc-gguf",
+      "maker": "ai-sage",
+      "country": "unknown",
       "slug": "gigaam-v3-e2e-ctc",
       "name": "GigaAM v3 E2E-CTC",
       "architecture": "gigaam",
@@ -758,6 +784,8 @@
     },
     {
       "id": "handy-computer/gigaam-v3-rnnt-gguf",
+      "maker": "ai-sage",
+      "country": "unknown",
       "slug": "gigaam-v3-rnnt",
       "name": "GigaAM v3 RNN-T",
       "architecture": "gigaam",
@@ -816,6 +844,8 @@
     },
     {
       "id": "handy-computer/gigaam-v3-e2e-rnnt-gguf",
+      "maker": "ai-sage",
+      "country": "unknown",
       "slug": "gigaam-v3-e2e-rnnt",
       "name": "GigaAM v3 E2E-RNN-T",
       "architecture": "gigaam",
@@ -874,6 +904,8 @@
     },
     {
       "id": "handy-computer/granite-speech-4.1-2b-nar-gguf",
+      "maker": "IBM",
+      "country": "United States",
       "slug": "granite-speech-4.1-2b-nar",
       "name": "Granite Speech 4.1 2B NAR",
       "architecture": "granite_speech_nar",
@@ -932,6 +964,8 @@
     },
     {
       "id": "handy-computer/granite-4.0-1b-speech-gguf",
+      "maker": "IBM",
+      "country": "United States",
       "slug": "granite-4.0-1b-speech",
       "name": "Granite Speech 4.0 1B",
       "architecture": "granite_speech",
@@ -990,6 +1024,8 @@
     },
     {
       "id": "handy-computer/granite-speech-4.1-2b-gguf",
+      "maker": "IBM",
+      "country": "United States",
       "slug": "granite-speech-4.1-2b",
       "name": "Granite Speech 4.1 2B",
       "architecture": "granite_speech",
@@ -1048,6 +1084,8 @@
     },
     {
       "id": "handy-computer/granite-speech-4.1-2b-plus-gguf",
+      "maker": "IBM",
+      "country": "United States",
       "slug": "granite-speech-4.1-2b-plus",
       "name": "Granite Speech 4.1 2B Plus",
       "architecture": "granite_speech",
@@ -1106,6 +1144,8 @@
     },
     {
       "id": "handy-computer/moonshine-tiny-gguf",
+      "maker": "Moonshine AI",
+      "country": "unknown",
       "slug": "moonshine-tiny",
       "name": "Moonshine Tiny",
       "architecture": "moonshine",
@@ -1149,6 +1189,8 @@
     },
     {
       "id": "handy-computer/moonshine-streaming-tiny-gguf",
+      "maker": "Moonshine AI",
+      "country": "unknown",
       "slug": "moonshine-streaming-tiny",
       "name": "Moonshine Streaming Tiny",
       "architecture": "moonshine_streaming",
@@ -1192,6 +1234,8 @@
     },
     {
       "id": "handy-computer/moonshine-base-gguf",
+      "maker": "Moonshine AI",
+      "country": "unknown",
       "slug": "moonshine-base",
       "name": "Moonshine Base",
       "architecture": "moonshine",
@@ -1235,6 +1279,8 @@
     },
     {
       "id": "handy-computer/moonshine-streaming-small-gguf",
+      "maker": "Moonshine AI",
+      "country": "unknown",
       "slug": "moonshine-streaming-small",
       "name": "Moonshine Streaming Small",
       "architecture": "moonshine_streaming",
@@ -1278,6 +1324,8 @@
     },
     {
       "id": "handy-computer/moonshine-streaming-medium-gguf",
+      "maker": "Moonshine AI",
+      "country": "unknown",
       "slug": "moonshine-streaming-medium",
       "name": "Moonshine Streaming Medium",
       "architecture": "moonshine_streaming",
@@ -1321,6 +1369,8 @@
     },
     {
       "id": "handy-computer/parakeet-tdt_ctc-110m-gguf",
+      "maker": "NVIDIA",
+      "country": "United States",
       "slug": "parakeet-tdt_ctc-110m",
       "name": "Parakeet TDT-CTC 110M",
       "architecture": "parakeet",
@@ -1379,6 +1429,8 @@
     },
     {
       "id": "handy-computer/parakeet-ctc-0.6b-gguf",
+      "maker": "NVIDIA",
+      "country": "United States",
       "slug": "parakeet-ctc-0.6b",
       "name": "Parakeet CTC 0.6B",
       "architecture": "parakeet",
@@ -1437,6 +1489,8 @@
     },
     {
       "id": "handy-computer/parakeet-rnnt-0.6b-gguf",
+      "maker": "NVIDIA",
+      "country": "United States",
       "slug": "parakeet-rnnt-0.6b",
       "name": "Parakeet RNN-T 0.6B",
       "architecture": "parakeet",
@@ -1495,6 +1549,8 @@
     },
     {
       "id": "handy-computer/parakeet-ctc-1.1b-gguf",
+      "maker": "NVIDIA",
+      "country": "United States",
       "slug": "parakeet-ctc-1.1b",
       "name": "Parakeet CTC 1.1B",
       "architecture": "parakeet",
@@ -1553,6 +1609,8 @@
     },
     {
       "id": "handy-computer/parakeet-tdt-1.1b-gguf",
+      "maker": "NVIDIA",
+      "country": "United States",
       "slug": "parakeet-tdt-1.1b",
       "name": "Parakeet TDT 1.1B",
       "architecture": "parakeet",
@@ -1611,6 +1669,8 @@
     },
     {
       "id": "handy-computer/parakeet-rnnt-1.1b-gguf",
+      "maker": "NVIDIA",
+      "country": "United States",
       "slug": "parakeet-rnnt-1.1b",
       "name": "Parakeet RNN-T 1.1B",
       "architecture": "parakeet",
@@ -1669,6 +1729,8 @@
     },
     {
       "id": "handy-computer/parakeet-tdt_ctc-1.1b-gguf",
+      "maker": "NVIDIA",
+      "country": "United States",
       "slug": "parakeet-tdt_ctc-1.1b",
       "name": "Parakeet TDT-CTC 1.1B",
       "architecture": "parakeet",
@@ -1727,6 +1789,8 @@
     },
     {
       "id": "handy-computer/Qwen3-ASR-1.7B-gguf",
+      "maker": "Alibaba Cloud",
+      "country": "China",
       "slug": "Qwen3-ASR-1.7B",
       "name": "Qwen3-ASR 1.7B",
       "architecture": "qwen3_asr",
@@ -1785,6 +1849,8 @@
     },
     {
       "id": "handy-computer/Voxtral-Mini-3B-2507-gguf",
+      "maker": "Mistral",
+      "country": "France",
       "slug": "Voxtral-Mini-3B-2507",
       "name": "Voxtral Mini 3B",
       "architecture": "voxtral",
@@ -1843,6 +1909,8 @@
     },
     {
       "id": "handy-computer/Voxtral-Small-24B-2507-gguf",
+      "maker": "Mistral",
+      "country": "France",
       "slug": "Voxtral-Small-24B-2507",
       "name": "Voxtral Small 24B",
       "architecture": "voxtral",
@@ -1901,6 +1969,8 @@
     },
     {
       "id": "handy-computer/whisper-tiny-gguf",
+      "maker": "OpenAI",
+      "country": "United States",
       "slug": "whisper-tiny",
       "name": "Whisper Tiny",
       "architecture": "whisper",
@@ -1959,6 +2029,8 @@
     },
     {
       "id": "handy-computer/whisper-tiny.en-gguf",
+      "maker": "OpenAI",
+      "country": "United States",
       "slug": "whisper-tiny.en",
       "name": "Whisper Tiny (English)",
       "architecture": "whisper",
@@ -2017,6 +2089,8 @@
     },
     {
       "id": "handy-computer/whisper-base-gguf",
+      "maker": "OpenAI",
+      "country": "United States",
       "slug": "whisper-base",
       "name": "Whisper Base",
       "architecture": "whisper",
@@ -2075,6 +2149,8 @@
     },
     {
       "id": "handy-computer/whisper-base.en-gguf",
+      "maker": "OpenAI",
+      "country": "United States",
       "slug": "whisper-base.en",
       "name": "Whisper Base (English)",
       "architecture": "whisper",
@@ -2133,6 +2209,8 @@
     },
     {
       "id": "handy-computer/whisper-small.en-gguf",
+      "maker": "OpenAI",
+      "country": "United States",
       "slug": "whisper-small.en",
       "name": "Whisper Small (English)",
       "architecture": "whisper",
@@ -2191,6 +2269,8 @@
     },
     {
       "id": "handy-computer/whisper-small-gguf",
+      "maker": "OpenAI",
+      "country": "United States",
       "slug": "whisper-small",
       "name": "Whisper Small",
       "architecture": "whisper",
@@ -2249,6 +2329,8 @@
     },
     {
       "id": "handy-computer/whisper-medium.en-gguf",
+      "maker": "OpenAI",
+      "country": "United States",
       "slug": "whisper-medium.en",
       "name": "Whisper Medium (English)",
       "architecture": "whisper",
@@ -2307,6 +2389,8 @@
     },
     {
       "id": "handy-computer/whisper-large-v3-turbo-gguf",
+      "maker": "OpenAI",
+      "country": "United States",
       "slug": "whisper-large-v3-turbo",
       "name": "Whisper Large v3 Turbo",
       "architecture": "whisper",
@@ -2360,6 +2444,8 @@
     },
     {
       "id": "handy-computer/whisper-large-v3-gguf",
+      "maker": "OpenAI",
+      "country": "United States",
       "slug": "whisper-large-v3",
       "name": "Whisper Large v3",
       "architecture": "whisper",
@@ -2413,6 +2499,8 @@
     },
     {
       "id": "handy-computer/whisper-large-gguf",
+      "maker": "OpenAI",
+      "country": "United States",
       "slug": "whisper-large",
       "name": "Whisper Large",
       "architecture": "whisper",
@@ -2471,6 +2559,8 @@
     },
     {
       "id": "handy-computer/whisper-large-v2-gguf",
+      "maker": "OpenAI",
+      "country": "United States",
       "slug": "whisper-large-v2",
       "name": "Whisper Large v2",
       "architecture": "whisper",
@@ -2529,6 +2619,8 @@
     },
     {
       "id": "handy-computer/Breeze-ASR-25-gguf",
+      "maker": "MediaTek Research",
+      "country": "Taiwan",
       "slug": "Breeze-ASR-25",
       "name": "Breeze-ASR-25",
       "architecture": "whisper",
@@ -2587,6 +2679,8 @@
     },
     {
       "id": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "maker": "Alibaba Cloud",
+      "country": "China",
       "name": "Qwen3 4B Instruct (Aug 2025)",
       "description": "Default on-device model for transcription cleanup, meeting notes, and Ask via llama.cpp. Apache-2.0 license. Runs entirely offline with Metal acceleration.",
       "architecture": "qwen3",
@@ -2615,6 +2709,8 @@
     },
     {
       "id": "Qwen/Qwen3-4B-GGUF",
+      "maker": "Alibaba Cloud",
+      "country": "China",
       "name": "Qwen3 4B (Apr 2025)",
       "description": "Previous default on-device model for transcription cleanup and meeting notes via llama.cpp. Apache-2.0 license. Kept for existing users; runs entirely offline with Metal acceleration.",
       "architecture": "qwen3",
@@ -2642,6 +2738,8 @@
     },
     {
       "id": "openbmb/MiniCPM5-2B-GGUF",
+      "maker": "OpenBMB",
+      "country": "unknown",
       "name": "MiniCPM5 2B (Sep 2026)",
       "description": "Small, fast on-device model for transcription cleanup, meeting notes, and Ask via llama.cpp. Apache-2.0 license. Runs entirely offline with Metal acceleration.",
       "architecture": "minicpm5",
