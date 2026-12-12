@@ -22,6 +22,7 @@ import CocoVoiceIcon from "../icons/CocoVoiceIcon";
 import { HistorySettings } from "../settings/history/HistorySettings";
 import { ModelsSettings } from "../settings/models/ModelsSettings";
 import { WordsAndCleanupV022 } from "../settings/post-processing/PostProcessingSettings";
+import { PageContainer } from "../ui";
 
 export type RouteDomain = "home" | "meetings" | "voice" | "shared";
 export type ShellGroup = "top" | "meetings" | "voice" | "bottom";
@@ -79,10 +80,7 @@ const ShellPage: React.FC<{
 }> = (p) => {
   const { t } = useTranslation();
   return (
-    <div
-      data-route-domain={p.d}
-      className="max-w-3xl w-full mx-auto space-y-1.5"
-    >
+    <PageContainer data-route-domain={p.d} className="space-y-1.5">
       <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-logo-primary">
         {t(p.e)}
       </p>
@@ -92,7 +90,7 @@ const ShellPage: React.FC<{
       <p className="text-[13px] leading-[18px] text-mid-gray">
         {t("sidebar.sectionPlaceholder")}
       </p>
-    </div>
+    </PageContainer>
   );
 };
 

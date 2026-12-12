@@ -1797,12 +1797,16 @@ impl MeetingsStore {
     /// Keep the audio files and do not invent the missing audio tail.
     pub fn recover_unfinished(&self) -> Result<usize> {
         let conn = self.connection()?;
-        let now = Utc::now().timestamp();
+        // end_ms is a millisecond offset from started_at (seconds). Integer division
+        // floors it, so the end never runs past the saved audio.
         let n = conn.execute(
             "UPDATE meetings
-             SET ended_at = ?1, status = 'transcript_ready'
+             SET ended_at = started_at + COALESCE((
+                     SELECT MAX(end_ms) FROM meeting_segments WHERE meeting_id = meetings.id
+                 ), 0) / 1000,
+                 status = 'transcript_ready'
              WHERE status = 'recording' AND ended_at IS NULL",
-            params![now],
+            [],
         )?;
         if n > 0 {
             info!("recovered {n} unfinished meeting row(s); audio files kept");
@@ -2194,6 +2198,42 @@ mod tests {
         let still_live = reopened.meeting(id).unwrap();
         assert_eq!(still_live.status, "recording");
         assert!(still_live.ended_at.is_none());
+    }
+
+    #[test]
+    fn recovery_uses_each_meetings_last_segment_or_start_and_skips_finished_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO meetings (id, started_at, ended_at, title, status, model_id) VALUES
+                 (1, 100, NULL, 'Interrupted', 'recording', 'model'),
+                 (2, 200, NULL, 'Empty', 'recording', 'model'),
+                 (3, 300,  360, 'Finished', 'transcript_ready', 'model')",
+                [],
+            )
+            .unwrap();
+        // Write the latest segment first. The finished meeting has a longer one.
+        store
+            .insert_segment(1, 2_000, 5_900, MeetingChannel::Others, "later")
+            .unwrap();
+        store
+            .insert_segment(1, 0, 2_000, MeetingChannel::Me, "earlier")
+            .unwrap();
+        store
+            .insert_segment(3, 0, 45_000, MeetingChannel::Me, "other")
+            .unwrap();
+        let finished = store.meeting(3).unwrap();
+
+        assert_eq!(store.recover_unfinished().unwrap(), 2);
+        for (id, end) in [(1, 105), (2, 200)] {
+            let row = store.meeting(id).unwrap();
+            assert_eq!(row.ended_at, Some(end));
+            assert_eq!(row.status, "transcript_ready");
+        }
+        assert_eq!(store.meeting(3).unwrap(), finished);
     }
 
     #[test]
