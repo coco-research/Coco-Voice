@@ -411,43 +411,82 @@ pub fn delete_transcript_segments_by_ids(
     })
 }
 
-/// Expire transcripts older than `delete_after_days` while keeping meeting rows and notes.
-pub fn apply_transcript_retention(
+pub(crate) fn run_transcript_retention(app: &tauri::AppHandle, store: &MeetingsStore) {
+    match crate::settings::with_transcript_timer(app, |settings| {
+        apply_transcript_retention(store, chrono::Utc::now().timestamp(), settings)
+    }) {
+        Ok(Ok(0)) => return,
+        Ok(Ok(_)) => {}
+        Ok(Err(_)) => log::warn!("transcript retention incomplete"),
+        Err(code) => {
+            log::warn!("transcript retention deferred: {code}");
+            return;
+        }
+    }
+    // Release the settings lock before compaction. Earlier meetings can have
+    // committed even if a later meeting failed.
+    store.checkpoint_and_vacuum_secure_or_defer("apply_transcript_retention");
+    // Remove derived transcript copies without invoking the separate to-do purge.
+    if let Some(dir) = store.db_path().parent().and_then(Path::parent) {
+        if dir.join("meetings/ask_index.db").exists()
+            && crate::meeting_ask_index::run_ask_store_clean(dir, true).is_err()
+        {
+            log::warn!("transcript index cleanup deferred to startup");
+        }
+    }
+}
+
+fn apply_transcript_retention(
     store: &MeetingsStore,
     now_secs: i64,
-    delete_after_days: Option<u32>,
+    settings: &mut crate::settings::AppSettings,
 ) -> Result<usize> {
-    let Some(days) = delete_after_days.filter(|d| *d > 0) else {
+    let Some(days) = settings.transcript_delete_after_days.filter(|d| *d > 0) else {
+        settings.transcript_delete_enforced_since = None;
         return Ok(0);
     };
-    let cutoff = now_secs - (days as i64) * SECS_PER_DAY;
+    let Some(since) = settings.transcript_delete_enforced_since.filter(|t| *t > 0) else {
+        settings.transcript_delete_enforced_since = Some(now_secs);
+        return Ok(0);
+    };
+    // max(ended_at, since) <= cutoff requires BOTH timestamps to be due.
+    let cutoff = now_secs.saturating_sub(i64::from(days) * SECS_PER_DAY);
+    if since > cutoff {
+        return Ok(0);
+    }
     let mut conn = open_conn(store)?;
-    let tx = conn.transaction()?;
     let ids: Vec<i64> = {
-        let mut stmt = tx.prepare(
+        let mut stmt = conn.prepare(
             "SELECT DISTINCT m.id FROM meetings m
              JOIN meeting_segments s ON s.meeting_id = m.id
-             WHERE m.status != 'recording' AND COALESCE(m.ended_at, m.started_at) <= ?1",
+             WHERE m.saved = 0 AND m.ended_at <= ?1
+             AND m.status NOT IN ('recording', 'processing') ORDER BY m.id",
         )?;
         let rows = stmt.query_map(params![cutoff], |r| r.get(0))?;
         rows.collect::<std::result::Result<Vec<_>, _>>()?
     };
-    for id in &ids {
-        tx.execute(
-            "DELETE FROM meeting_segments WHERE meeting_id = ?1",
-            params![id],
+    let mut purged = 0;
+    // ponytail: one scan per due meeting on the current unindexed meeting_id.
+    // Add an index in a schema migration if large histories slow startup.
+    for id in ids {
+        // Recheck eligibility in the write itself. Even a trigger using RAISE(FAIL)
+        // cannot leave the first few rows deleted when the transaction drops.
+        let tx = conn.transaction()?;
+        let removed = tx.execute(
+            "DELETE FROM meeting_segments WHERE meeting_id = ?1 AND EXISTS (
+                SELECT 1 FROM meetings WHERE id = ?1 AND saved = 0
+                AND status IN ('transcript_ready', 'notes_ready', 'notes_failed', 'ended', 'stopped')
+                AND ended_at IS NOT NULL AND typeof(ended_at) = 'integer'
+                AND started_at >= 0 AND ended_at BETWEEN started_at AND ?2
+             )",
+            params![id, cutoff],
         )?;
-        tx.execute(
-            "UPDATE meeting_notes SET citations = '[]' WHERE meeting_id = ?1",
-            params![id],
-        )?;
+        tx.commit()?;
+        if removed > 0 {
+            purged += 1;
+        }
     }
-    tx.commit()?;
-    if !ids.is_empty() {
-        store.checkpoint_and_vacuum_secure_or_defer("apply_transcript_retention");
-        sync_and_compact_ask_index(store, "apply_transcript_retention");
-    }
-    Ok(ids.len())
+    Ok(purged)
 }
 
 fn fold_char(ch: char) -> char {
@@ -572,7 +611,9 @@ mod tests {
 
     use super::*;
     use crate::audio_toolkit::read_wav_samples;
-    use crate::managers::meetings::{meeting_is_active, set_meeting_active, test_lock};
+    use crate::managers::meetings::{
+        meeting_is_active, set_meeting_active, test_lock, MeetingChannel,
+    };
 
     fn seed_finalised_meeting(root: &Path, title: &str, ended_at: i64) -> (MeetingsStore, i64) {
         let store = MeetingsStore::open(root).unwrap();
@@ -713,8 +754,9 @@ mod tests {
 
     #[test]
     fn transcript_timer_defaults_off_has_no_training_switch_and_expires_old_transcripts() {
-        let defaults = crate::settings::get_default_settings();
+        let mut defaults = crate::settings::get_default_settings();
         assert_eq!(defaults.transcript_delete_after_days, None);
+        assert_eq!(defaults.transcript_delete_enforced_since, None);
         let raw = serde_json::to_value(&defaults).unwrap();
         let obj = raw.as_object().unwrap();
         assert!(
@@ -728,8 +770,7 @@ mod tests {
         let now = 1_800_000_000;
         let (store, old_id) =
             seed_finalised_meeting(dir.path(), "Old sync", now - 10 * SECS_PER_DAY);
-        let (_, recent_id) =
-            seed_finalised_meeting(dir.path(), "Recent sync", now - 2 * SECS_PER_DAY);
+        let (_, recent_id) = seed_finalised_meeting(dir.path(), "Recent sync", now + 1);
         let s_old = store
             .insert_segment(
                 old_id,
@@ -760,13 +801,157 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(apply_transcript_retention(&store, now, None).unwrap(), 0);
+        store.set_status(old_id, "notes_ready").unwrap();
+        store.add_notepad_point(old_id, 0, "My note").unwrap();
+        let audio = dir.path().join("meetings").join(old_id.to_string());
+        fs::create_dir_all(&audio).unwrap();
+        fs::write(audio.join("mic.wav"), b"synthetic audio").unwrap();
+        let before = read_meeting_detail(&store, old_id).unwrap();
+        assert_eq!(
+            apply_transcript_retention(&store, now, &mut defaults).unwrap(),
+            0
+        );
+        assert_eq!(read_meeting_detail(&store, old_id).unwrap(), before);
+        assert_eq!(defaults.transcript_delete_enforced_since, None);
+
+        // Simulate upgrading an existing enabled store with no grace timestamp.
+        let mut settings: crate::settings::AppSettings =
+            serde_json::from_value(serde_json::json!({"transcript_delete_after_days": 7})).unwrap();
+        assert_eq!(
+            apply_transcript_retention(&store, now, &mut settings).unwrap(),
+            0
+        );
+        assert_eq!(settings.transcript_delete_enforced_since, Some(now));
+        let mut settings = serde_json::from_value(serde_json::to_value(settings).unwrap()).unwrap();
+        let due = now + 7 * SECS_PER_DAY;
+        assert_eq!(
+            apply_transcript_retention(&store, due - 1, &mut settings).unwrap(),
+            0
+        );
         assert_eq!(store.segments(old_id).unwrap().len(), 1);
-        assert_eq!(apply_transcript_retention(&store, now, Some(7)).unwrap(), 1);
-        assert!(store.segments(old_id).unwrap().is_empty());
-        assert_eq!(store.notes(old_id).unwrap().len(), 1);
-        assert!(store.notes(old_id).unwrap()[0].citations.is_empty());
+        assert_eq!(
+            apply_transcript_retention(&store, due, &mut settings).unwrap(),
+            1
+        );
+        let reopened = MeetingsStore::open(dir.path()).unwrap();
+        let after = read_meeting_detail(&reopened, old_id).unwrap();
+        assert!(after.segments.is_empty());
+        assert_eq!(after.meeting, before.meeting);
+        assert_eq!(after.notes, before.notes);
+        assert_eq!(after.notepad, before.notepad);
+        assert_eq!(
+            fs::read(audio.join("mic.wav")).unwrap().as_slice(),
+            b"synthetic audio"
+        );
+        let snapshot =
+            crate::meeting_pipeline::build_meeting_notes_snapshot(&reopened, None, old_id).unwrap();
+        assert_eq!(snapshot.state, "ready");
+        assert!(snapshot.notes_without_transcript);
+        assert_eq!(snapshot.lines[0].text, "Kept summary");
+        assert_eq!(snapshot.lines[0].start_ms, None);
         assert_eq!(store.segments(recent_id).unwrap().len(), 1);
+        assert_eq!(
+            apply_transcript_retention(&store, due, &mut settings).unwrap(),
+            0
+        );
+        assert_eq!(
+            apply_transcript_retention(&store, due + 1, &mut settings).unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn transcript_timer_spares_saved_imports_recordings_and_unfinished_meetings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, saved) = seed_finalised_meeting(dir.path(), "Saved", 1_700_000_000);
+        let (_, live) = seed_finalised_meeting(dir.path(), "Live", 1_700_000_000);
+        let (_, pending) = seed_finalised_meeting(dir.path(), "Pending", 1_700_000_000);
+        let (_, processing) = seed_finalised_meeting(dir.path(), "Processing", 1_700_000_000);
+        let (_, due) = seed_finalised_meeting(dir.path(), "Due", 1_700_000_000);
+        let conn = open_conn(&store).unwrap();
+        conn.execute("UPDATE meetings SET saved = 1 WHERE id = ?1", [saved])
+            .unwrap();
+        store.set_status(live, "recording").unwrap(); // A stale end must not suffice.
+        conn.execute(
+            "UPDATE meetings SET ended_at = NULL WHERE id = ?1",
+            [pending],
+        )
+        .unwrap();
+        store.set_status(processing, "processing").unwrap();
+        for id in [saved, live, pending, processing, due] {
+            store
+                .insert_segment(id, 0, 100, MeetingChannel::Me, "Words")
+                .unwrap();
+        }
+        let path = dir.path().join("import.md");
+        fs::write(
+            &path,
+            "# Import\n\n2023-11-14 22:13 UTC to 22:43 UTC\n\n## Transcript\n[00:05] Me: Imported words\n",
+        )
+        .unwrap();
+        let imported = crate::meeting_import::import_notes_path(&store, &path, None)
+            .unwrap()
+            .meeting_ids[0];
+        assert_eq!(store.meeting(imported).unwrap().saved, 1);
+        assert_eq!(store.segments(imported).unwrap().len(), 1);
+        let mut settings = crate::settings::get_default_settings();
+        settings.set_transcript_delete_days(Some(7));
+        settings.transcript_delete_enforced_since = Some(1_700_000_000);
+        assert_eq!(
+            apply_transcript_retention(&store, 1_800_000_000, &mut settings).unwrap(),
+            1
+        );
+        assert!(store.segments(due).unwrap().is_empty());
+        for id in [saved, live, pending, processing, imported] {
+            assert_eq!(store.segments(id).unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn transcript_timer_reenable_starts_over_and_mid_delete_failure_rolls_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, first) = seed_finalised_meeting(dir.path(), "First", 1_700_000_000);
+        let (_, id) = seed_finalised_meeting(dir.path(), "Rollback", 1_700_000_000);
+        store
+            .insert_segment(first, 0, 100, MeetingChannel::Me, "Earlier")
+            .unwrap();
+        for text in ["one", "two"] {
+            store
+                .insert_segment(id, 0, 100, MeetingChannel::Me, text)
+                .unwrap();
+        }
+        let before = store.segments(id).unwrap();
+        let mut settings = crate::settings::get_default_settings();
+        settings.set_transcript_delete_days(Some(7));
+        settings.transcript_delete_enforced_since = Some(1_700_000_000);
+        settings.set_transcript_delete_days(None);
+        assert_eq!(settings.transcript_delete_enforced_since, None);
+        let now = 1_800_000_000;
+        assert_eq!(
+            apply_transcript_retention(&store, now, &mut settings).unwrap(),
+            0
+        );
+        settings.set_transcript_delete_days(Some(7));
+        assert_eq!(
+            apply_transcript_retention(&store, now, &mut settings).unwrap(),
+            0
+        );
+        assert_eq!(settings.transcript_delete_enforced_since, Some(now));
+        // FAIL preserves earlier row changes unless the outer transaction rolls back.
+        open_conn(&store)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER fail_second BEFORE DELETE ON meeting_segments
+             WHEN OLD.text != 'Earlier' AND
+                 (SELECT COUNT(*) FROM meeting_segments WHERE meeting_id = OLD.meeting_id) = 1
+             BEGIN SELECT RAISE(FAIL, 'second segment'); END;",
+            )
+            .unwrap();
+        let err =
+            apply_transcript_retention(&store, now + 7 * SECS_PER_DAY, &mut settings).unwrap_err();
+        assert!(err.to_string().contains("second segment"));
+        assert!(store.segments(first).unwrap().is_empty());
+        assert_eq!(store.segments(id).unwrap(), before);
     }
 
     #[test]
