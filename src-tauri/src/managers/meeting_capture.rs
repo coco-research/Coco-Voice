@@ -628,6 +628,19 @@ impl MeetingMic {
         self.fail(&anyhow!("{reason}"));
     }
 
+    /// Like `on_stream_died`, but checks `stream_gen` under the mic gate so an
+    /// error queued from an older generation cannot close or pause a stream
+    /// opened concurrently by `reopen`.
+    fn on_stream_died_gen(&self, expected_gen: u64, reason: &str) -> bool {
+        let _gate = lock_mic_gate();
+        if self.stream_gen.load(Ordering::SeqCst) != expected_gen {
+            return false;
+        }
+        self.close_stream();
+        self.fail(&anyhow!("{reason}"));
+        true
+    }
+
     /// The input rate changed under the recorder (a Bluetooth headset dropping
     /// to 8 or 16 kHz when its mic opens). Rebuild the recorder at the new rate
     /// and record a gap; Others is untouched.
@@ -844,8 +857,7 @@ fn watch_loop(mic: MeetingMic) {
             sig.pending_error.take()
         };
         if let Some((gen, reason)) = pending_err {
-            if gen == mic.stream_gen.load(Ordering::SeqCst) {
-                mic.on_stream_died(&reason);
+            if mic.on_stream_died_gen(gen, &reason) {
                 backoff = init_backoff;
                 next_reopen = Some(Instant::now() + backoff);
             }
@@ -855,22 +867,31 @@ fn watch_loop(mic: MeetingMic) {
         }
 
         if mic.is_paused() {
-            if !mic.write_failed() && next_reopen.is_none_or(|due| Instant::now() >= due) {
-                match mic.reopen() {
-                    Ok(()) => {
-                        backoff = init_backoff;
-                        next_reopen = None;
-                        last_probe = Instant::now();
-                        continue;
+            if !mic.write_failed() {
+                let now = Instant::now();
+                match next_reopen {
+                    None => {
+                        next_reopen = Some(now + backoff);
                     }
-                    Err(_) => {
-                        backoff = backoff.saturating_mul(2).min(max_backoff);
-                        next_reopen = Some(Instant::now() + backoff);
-                    }
+                    Some(due) if now >= due => match mic.reopen() {
+                        Ok(()) => {
+                            let done = Instant::now();
+                            last_probe = done;
+                            backoff = backoff.saturating_mul(2).min(max_backoff);
+                            next_reopen = Some(done + backoff);
+                        }
+                        Err(_) => {
+                            backoff = backoff.saturating_mul(2).min(max_backoff);
+                            next_reopen = Some(Instant::now() + backoff);
+                        }
+                    },
+                    Some(_) => {}
                 }
             }
         } else if last_probe.elapsed() >= poll_interval {
             last_probe = Instant::now();
+            backoff = init_backoff;
+            next_reopen = None;
             let active_mic = mic.mic_name();
             let active_rate = *mic.sample_rate.lock().unwrap_or_else(|e| e.into_inner());
             match mic
@@ -1254,9 +1275,10 @@ mod tests {
         mic.stop();
     }
 
-    struct FakeLiveStream;
+    struct FakeLiveStream(Arc<AtomicUsize>);
     impl LiveMicStream for FakeLiveStream {
         fn close(&mut self) -> Result<()> {
+            self.0.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
     }
@@ -1265,6 +1287,7 @@ mod tests {
 
     struct FakeMicOps {
         opens: AtomicUsize,
+        closes: Arc<AtomicUsize>,
         fail_reopens: AtomicBool,
         state: Mutex<(u32, DeviceProbe, Vec<u32>)>,
         hooks: Mutex<(Option<MicFrameHook>, Option<MicErrorHook>)>,
@@ -1278,6 +1301,7 @@ mod tests {
             };
             Arc::new(Self {
                 opens: AtomicUsize::new(0),
+                closes: Arc::new(AtomicUsize::new(0)),
                 fail_reopens: AtomicBool::new(false),
                 state: Mutex::new((rate, probe, Vec::new())),
                 hooks: Mutex::new((None, None)),
@@ -1331,7 +1355,11 @@ mod tests {
                 fell_back: false,
                 index: None,
             };
-            Ok((Box::new(FakeLiveStream), choice, Some(rate)))
+            Ok((
+                Box::new(FakeLiveStream(Arc::clone(&self.closes))),
+                choice,
+                Some(rate),
+            ))
         }
         fn probe_device(&self, _selected: Option<&str>, _active_mic: Option<&str>) -> DeviceProbe {
             self.state.lock().unwrap().1.clone()
@@ -1476,5 +1504,99 @@ mod tests {
             "stop() hung during retry"
         );
         stopper.join().unwrap();
+    }
+
+    #[test]
+    fn paused_after_successful_reopen_stays_bounded_by_backoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let ops = FakeMicOps::new(48_000);
+        // Short poll_interval (5ms) with 25ms init_backoff and 80ms max_backoff:
+        // if a successful reopen leaves (or immediately returns to) paused state,
+        // the watcher must still wait for backoff instead of spinning with next_reopen = None.
+        let mic = Arc::new(test_mic(dir.path(), ops.clone(), 5, 25, 80));
+        let keep_paused = Arc::new(AtomicBool::new(true));
+        let pauser_flag = Arc::clone(&keep_paused);
+        let pauser_mic = Arc::clone(&mic);
+        let pauser = std::thread::spawn(move || {
+            while pauser_flag.load(Ordering::SeqCst) {
+                {
+                    let mut t = pauser_mic.track.lock().unwrap_or_else(|e| e.into_inner());
+                    if !t.paused {
+                        t.pause();
+                    }
+                }
+                std::thread::yield_now();
+            }
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        keep_paused.store(false, Ordering::SeqCst);
+        pauser.join().unwrap();
+        let reopens = ops.opens.load(Ordering::SeqCst).saturating_sub(1);
+        mic.stop();
+        assert!(
+            (1..=5).contains(&reopens),
+            "reopens over 200ms with 25ms backoff must stay bounded in 1..=5, got {reopens}"
+        );
+    }
+
+    #[test]
+    fn stale_gen_error_after_concurrent_reopen_does_not_close_new_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let ops = FakeMicOps::new(48_000);
+        let mic = test_mic(dir.path(), ops.clone(), 5_000, 25, 80);
+        let stale_err_hook = ops.hooks.lock().unwrap().1.clone().unwrap();
+        assert_eq!(ops.opens.load(Ordering::SeqCst), 1);
+        assert_eq!(ops.closes.load(Ordering::SeqCst), 0);
+
+        // Hold the mic gate while firing gen-1's error so the watcher dequeues
+        // pending_error (gen 1) and blocks waiting for the mic gate.
+        let gate = lock_mic_gate();
+        ops.emit_error(StreamErrorKind::DeviceNotAvailable);
+        assert!(wait_until(|| {
+            mic.watch_sig.lock().unwrap().pending_error.is_none()
+        }));
+        std::thread::sleep(Duration::from_millis(20));
+
+        // While holding the gate (modeling a concurrent reopen winning the gate),
+        // close stream 1 and open stream 2 at a newer generation, then release the gate.
+        mic.close_stream();
+        mic.start_stream().unwrap();
+        assert_eq!(ops.opens.load(Ordering::SeqCst), 2);
+        assert_eq!(ops.closes.load(Ordering::SeqCst), 1);
+        drop(gate);
+
+        // Give the watcher time to acquire the gate and process the stale gen-1 event.
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(
+            ops.closes.load(Ordering::SeqCst),
+            1,
+            "stale gen-1 error must not close the newer stream 2"
+        );
+        assert!(
+            !mic.is_paused() && mic.error().is_none() && mic.gaps().is_empty(),
+            "stale gen-1 error must not pause or open a gap on the newer stream"
+        );
+
+        // Also block a real reopen() in block_open and fire the saved stale gen-1 hook:
+        // neither the in-flight nor newly opened stream 3 may be closed or gapped.
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        *ops.block_open.lock().unwrap() = Some((entered_tx, release_rx));
+        let mic = Arc::new(mic);
+        let reopen_mic = Arc::clone(&mic);
+        let reopener = std::thread::spawn(move || reopen_mic.reopen().unwrap());
+        assert!(entered_rx.recv_timeout(Duration::from_secs(1)).is_ok());
+        stale_err_hook(StreamErrorKind::BackendSpecific);
+        let _ = release_tx.send(());
+        reopener.join().unwrap();
+        std::thread::sleep(Duration::from_millis(40));
+        assert_eq!(ops.opens.load(Ordering::SeqCst), 3);
+        assert_eq!(ops.closes.load(Ordering::SeqCst), 2);
+        assert!(!mic.is_paused() && mic.gaps().is_empty());
+
+        let before = read_back(&mic).len();
+        ops.emit_frames(&tone(0.1));
+        assert!(read_back(&mic).len() > before);
+        mic.stop();
     }
 }

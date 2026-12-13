@@ -576,6 +576,7 @@ pub fn is_no_input_device_error(error_message: &str) -> bool {
 fn handle_cpal_stream_error(err: &cpal::StreamError, error_flag: Option<&AtomicU8>) {
     if let Some(flag) = error_flag {
         // Runs on the cpal audio thread (#220): lock-free, allocation-free bitmask signal only.
+        // Do not format, allocate, lock, or log the raw cpal::StreamError here; the consumer logs it.
         let bit = StreamErrorKind::from_cpal(err) as u8;
         flag.fetch_or(bit, Ordering::Release);
     } else {
