@@ -80,7 +80,7 @@ CMAKE_POLICY_VERSION_MINIMUM=3.5 bun run tauri dev
 - You pick a local model: Whisper, Parakeet, Moonshine, and other architectures, through transcribe-cpp, with older ONNX models through transcribe-rs.
 - transcribe.cpp uses the GPU when one is there: Metal on macOS, Vulkan on Windows x64 and Linux, and the CPU otherwise. A Windows on ARM build of the speech engine is CPU only.
 - You can clean a transcript afterwards through an OpenAI-compatible API, or through Apple Intelligence on Apple Silicon when that provider was compiled in. The 0.9.5 download does not include Apple Intelligence because the provider is a stub.
-- Names and fixes stay local: custom words, whole-word corrections, and a transcript history stored in a database on disk.
+- Names and fixes stay local: custom words, whole-word corrections, and a transcript history stored on disk.
 - The settings window is translated into 22 languages.
 
 ## How it works
