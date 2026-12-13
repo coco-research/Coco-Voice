@@ -15,16 +15,20 @@
 #![cfg(feature = "meetings")]
 
 use anyhow::{anyhow, Result};
+use cpal::traits::{DeviceTrait, HostTrait};
 use log::{info, warn};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
 use crate::audio_toolkit::audio::AppendWav;
-use crate::audio_toolkit::{list_input_devices, AudioRecorder, VadPolicy};
+use crate::audio_toolkit::{
+    get_cpal_host, list_input_devices, AudioRecorder, StreamErrorKind, VadPolicy,
+};
 use crate::settings::get_settings;
 
 /// mic.wav is 16 kHz mono 16-bit, the meeting format. The recorder resamples
@@ -283,6 +287,105 @@ fn resolve_input(selected: Option<&str>) -> (Option<cpal::Device>, MicChoice) {
 
 /* ──────────────────────────────────────────────────────────────── */
 
+type MicFrameHook = Arc<dyn Fn(&[f32]) + Send + Sync>;
+type MicErrorHook = Arc<dyn Fn(StreamErrorKind) + Send + Sync>;
+
+trait LiveMicStream: Send {
+    fn close(&mut self) -> Result<()>;
+}
+
+impl LiveMicStream for AudioRecorder {
+    fn close(&mut self) -> Result<()> {
+        AudioRecorder::close(self).map_err(|e| anyhow!("{e}"))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DeviceProbe {
+    Present { sample_rate: Option<u32> },
+    Missing(String),
+}
+
+type OpenedMic = (Box<dyn LiveMicStream>, MicChoice, Option<u32>);
+
+trait MicStreamOps: Send + Sync {
+    fn open_stream(
+        &self,
+        selected: Option<&str>,
+        on_frame: MicFrameHook,
+        on_error: MicErrorHook,
+    ) -> Result<OpenedMic>;
+    fn probe_device(&self, selected: Option<&str>, active_mic: Option<&str>) -> DeviceProbe;
+}
+
+struct CpalMicOps;
+
+impl MicStreamOps for CpalMicOps {
+    fn open_stream(
+        &self,
+        selected: Option<&str>,
+        on_frame: MicFrameHook,
+        on_error: MicErrorHook,
+    ) -> Result<OpenedMic> {
+        let (device, choice) = resolve_input(selected);
+        let mut recorder = AudioRecorder::new()
+            .map_err(|e| anyhow!("Failed to create the meeting recorder: {e}"))?
+            .with_audio_callback(move |frame: &[f32]| on_frame(frame))
+            .with_stream_error_callback(move |kind| on_error(kind));
+        recorder
+            .open(device)
+            .map_err(|e| anyhow!("Failed to open the meeting microphone: {e}"))?;
+        recorder
+            .start(VadPolicy::Disabled)
+            .map_err(|e| anyhow!("Failed to start the meeting microphone: {e}"))?;
+        let rate = recorder.sample_rate();
+        Ok((Box::new(recorder), choice, rate))
+    }
+
+    fn probe_device(&self, selected: Option<&str>, active_mic: Option<&str>) -> DeviceProbe {
+        let rate = |d: &cpal::Device| d.default_input_config().ok().map(|c| c.sample_rate().0);
+        let Ok(devices) = list_input_devices() else {
+            return match get_cpal_host().default_input_device() {
+                Some(d) => DeviceProbe::Present {
+                    sample_rate: rate(&d),
+                },
+                None => DeviceProbe::Missing("no input device available".into()),
+            };
+        };
+        if let Some(wanted) = selected.filter(|w| active_mic == Some(*w)) {
+            return match devices.iter().find(|d| d.name == wanted) {
+                Some(d) => DeviceProbe::Present {
+                    sample_rate: rate(&d.device),
+                },
+                None => DeviceProbe::Missing(format!("microphone '{wanted}' disconnected")),
+            };
+        }
+        match devices.iter().find(|d| d.is_default) {
+            Some(d) if active_mic.is_some_and(|a| a != d.name) => {
+                DeviceProbe::Missing(format!("default input device changed to '{}'", d.name))
+            }
+            Some(d) => DeviceProbe::Present {
+                sample_rate: rate(&d.device),
+            },
+            None => DeviceProbe::Missing("no input device available".into()),
+        }
+    }
+}
+
+/// (poll_interval, initial_backoff, max_backoff) for the non-realtime watcher.
+type WatchTimings = (Duration, Duration, Duration);
+const DEFAULT_WATCH: WatchTimings = (
+    Duration::from_secs(2),
+    Duration::from_millis(250),
+    Duration::from_secs(5),
+);
+
+struct WatchSignal {
+    stopped: bool,
+    pending_error: Option<(u64, String)>,
+    wake_seq: u64,
+}
+
 // The meeting controller (PR6) constructs this; until then only tests use it.
 #[allow(dead_code)]
 pub struct MeetingMic {
@@ -294,17 +397,25 @@ pub struct MeetingMic {
     /// `None` while paused. Rebuilt, never reused: the recorder caches its
     /// stream config by device name, so reusing it after a rate change would
     /// hand back the old rate.
-    recorder: Mutex<Option<AudioRecorder>>,
+    recorder: Arc<Mutex<Option<Box<dyn LiveMicStream>>>>,
     /// Why the Me track is paused, for the meeting screen. Shared with the
     /// audio callback, which sets it on the first write error.
     error: Arc<Mutex<Option<String>>>,
     held: AtomicBool,
     /// The input actually opened. Set when the stream starts.
-    mic_name: Mutex<Option<String>>,
-    fell_back: AtomicBool,
+    mic_name: Arc<Mutex<Option<String>>>,
+    sample_rate: Arc<Mutex<Option<u32>>>,
+    fell_back: Arc<AtomicBool>,
     write_failed: Arc<AtomicBool>,
     user_paused: Arc<RwLock<bool>>,
     on_samples: Arc<Mutex<Option<Arc<dyn Fn(&[f32]) + Send + Sync>>>>,
+    ops: Arc<dyn MicStreamOps>,
+    watch_cfg: WatchTimings,
+    watch_sig: Arc<Mutex<WatchSignal>>,
+    watch_cvar: Arc<Condvar>,
+    stream_gen: Arc<AtomicU64>,
+    watcher: Mutex<Option<JoinHandle<()>>>,
+    is_watcher_handle: bool,
 }
 
 #[allow(dead_code)]
@@ -339,20 +450,81 @@ impl MeetingMic {
         device_name: Option<String>,
         started: Instant,
     ) -> Result<Self> {
+        Self::from_wav_with_ops(
+            path,
+            device_name,
+            started,
+            Arc::new(CpalMicOps),
+            DEFAULT_WATCH,
+        )
+    }
+
+    fn from_wav_with_ops(
+        path: PathBuf,
+        device_name: Option<String>,
+        started: Instant,
+        ops: Arc<dyn MicStreamOps>,
+        watch_cfg: WatchTimings,
+    ) -> Result<Self> {
         let wav = AppendWav::create(&path)?;
         Ok(Self {
             path,
             device_name,
             track: Arc::new(Mutex::new(MicTrack::started_at(wav, started))),
-            recorder: Mutex::new(None),
+            recorder: Arc::new(Mutex::new(None)),
             error: Arc::new(Mutex::new(None)),
             held: AtomicBool::new(false),
-            mic_name: Mutex::new(None),
-            fell_back: AtomicBool::new(false),
+            mic_name: Arc::new(Mutex::new(None)),
+            sample_rate: Arc::new(Mutex::new(None)),
+            fell_back: Arc::new(AtomicBool::new(false)),
             write_failed: Arc::new(AtomicBool::new(false)),
             user_paused: Arc::new(RwLock::new(false)),
             on_samples: Arc::new(Mutex::new(None)),
+            ops,
+            watch_cfg,
+            watch_sig: Arc::new(Mutex::new(WatchSignal {
+                stopped: false,
+                pending_error: None,
+                wake_seq: 0,
+            })),
+            watch_cvar: Arc::new(Condvar::new()),
+            stream_gen: Arc::new(AtomicU64::new(0)),
+            watcher: Mutex::new(None),
+            is_watcher_handle: false,
         })
+    }
+
+    /// Lightweight clone sharing all live state (but not `held` / `watcher`)
+    /// for the non-realtime recovery thread.
+    fn watch_handle(&self) -> Self {
+        Self {
+            path: self.path.clone(),
+            device_name: self.device_name.clone(),
+            track: Arc::clone(&self.track),
+            recorder: Arc::clone(&self.recorder),
+            error: Arc::clone(&self.error),
+            held: AtomicBool::new(false),
+            mic_name: Arc::clone(&self.mic_name),
+            sample_rate: Arc::clone(&self.sample_rate),
+            fell_back: Arc::clone(&self.fell_back),
+            write_failed: Arc::clone(&self.write_failed),
+            user_paused: Arc::clone(&self.user_paused),
+            on_samples: Arc::clone(&self.on_samples),
+            ops: Arc::clone(&self.ops),
+            watch_cfg: self.watch_cfg,
+            watch_sig: Arc::clone(&self.watch_sig),
+            watch_cvar: Arc::clone(&self.watch_cvar),
+            stream_gen: Arc::clone(&self.stream_gen),
+            watcher: Mutex::new(None),
+            is_watcher_handle: true,
+        }
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.watch_sig
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stopped
     }
 
     /// Samples that were written to mic.wav. The meeting session feeds its chunker.
@@ -366,11 +538,23 @@ impl MeetingMic {
     /// Hold the microphone and start the stream under the mic gate. A device
     /// that refuses pauses the track; it does not fail the rest of the meeting.
     pub(crate) fn arm(&self) {
-        let _gate = lock_mic_gate();
-        self.hold_microphone();
-        if let Err(e) = self.start_stream() {
-            self.fail(&e);
+        {
+            let _gate = lock_mic_gate();
+            self.hold_microphone();
+            if let Err(e) = self.start_stream() {
+                self.fail(&e);
+            }
         }
+        self.start_watcher();
+    }
+
+    fn start_watcher(&self) {
+        let mut slot = self.watcher.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_some() || self.is_stopped() {
+            return;
+        }
+        let mic = self.watch_handle();
+        *slot = Some(thread::spawn(move || watch_loop(mic)));
     }
 
     pub fn mic_name(&self) -> Option<String> {
@@ -437,7 +621,10 @@ impl MeetingMic {
     /// switch the recorder did not survive. Pause, keep the gap, let go of the
     /// recorder. Others keeps running; `reopen` brings Me back.
     pub fn on_stream_died(&self, reason: &str) {
-        self.close_stream();
+        {
+            let _gate = lock_mic_gate();
+            self.close_stream();
+        }
         self.fail(&anyhow!("{reason}"));
     }
 
@@ -455,9 +642,17 @@ impl MeetingMic {
     pub fn reopen(&self) -> Result<()> {
         let restarted = {
             let _gate = lock_mic_gate();
+            if self.is_stopped() {
+                return Err(anyhow!("meeting mic stopped"));
+            }
             self.close_stream();
             self.start_stream()
         };
+        if self.is_stopped() {
+            let _gate = lock_mic_gate();
+            self.close_stream();
+            return Err(anyhow!("meeting mic stopped"));
+        }
         match restarted {
             Ok(()) => {
                 *self.error.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -483,6 +678,24 @@ impl MeetingMic {
     /// Stop the recorder and let go of the microphone. The file stays; the last
     /// one-second flush is the durable point.
     pub fn stop(&self) {
+        // Wake and join the watcher BEFORE taking the mic gate so an in-flight
+        // reopen attempt cannot deadlock with stop().
+        {
+            let mut sig = self.watch_sig.lock().unwrap_or_else(|e| e.into_inner());
+            sig.stopped = true;
+            sig.wake_seq = sig.wake_seq.wrapping_add(1);
+            self.watch_cvar.notify_all();
+        }
+        // Drop the watcher-slot lock before joining so a concurrent arm/stop
+        // never blocks on the slot lock while the watcher unwinds.
+        let handle = self
+            .watcher
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(handle) = handle {
+            let _ = handle.join();
+        }
         // Close first, then release: the reverse order would advertise the
         // device as free while the old stream still holds it. Both under the
         // gate so a device change cannot land in between.
@@ -512,17 +725,29 @@ impl MeetingMic {
     /// `lock_mic_gate()`. A fresh recorder every time: its config cache is
     /// keyed by device name, so a Bluetooth rate change must not reuse the old one.
     fn start_stream(&self) -> Result<()> {
-        let (device, choice) = resolve_input(self.device_name.as_deref());
-        *self.mic_name.lock().unwrap_or_else(|err| err.into_inner()) = choice.name;
-        self.fell_back.store(choice.fell_back, Ordering::Relaxed);
         let track = Arc::clone(&self.track);
         let error = Arc::clone(&self.error);
         let failed = Arc::clone(&self.write_failed);
         let user_paused = Arc::clone(&self.user_paused);
         let on_samples = Arc::clone(&self.on_samples);
-        let mut recorder = AudioRecorder::new()
-            .map_err(|e| anyhow!("Failed to create the meeting recorder: {e}"))?
-            .with_audio_callback(move |frame: &[f32]| {
+        let gen = self.stream_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let stream_gen = Arc::clone(&self.stream_gen);
+        let watch_sig = Arc::clone(&self.watch_sig);
+        let watch_cvar = Arc::clone(&self.watch_cvar);
+        let on_error: MicErrorHook = Arc::new(move |kind: StreamErrorKind| {
+            if stream_gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            let mut sig = watch_sig.lock().unwrap_or_else(|e| e.into_inner());
+            if !sig.stopped && sig.pending_error.is_none() {
+                sig.pending_error = Some((gen, kind.reason().to_string()));
+                sig.wake_seq = sig.wake_seq.wrapping_add(1);
+                watch_cvar.notify_all();
+            }
+        });
+        let (stream, choice, rate) = self.ops.open_stream(
+            self.device_name.as_deref(),
+            Arc::new(move |frame: &[f32]| {
                 let paused = user_paused.read().unwrap_or_else(|p| p.into_inner());
                 if *paused {
                     return;
@@ -547,16 +772,13 @@ impl MeetingMic {
                     }
                     FrameOutcome::Paused => {}
                 }
-            });
-        recorder
-            .open(device)
-            .map_err(|e| anyhow!("Failed to open the meeting microphone: {e}"))?;
-        // VAD disabled: every frame is kept, so silence stays in the file and
-        // the Me track keeps the meeting clock.
-        recorder
-            .start(VadPolicy::Disabled)
-            .map_err(|e| anyhow!("Failed to start the meeting microphone: {e}"))?;
-        *self.recorder.lock().unwrap_or_else(|p| p.into_inner()) = Some(recorder);
+            }),
+            on_error,
+        )?;
+        *self.mic_name.lock().unwrap_or_else(|err| err.into_inner()) = choice.name;
+        *self.sample_rate.lock().unwrap_or_else(|e| e.into_inner()) = rate;
+        self.fell_back.store(choice.fell_back, Ordering::Relaxed);
+        *self.recorder.lock().unwrap_or_else(|p| p.into_inner()) = Some(stream);
         Ok(())
     }
 
@@ -569,6 +791,7 @@ impl MeetingMic {
     }
 
     fn close_stream(&self) {
+        self.stream_gen.fetch_add(1, Ordering::SeqCst);
         if let Some(mut recorder) = self
             .recorder
             .lock()
@@ -600,7 +823,107 @@ impl Drop for MeetingMic {
     /// A meeting that never calls `stop` must not leave the microphone flagged
     /// as held, or no device change would ever be allowed again.
     fn drop(&mut self) {
-        self.stop();
+        if !self.is_watcher_handle {
+            self.stop();
+        }
+    }
+}
+
+fn watch_loop(mic: MeetingMic) {
+    let (poll_interval, init_backoff, max_backoff) = mic.watch_cfg;
+    let mut backoff = init_backoff;
+    let mut next_reopen = mic.is_paused().then(|| Instant::now() + backoff);
+    let mut last_probe = Instant::now();
+
+    loop {
+        let pending_err = {
+            let mut sig = mic.watch_sig.lock().unwrap_or_else(|e| e.into_inner());
+            if sig.stopped {
+                return;
+            }
+            sig.pending_error.take()
+        };
+        if let Some((gen, reason)) = pending_err {
+            if gen == mic.stream_gen.load(Ordering::SeqCst) {
+                mic.on_stream_died(&reason);
+                backoff = init_backoff;
+                next_reopen = Some(Instant::now() + backoff);
+            }
+        }
+        if mic.is_stopped() {
+            return;
+        }
+
+        if mic.is_paused() {
+            if !mic.write_failed() && next_reopen.is_none_or(|due| Instant::now() >= due) {
+                match mic.reopen() {
+                    Ok(()) => {
+                        backoff = init_backoff;
+                        next_reopen = None;
+                        last_probe = Instant::now();
+                        continue;
+                    }
+                    Err(_) => {
+                        backoff = backoff.saturating_mul(2).min(max_backoff);
+                        next_reopen = Some(Instant::now() + backoff);
+                    }
+                }
+            }
+        } else if last_probe.elapsed() >= poll_interval {
+            last_probe = Instant::now();
+            let active_mic = mic.mic_name();
+            let active_rate = *mic.sample_rate.lock().unwrap_or_else(|e| e.into_inner());
+            match mic
+                .ops
+                .probe_device(mic.device_name.as_deref(), active_mic.as_deref())
+            {
+                DeviceProbe::Missing(reason) => {
+                    mic.on_stream_died(&reason);
+                    backoff = init_backoff;
+                    next_reopen = Some(Instant::now() + backoff);
+                }
+                DeviceProbe::Present {
+                    sample_rate: Some(r),
+                } if active_rate.is_some_and(|o| o != r) => {
+                    backoff = init_backoff;
+                    next_reopen = mic
+                        .on_input_rate_changed(r)
+                        .is_err()
+                        .then(|| Instant::now() + backoff);
+                    last_probe = Instant::now();
+                }
+                DeviceProbe::Present { .. } => {}
+            }
+        }
+
+        let wait = if mic.is_paused() {
+            if mic.write_failed() {
+                poll_interval
+            } else {
+                next_reopen.map_or(backoff, |t| t.saturating_duration_since(Instant::now()))
+            }
+        } else {
+            poll_interval.saturating_sub(last_probe.elapsed())
+        };
+        let sig = mic.watch_sig.lock().unwrap_or_else(|e| e.into_inner());
+        if sig.stopped {
+            return;
+        }
+        if sig.pending_error.is_some() {
+            continue;
+        }
+        if !wait.is_zero() {
+            let seq = sig.wake_seq;
+            let (guard, _) = mic
+                .watch_cvar
+                .wait_timeout_while(sig, wait, |s| {
+                    !s.stopped && s.pending_error.is_none() && s.wake_seq == seq
+                })
+                .unwrap_or_else(|e| e.into_inner());
+            if guard.stopped {
+                return;
+            }
+        }
     }
 }
 
@@ -929,5 +1252,229 @@ mod tests {
         mic.push(&samples).unwrap();
         assert_eq!(read_back(&mic).len(), samples_after_push);
         mic.stop();
+    }
+
+    struct FakeLiveStream;
+    impl LiveMicStream for FakeLiveStream {
+        fn close(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    type BlockGate = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+
+    struct FakeMicOps {
+        opens: AtomicUsize,
+        fail_reopens: AtomicBool,
+        state: Mutex<(u32, DeviceProbe, Vec<u32>)>,
+        hooks: Mutex<(Option<MicFrameHook>, Option<MicErrorHook>)>,
+        block_open: Mutex<Option<BlockGate>>,
+    }
+
+    impl FakeMicOps {
+        fn new(rate: u32) -> Arc<Self> {
+            let probe = DeviceProbe::Present {
+                sample_rate: Some(rate),
+            };
+            Arc::new(Self {
+                opens: AtomicUsize::new(0),
+                fail_reopens: AtomicBool::new(false),
+                state: Mutex::new((rate, probe, Vec::new())),
+                hooks: Mutex::new((None, None)),
+                block_open: Mutex::new(None),
+            })
+        }
+        fn set_rate(&self, rate: u32) {
+            let mut s = self.state.lock().unwrap();
+            s.0 = rate;
+            s.1 = DeviceProbe::Present {
+                sample_rate: Some(rate),
+            };
+        }
+        fn emit_error(&self, kind: StreamErrorKind) {
+            if let Some(cb) = self.hooks.lock().unwrap().1.clone() {
+                cb(kind);
+            }
+        }
+        fn emit_frames(&self, samples: &[f32]) {
+            if let Some(cb) = self.hooks.lock().unwrap().0.clone() {
+                samples.chunks(480).for_each(|f| cb(f));
+            }
+        }
+    }
+
+    impl MicStreamOps for FakeMicOps {
+        fn open_stream(
+            &self,
+            _selected: Option<&str>,
+            on_frame: MicFrameHook,
+            on_error: MicErrorHook,
+        ) -> Result<OpenedMic> {
+            if self.opens.fetch_add(1, Ordering::SeqCst) > 0 {
+                if let Some((entered, release)) = self.block_open.lock().unwrap().take() {
+                    let _ = entered.send(());
+                    let _ = release.recv_timeout(Duration::from_secs(2));
+                }
+                if self.fail_reopens.load(Ordering::SeqCst) {
+                    return Err(anyhow!("no input device found"));
+                }
+            }
+            let rate = {
+                let mut s = self.state.lock().unwrap();
+                let r = s.0;
+                s.2.push(r);
+                r
+            };
+            *self.hooks.lock().unwrap() = (Some(on_frame), Some(on_error));
+            let choice = MicChoice {
+                name: Some("Headset".into()),
+                fell_back: false,
+                index: None,
+            };
+            Ok((Box::new(FakeLiveStream), choice, Some(rate)))
+        }
+        fn probe_device(&self, _selected: Option<&str>, _active_mic: Option<&str>) -> DeviceProbe {
+            self.state.lock().unwrap().1.clone()
+        }
+    }
+
+    fn wait_until(mut pred: impl FnMut() -> bool) -> bool {
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(1) {
+            if pred() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        pred()
+    }
+
+    fn test_mic(dir: &Path, ops: Arc<FakeMicOps>, poll: u64, init: u64, max: u64) -> MeetingMic {
+        let cfg = (
+            Duration::from_millis(poll),
+            Duration::from_millis(init),
+            Duration::from_millis(max),
+        );
+        let mic =
+            MeetingMic::from_wav_with_ops(dir.join("mic.wav"), None, Instant::now(), ops, cfg)
+                .unwrap();
+        mic.arm();
+        mic
+    }
+
+    #[test]
+    fn stream_error_pauses_me_with_reason_and_opens_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        let ops = FakeMicOps::new(48_000);
+        ops.fail_reopens.store(true, Ordering::SeqCst);
+        let mic = test_mic(dir.path(), ops.clone(), 5_000, 200, 400);
+        ops.emit_frames(&tone(0.1));
+        assert!(!read_back(&mic).is_empty());
+        ops.emit_error(StreamErrorKind::DeviceNotAvailable);
+        assert!(wait_until(|| mic.is_paused()));
+        assert!(mic
+            .error()
+            .unwrap_or_default()
+            .contains("device no longer available"));
+        let gaps = mic.gaps();
+        assert_eq!(gaps.len(), 1);
+        assert_eq!(gaps[0].start_ms, gaps[0].end_ms);
+        mic.stop();
+    }
+
+    #[test]
+    fn reopen_after_stream_error_closes_gap_and_resumes_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let ops = FakeMicOps::new(48_000);
+        let mic = test_mic(dir.path(), ops.clone(), 5_000, 20, 80);
+        ops.emit_frames(&tone(0.1));
+        ops.emit_error(StreamErrorKind::DeviceNotAvailable);
+        assert!(wait_until(
+            || ops.opens.load(Ordering::SeqCst) >= 2 && !mic.is_paused()
+        ));
+        assert!(mic.error().is_none());
+        let gaps = mic.gaps();
+        assert_eq!(gaps.len(), 1);
+        assert!(gaps[0].end_ms > gaps[0].start_ms, "reopen must close gap");
+        let before = read_back(&mic).len();
+        let second = tone(0.1);
+        ops.emit_frames(&second);
+        assert_eq!(read_back(&mic).len(), before + second.len());
+        mic.stop();
+    }
+
+    #[test]
+    fn detected_rate_change_reopens_at_new_rate_with_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        let ops = FakeMicOps::new(48_000);
+        let mic = test_mic(dir.path(), ops.clone(), 20, 20, 80);
+        ops.set_rate(16_000);
+        assert!(wait_until(|| {
+            ops.state.lock().unwrap().2.as_slice() == [48_000, 16_000] && !mic.is_paused()
+        }));
+        assert_eq!(mic.gaps().len(), 1);
+        mic.stop();
+    }
+
+    #[test]
+    fn others_track_keeps_writing_through_me_error_rate_change_and_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let others_path = dir.path().join("system.wav");
+        let mut others = AppendWav::create(&others_path).unwrap();
+        let ops = FakeMicOps::new(48_000);
+        let mic = test_mic(dir.path(), ops.clone(), 20, 20, 80);
+        let chunk = vec![1_000_i16; 480];
+        let mut written = 0usize;
+        ops.emit_error(StreamErrorKind::BackendSpecific);
+        assert!(wait_until(|| {
+            others.append(&chunk).unwrap();
+            written += chunk.len();
+            ops.opens.load(Ordering::SeqCst) >= 2 && !mic.is_paused()
+        }));
+        ops.set_rate(16_000);
+        assert!(wait_until(|| {
+            others.append(&chunk).unwrap();
+            written += chunk.len();
+            ops.opens.load(Ordering::SeqCst) >= 3 && !mic.is_paused()
+        }));
+        others.flush().unwrap();
+        assert_eq!(read_wav_samples(&others_path).unwrap().len(), written);
+        assert_eq!(mic.gaps().len(), 2);
+        mic.stop();
+    }
+
+    #[test]
+    fn failing_reopen_keeps_me_paused_with_bounded_backoff_and_stop_returns() {
+        let dir = tempfile::tempdir().unwrap();
+        let ops = FakeMicOps::new(48_000);
+        ops.fail_reopens.store(true, Ordering::SeqCst);
+        let mic = Arc::new(test_mic(dir.path(), ops.clone(), 5_000, 25, 80));
+        ops.emit_error(StreamErrorKind::DeviceNotAvailable);
+        assert!(wait_until(|| ops.opens.load(Ordering::SeqCst) >= 2));
+        std::thread::sleep(Duration::from_millis(120));
+        let retries = ops.opens.load(Ordering::SeqCst) - 1;
+        assert!(
+            (1..=5).contains(&retries),
+            "retries must be bounded, got {retries}"
+        );
+        assert!(mic.is_paused() && mic.error().is_some() && mic.gaps().len() == 1);
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        *ops.block_open.lock().unwrap() = Some((entered_tx, release_rx));
+        assert!(entered_rx.recv_timeout(Duration::from_secs(1)).is_ok());
+        let (stopped_tx, stopped_rx) = std::sync::mpsc::channel();
+        let stop_mic = Arc::clone(&mic);
+        let stopper = std::thread::spawn(move || {
+            stop_mic.stop();
+            let _ = stopped_tx.send(());
+        });
+        std::thread::sleep(Duration::from_millis(15));
+        let _ = release_tx.send(());
+        assert!(
+            stopped_rx.recv_timeout(Duration::from_secs(1)).is_ok(),
+            "stop() hung during retry"
+        );
+        stopper.join().unwrap();
     }
 }
