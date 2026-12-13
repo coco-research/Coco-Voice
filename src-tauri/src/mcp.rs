@@ -4,7 +4,7 @@
 // ponytail: ceiling = line-delimited stdio JSON-RPC (<=64 KiB); upgrade path = Content-Length framing when a client exceeds 64 KiB.
 use crate::agent_ask::{AgentAskQueue, AgentsCanAskPolicy};
 use crate::agent_ask_bridge::{
-    self, sanitize_agent_name, sanitize_and_truncate_question, send_question_over_socket,
+    sanitize_agent_name, sanitize_and_truncate_question, send_question_over_socket,
 };
 use crate::mcp_store::*;
 use serde_json::{json, Value};
@@ -122,25 +122,6 @@ pub fn resolve_data_dir(override_dir: Option<&Path>) -> Option<PathBuf> {
 pub const MEETINGS_NOT_IN_BUILD_MSG: &str = "Meetings aren't in this build.";
 pub const AGENT_ACCESS_WHERE: &str = "Meetings → Agent access";
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum SwitchRefusal {
-    AgentAccess,
-    LiveAccess,
-    PastAccess,
-    TodosAccess,
-    AgentsCanAsk,
-}
-
-pub(crate) const fn switch_refusal(which: SwitchRefusal) -> &'static str {
-    match which {
-        SwitchRefusal::AgentAccess => "refused: agent_access_disabled",
-        SwitchRefusal::LiveAccess => "refused: live_access_disabled",
-        SwitchRefusal::PastAccess => "refused: past_access_disabled",
-        SwitchRefusal::TodosAccess => "refused: todos_access_disabled",
-        SwitchRefusal::AgentsCanAsk => "refused: agents_can_ask_disabled",
-    }
-}
-
 pub fn default_cli_tool_set() -> McpToolSet {
     #[cfg(feature = "meetings")]
     {
@@ -198,7 +179,7 @@ pub fn serve_stdio_with_tool_set<R: BufRead, W: Write>(
 }
 
 #[cfg(test)]
-pub(crate) fn serve_stdio_with_voice<R: BufRead, W: Write, F, E>(
+pub(crate) fn serve_stdio_with_voice<R: BufRead, W: Write, F>(
     r: R,
     w: &mut W,
     dir: &Path,
@@ -206,13 +187,12 @@ pub(crate) fn serve_stdio_with_voice<R: BufRead, W: Write, F, E>(
     voice_fn: F,
 ) -> io::Result<()>
 where
-    E: AsRef<str>,
-    F: FnMut(&str, &str) -> Result<String, E>,
+    F: FnMut(&str, &str) -> Result<String, Refusal>,
 {
     serve_stdio_core(r, w, dir, tool_set, voice_fn)
 }
 
-fn serve_stdio_core<R: BufRead, W: Write, F, E>(
+fn serve_stdio_core<R: BufRead, W: Write, F>(
     mut r: R,
     w: &mut W,
     dir: &Path,
@@ -220,8 +200,7 @@ fn serve_stdio_core<R: BufRead, W: Write, F, E>(
     mut voice_fn: F,
 ) -> io::Result<()>
 where
-    E: AsRef<str>,
-    F: FnMut(&str, &str) -> Result<String, E>,
+    F: FnMut(&str, &str) -> Result<String, Refusal>,
 {
     let (mut client, mut queue, mut buf) = (
         String::from("Local Agent"),
@@ -301,7 +280,7 @@ pub fn handle_json_line(
     )
 }
 
-pub(crate) fn handle_json_line_with_voice<F, E>(
+pub(crate) fn handle_json_line_with_voice<F>(
     line: &str,
     data_dir: &Path,
     client: &mut String,
@@ -310,8 +289,7 @@ pub(crate) fn handle_json_line_with_voice<F, E>(
     voice_fn: &mut F,
 ) -> Option<String>
 where
-    E: AsRef<str>,
-    F: FnMut(&str, &str) -> Result<String, E>,
+    F: FnMut(&str, &str) -> Result<String, Refusal>,
 {
     let Ok(req) = serde_json::from_str::<Value>(line) else {
         return Some(rpc_err(Value::Null, -32700, "parse_error").to_string());
@@ -461,7 +439,7 @@ fn tool_specs_for(tool_set: McpToolSet) -> Vec<Value> {
     }
 }
 
-pub(crate) fn run_ask_user_tool<F, E>(
+pub(crate) fn run_ask_user_tool<F>(
     data_dir: &Path,
     client: &str,
     queue: &mut AgentAskQueue,
@@ -469,23 +447,22 @@ pub(crate) fn run_ask_user_tool<F, E>(
     voice_fn: &mut F,
 ) -> Value
 where
-    E: AsRef<str>,
-    F: FnMut(&str, &str) -> Result<String, E>,
+    F: FnMut(&str, &str) -> Result<String, Refusal>,
 {
     if !read_agents_can_ask_disk_override(data_dir).unwrap_or(false) {
-        return tool_err(switch_refusal(SwitchRefusal::AgentsCanAsk));
+        return tool_err(Refusal::AgentsCanAskDisabled);
     }
     queue.shortcut_hint = AgentsCanAskPolicy::load(data_dir).shortcut_hint;
     let agent = sanitize_agent_name(client);
     let clean_q =
         sanitize_and_truncate_question(args.get("question").and_then(Value::as_str).unwrap_or(""));
     if clean_q.is_empty() {
-        return tool_err("refused: empty_question");
+        return tool_err(Refusal::EmptyQuestion);
     }
     // Record audit row fail-closed before queueing or awaiting a spoken reply.
     if let Err(err) = record_read_with_kind(data_dir, &agent, "ask_user", "", Some("ask_user")) {
         log::warn!("mcp: failed to record audit entry for 'ask_user': {err}");
-        return tool_err("refused: audit_log_failed");
+        return tool_err(Refusal::AuditLogFailed);
     }
     if let Some(err_code) = queue.enqueue(&agent, &clean_q).err() {
         return tool_err(err_code);
@@ -493,9 +470,9 @@ where
     let asking_pill = queue.pill_state();
     let spoken = match voice_fn(&agent, &clean_q) {
         Ok(ans) => ans,
-        Err(diagnostic) => {
+        Err(refusal) => {
             let _ = queue.pending.pop_front();
-            return bridge_tool_err(diagnostic.as_ref());
+            return tool_err(refusal);
         }
     };
     match queue.answer_current(&spoken) {
@@ -510,7 +487,7 @@ where
     }
 }
 
-fn call_tool<F, E>(
+fn call_tool<F>(
     data_dir: &Path,
     client: &str,
     queue: &mut AgentAskQueue,
@@ -520,11 +497,10 @@ fn call_tool<F, E>(
     voice_fn: &mut F,
 ) -> Value
 where
-    E: AsRef<str>,
-    F: FnMut(&str, &str) -> Result<String, E>,
+    F: FnMut(&str, &str) -> Result<String, Refusal>,
 {
     if matches!(name, "dictation_history" | "custom_words") {
-        return tool_err("refused: not offered");
+        return tool_err(Refusal::NotOffered);
     }
     if tool_set == McpToolSet::AskUserOnly && name != "ask_user" {
         let audit_tool = match name {
@@ -546,14 +522,14 @@ where
             Some("refused"),
         ) {
             log::warn!("mcp: failed to record refusal audit entry for '{audit_tool}': {err}");
-            return tool_err("refused: audit_log_failed");
+            return tool_err(Refusal::AuditLogFailed);
         }
-        return tool_err("refused: unknown_tool");
+        return tool_err(Refusal::UnknownTool);
     }
     if name == "ask_user" {
         // ask_user is gated solely by agents_can_ask_enabled, independent of agent_access_enabled.
         if !read_agents_can_ask_disk_override(data_dir).unwrap_or(false) {
-            return tool_err(switch_refusal(SwitchRefusal::AgentsCanAsk));
+            return tool_err(Refusal::AgentsCanAskDisabled);
         }
         return run_ask_user_tool(data_dir, client, queue, args, voice_fn);
     }
@@ -561,34 +537,35 @@ where
         let payload = read_agent_access_status(data_dir);
         if let Err(err) = record_read_with_kind(data_dir, client, name, "", Some("status")) {
             log::warn!("mcp: failed to record audit entry for '{name}': {err}");
-            return tool_err("refused: audit_log_failed");
+            return tool_err(Refusal::AuditLogFailed);
         }
         let text = serialize_bounded_payload(payload);
         return json!({ "content": [{ "type": "text", "text": text }], "isError": false });
     }
     let policy = AgentAccessPolicy::load(data_dir);
     if !policy.enabled {
-        return tool_err(switch_refusal(SwitchRefusal::AgentAccess));
+        return tool_err(Refusal::AgentAccessDisabled);
     }
     let int_arg = |k: &str| args.get(k).and_then(Value::as_i64);
     let str_arg = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
-    let res: Result<(String, &'static str, Value), &'static str> = match name {
-        "live_meeting_transcript" if !policy.live => Err(switch_refusal(SwitchRefusal::LiveAccess)),
+    let res: Result<(String, &'static str, Value), Refusal> = match name {
+        "live_meeting_transcript" if !policy.live => Err(Refusal::LiveAccessDisabled),
         "live_meeting_transcript" => {
             read_live_meeting(data_dir, int_arg("after_segment_id").unwrap_or(0))
+                .map_err(store_refusal)
                 .map(|(target, payload)| (target, "live", payload))
         }
         "list_meetings" | "get_meeting" | "get_meeting_markdown" | "ask_meetings"
             if !policy.past =>
         {
-            Err(switch_refusal(SwitchRefusal::PastAccess))
+            Err(Refusal::PastAccessDisabled)
         }
-        "list_meetings" => {
-            read_list_meetings(data_dir, args).map(|(target, payload)| (target, "list", payload))
-        }
+        "list_meetings" => read_list_meetings(data_dir, args)
+            .map_err(store_refusal)
+            .map(|(target, payload)| (target, "list", payload)),
         "get_meeting" => int_arg("meeting_id")
-            .ok_or("refused: invalid_meeting_id")
-            .and_then(|id| read_past_meeting(data_dir, id))
+            .ok_or(Refusal::InvalidMeetingId)
+            .and_then(|id| read_past_meeting(data_dir, id).map_err(store_refusal))
             .map(|(target, payload)| {
                 let has_notes = payload["notes"].as_array().is_some_and(|a| !a.is_empty())
                     || payload["notepad"].as_array().is_some_and(|a| !a.is_empty());
@@ -599,32 +576,35 @@ where
             let cursor = match args.get("cursor") {
                 None | Some(Value::Null) => Ok(None),
                 Some(Value::String(s)) => Ok(Some(s.as_str())),
-                Some(_) => Err("refused: invalid_cursor"),
+                Some(_) => Err(Refusal::InvalidCursor),
             };
             int_arg("meeting_id")
-                .ok_or("refused: invalid_meeting_id")
+                .ok_or(Refusal::InvalidMeetingId)
                 .and_then(|id| {
                     cursor.and_then(|c| {
                         read_past_meeting_markdown(data_dir, id, c)
+                            .map_err(store_refusal)
                             .map(|(target, payload)| (target, "notes", payload))
                     })
                 })
         }
         "ask_meetings" => read_ask_meetings(data_dir, str_arg("question"), policy.live)
+            .map_err(store_refusal)
             .map(|(target, payload)| (target, "ask_meetings", payload)),
-        "list_todos" | "list_meeting_actions" if !policy.todos => {
-            Err(switch_refusal(SwitchRefusal::TodosAccess))
-        }
-        "list_todos" => read_todos(data_dir).map(|(target, payload)| (target, "todos", payload)),
+        "list_todos" | "list_meeting_actions" if !policy.todos => Err(Refusal::TodosAccessDisabled),
+        "list_todos" => read_todos(data_dir)
+            .map_err(store_refusal)
+            .map(|(target, payload)| (target, "todos", payload)),
         "list_meeting_actions" => read_meeting_actions(data_dir, args)
+            .map_err(store_refusal)
             .map(|(target, payload)| (target, "actions", payload)),
-        _ => Err("refused: unknown_tool"),
+        _ => Err(Refusal::UnknownTool),
     };
     match res {
         Ok((target, kind, payload)) => {
             if let Err(err) = record_read_with_kind(data_dir, client, name, &target, Some(kind)) {
                 log::warn!("mcp: failed to record audit entry for '{name}': {err}");
-                return tool_err("refused: audit_log_failed");
+                return tool_err(Refusal::AuditLogFailed);
             }
             let text = serialize_bounded_payload(payload);
             json!({ "content": [{ "type": "text", "text": text }], "isError": false })
@@ -718,135 +698,124 @@ fn serialize_bounded_payload(payload: Value) -> String {
     fallback
 }
 
-enum RefusalOrigin {
-    Local,
-    Bridge,
+// Only F6 store calls return these static errors. Socket replies are already typed.
+fn store_refusal(reason: &'static str) -> Refusal {
+    match reason {
+        "refused: changes_since_conflict" => Refusal::ChangesSinceConflict,
+        "refused: empty_question" => Refusal::EmptyQuestion,
+        "refused: invalid_arguments" => Refusal::InvalidArguments,
+        "refused: invalid_cursor" => Refusal::InvalidCursor,
+        "refused: invalid_date_range" => Refusal::InvalidDateRange,
+        "refused: invalid_limit" => Refusal::InvalidLimit,
+        "refused: invalid_meeting_id" => Refusal::InvalidMeetingId,
+        "refused: meeting_is_live" => Refusal::MeetingIsLive,
+        "refused: meetings_not_in_build" => Refusal::MeetingsNotInBuild,
+        "refused: not_found" => Refusal::NotFound,
+        "refused: payload_too_large" => Refusal::PayloadTooLarge,
+        "refused: store_error" => Refusal::StoreError,
+        "refused: store_unreadable" => Refusal::StoreUnreadable,
+        "refused: sync_token_invalid" => Refusal::SyncTokenInvalid,
+        "refused: unsafe_data_dir" => Refusal::UnsafeDataDir,
+        "refused: unsafe_meetings_dir" => Refusal::UnsafeMeetingsDir,
+        "refused: unsafe_store_file" => Refusal::UnsafeStoreFile,
+        UPDATE_PENDING_REFUSAL => Refusal::UpdatePending,
+        _ => Refusal::StoreError,
+    }
 }
 
-const BRIDGE_REFUSAL: (&str, &str) = (
-    "voice_bridge_error",
-    "Reopen Coco Voice and try the voice question again if you still need an answer.",
-);
-
-// Bridge errors include socket and decoder text. Accept only exact known
-// bridge reasons before considering any code from a local refusal.
-fn refusal_details(reason: &str, origin: RefusalOrigin) -> (&str, &'static str) {
-    let reason = match reason {
-        agent_ask_bridge::ERR_QUESTIONS_OFF => switch_refusal(SwitchRefusal::AgentsCanAsk),
-        agent_ask_bridge::ERR_EMPTY_QUESTION => "refused: empty_question",
-        "refused: peer uid mismatch" => {
-            return (
-                "peer_uid_mismatch",
-                "Run the agent and Coco Voice under the same local user account.",
-            );
-        }
-        "refused: agent-ask socket path is a symlink"
-        | "refused: non-socket file exists at agent-ask socket path" => {
-            return (
-                "unsafe_socket_path",
-                "Ask Coco Voice support to check the local voice-question socket before retrying.",
-            );
-        }
-        agent_ask_bridge::ERR_DECLINED => {
-            return (
-                "voice_question_declined",
-                "Continue without the voice answer because the person declined to answer.",
-            );
-        }
-        agent_ask_bridge::ERR_TIMEOUT => {
-            return (
-                "voice_question_timeout",
-                "Continue without the voice answer or ask again if you still need it.",
-            );
-        }
-        agent_ask_bridge::ERR_NOT_RUNNING => {
-            return (
-                "voice_app_not_running",
-                "Open Coco Voice before trying the voice question again.",
-            );
-        }
-        agent_ask_bridge::ERR_APP_QUIT => {
-            return (
-                "voice_app_quit",
-                "Reopen Coco Voice before asking another voice question.",
-            );
-        }
-        agent_ask_bridge::ERR_WINDOWS_UNSUPPORTED => {
-            return (
-                "voice_unsupported",
-                "Use Coco Voice on a platform that supports voice questions.",
-            );
-        }
-        _ if matches!(origin, RefusalOrigin::Local) => reason,
-        _ => return BRIDGE_REFUSAL,
-    };
-    let code = if reason == UPDATE_PENDING_REFUSAL {
-        "update_pending"
-    } else if let Some(code) = reason.strip_prefix("refused: ") {
-        code
-    } else {
-        return BRIDGE_REFUSAL;
-    };
-    let fix = match code {
-        "agent_access_disabled" => {
-            "Agent access is off. Turn it on in Coco Voice: Meetings → Agent access. It takes effect right away, no reconnect needed."
-        }
-        "live_access_disabled" => {
-            "Reading the meeting happening now is off. Turn on \"The meeting happening now\" in Meetings → Agent access. It takes effect right away, no reconnect needed."
-        }
-        "past_access_disabled" => {
-            "Reading past meetings is off. Turn on \"Past meetings\" in Meetings → Agent access. It takes effect right away, no reconnect needed."
-        }
-        "todos_access_disabled" => {
-            "Reading decisions and to-dos is off. Turn on \"Decisions and to-dos\" in Meetings → Agent access. It takes effect right away, no reconnect needed."
-        }
-        "agents_can_ask_disabled" => {
-            "Agents can ask you is off. Turn it on in Coco Voice: Settings → More settings. It takes effect right away, no reconnect needed."
-        }
-        "store_unreadable" => "Open Coco Voice and confirm the meeting data is available before retrying.",
-        "invalid_cursor" => "Retry without cursor, then use the cursor from the latest page of the same request.",
-        "sync_token_invalid" => "Restart sync by calling list_meetings with changes_since set to start.",
-        "store_error" => "Reopen Coco Voice and try the request again.",
-        "unknown_tool" => "Call tools/list and pick a tool this connection offers.",
-        "invalid_date_range" => "Use YYYY-MM-DD or RFC 3339 for since, from, or to, with to on or after from.",
-        "audit_log_failed" => "Quit and reopen Coco Voice so it can try writing its read log again.",
-        "not_found" => "Call list_meetings and use a meeting ID from the current results.",
-        "empty_question" => "Send a question with nonempty text.",
-        "unsafe_data_dir" => "Ask Coco Voice support to check the local data directory before retrying.",
-        "update_pending" => "Open Coco Voice once to finish updating.",
-        "unsafe_store_file" => "Ask Coco Voice support to check the local data store before retrying.",
-        "unsafe_meetings_dir" => "Ask Coco Voice support to check the local Meetings directory before retrying.",
-        "meeting_is_live" => "Use live_meeting_transcript while the meeting is still running.",
-        "invalid_meeting_id" => "Use an integer meeting ID returned by list_meetings.",
-        "invalid_limit" => "Use a positive integer for limit.",
-        "invalid_arguments" => "Send an arguments object with the field types shown by tools/list.",
-        "payload_too_large" => "Try get_meeting for a bounded result.",
-        "no_active_question" => "Ask a new voice question if you still need an answer.",
-        "meetings_not_in_build" => "Use a Coco Voice build that includes Meetings.",
-        "empty_voice_answer" => "Continue without the answer or ask again if you still need it.",
-        "changes_since_conflict" => "Call list_meetings with changes_since and omit query, from, to, and cursor.",
-        "not offered" => "Call tools/list and choose one of the tools offered by Coco Voice.",
-        _ if code.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-            && code.bytes().all(|byte| {
-                byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
-            }) =>
-        {
-            "Reopen Coco Voice and try the request again."
-        }
-        _ => return BRIDGE_REFUSAL,
-    };
-    (code, fix)
+/// A refusal produced by trusted local code or carried by the typed socket reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Refusal {
+    AgentAccessDisabled,
+    LiveAccessDisabled,
+    PastAccessDisabled,
+    TodosAccessDisabled,
+    AgentsCanAskDisabled,
+    StoreUnreadable,
+    InvalidCursor,
+    SyncTokenInvalid,
+    StoreError,
+    UnknownTool,
+    InvalidDateRange,
+    AuditLogFailed,
+    NotFound,
+    EmptyQuestion,
+    UnsafeDataDir,
+    UpdatePending,
+    UnsafeStoreFile,
+    UnsafeMeetingsDir,
+    MeetingIsLive,
+    InvalidMeetingId,
+    InvalidLimit,
+    InvalidArguments,
+    PayloadTooLarge,
+    NoActiveQuestion,
+    MeetingsNotInBuild,
+    EmptyVoiceAnswer,
+    ChangesSinceConflict,
+    NotOffered,
+    PeerUidMismatch,
+    UnsafeSocketPath,
+    VoiceQuestionDeclined,
+    VoiceQuestionTimeout,
+    VoiceAppNotRunning,
+    VoiceAppQuit,
+    VoiceUnsupported,
+    VoiceBridgeError,
 }
 
-fn tool_err(reason: &'static str) -> Value {
-    refusal_response(refusal_details(reason, RefusalOrigin::Local))
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(refusal_details(*self).0)
+    }
 }
 
-fn bridge_tool_err(diagnostic: &str) -> Value {
-    refusal_response(refusal_details(diagnostic, RefusalOrigin::Bridge))
+impl std::error::Error for Refusal {}
+
+fn refusal_details(refusal: Refusal) -> (&'static str, &'static str) {
+    match refusal {
+        Refusal::AgentAccessDisabled => ("agent_access_disabled", "Agent access is off. Turn it on in Coco Voice: Meetings → Agent access. It takes effect right away, no reconnect needed."),
+        Refusal::LiveAccessDisabled => ("live_access_disabled", "Reading the meeting happening now is off. Turn on \"The meeting happening now\" in Meetings → Agent access. It takes effect right away, no reconnect needed."),
+        Refusal::PastAccessDisabled => ("past_access_disabled", "Reading past meetings is off. Turn on \"Past meetings\" in Meetings → Agent access. It takes effect right away, no reconnect needed."),
+        Refusal::TodosAccessDisabled => ("todos_access_disabled", "Reading decisions and to-dos is off. Turn on \"Decisions and to-dos\" in Meetings → Agent access. It takes effect right away, no reconnect needed."),
+        Refusal::AgentsCanAskDisabled => ("agents_can_ask_disabled", "Agents can ask you is off. Turn it on in Coco Voice: Settings → More settings. It takes effect right away, no reconnect needed."),
+        Refusal::StoreUnreadable => ("store_unreadable", "Open Coco Voice and confirm the meeting data is available before retrying."),
+        Refusal::InvalidCursor => ("invalid_cursor", "Retry without cursor, then use the cursor from the latest page of the same request."),
+        Refusal::SyncTokenInvalid => ("sync_token_invalid", "Restart sync by calling list_meetings with changes_since set to start."),
+        Refusal::StoreError => ("store_error", "Reopen Coco Voice and try the request again."),
+        Refusal::UnknownTool => ("unknown_tool", "Call tools/list and pick a tool this connection offers."),
+        Refusal::InvalidDateRange => ("invalid_date_range", "Use YYYY-MM-DD or RFC 3339 for since, from, or to, with to on or after from."),
+        Refusal::AuditLogFailed => ("audit_log_failed", "Quit and reopen Coco Voice so it can try writing its read log again."),
+        Refusal::NotFound => ("not_found", "Call list_meetings and use a meeting ID from the current results."),
+        Refusal::EmptyQuestion => ("empty_question", "Send a question with nonempty text."),
+        Refusal::UnsafeDataDir => ("unsafe_data_dir", "Ask Coco Voice support to check the local data directory before retrying."),
+        Refusal::UpdatePending => ("update_pending", "Open Coco Voice once to finish updating."),
+        Refusal::UnsafeStoreFile => ("unsafe_store_file", "Ask Coco Voice support to check the local data store before retrying."),
+        Refusal::UnsafeMeetingsDir => ("unsafe_meetings_dir", "Ask Coco Voice support to check the local Meetings directory before retrying."),
+        Refusal::MeetingIsLive => ("meeting_is_live", "Use live_meeting_transcript while the meeting is still running."),
+        Refusal::InvalidMeetingId => ("invalid_meeting_id", "Use an integer meeting ID returned by list_meetings."),
+        Refusal::InvalidLimit => ("invalid_limit", "Use a positive integer for limit."),
+        Refusal::InvalidArguments => ("invalid_arguments", "Send an arguments object with the field types shown by tools/list."),
+        Refusal::PayloadTooLarge => ("payload_too_large", "Try get_meeting for a bounded result."),
+        Refusal::NoActiveQuestion => ("no_active_question", "Ask a new voice question if you still need an answer."),
+        Refusal::MeetingsNotInBuild => ("meetings_not_in_build", "Use a Coco Voice build that includes Meetings."),
+        Refusal::EmptyVoiceAnswer => ("empty_voice_answer", "Continue without the answer or ask again if you still need it."),
+        Refusal::ChangesSinceConflict => ("changes_since_conflict", "Call list_meetings with changes_since and omit query, from, to, and cursor."),
+        Refusal::NotOffered => ("not offered", "Call tools/list and choose one of the tools offered by Coco Voice."),
+        Refusal::PeerUidMismatch => ("peer_uid_mismatch", "Run the agent and Coco Voice under the same local user account."),
+        Refusal::UnsafeSocketPath => ("unsafe_socket_path", "Ask Coco Voice support to check the local voice-question socket before retrying."),
+        Refusal::VoiceQuestionDeclined => ("voice_question_declined", "Continue without the voice answer because the person declined to answer."),
+        Refusal::VoiceQuestionTimeout => ("voice_question_timeout", "Continue without the voice answer or ask again if you still need it."),
+        Refusal::VoiceAppNotRunning => ("voice_app_not_running", "Open Coco Voice before trying the voice question again."),
+        Refusal::VoiceAppQuit => ("voice_app_quit", "Reopen Coco Voice before asking another voice question."),
+        Refusal::VoiceUnsupported => ("voice_unsupported", "Use Coco Voice on a platform that supports voice questions."),
+        Refusal::VoiceBridgeError => ("voice_bridge_error", "Reopen Coco Voice and try the voice question again if you still need an answer."),
+    }
 }
 
-fn refusal_response((code, fix): (&str, &str)) -> Value {
+fn tool_err(refusal: Refusal) -> Value {
+    let (code, fix) = refusal_details(refusal);
     json!({
         "content": [{ "type": "text", "text": format!("{fix} (code: {code})") }],
         "isError": true,
@@ -1329,7 +1298,7 @@ mod tests {
             McpToolSet::AskUserOnly,
             |agent, q| {
                 assert_eq!((agent, q), ("Local Editor", "Which branch?"));
-                Ok::<_, &'static str>("main".to_string())
+                Ok::<_, Refusal>("main".to_string())
             },
         )
         .unwrap();
@@ -1556,25 +1525,25 @@ mod tests {
                 r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
                 r#"{"settings":{"agent_access_enabled":false,"agent_access_past":true}}"#,
                 "list_meetings",
-                "refused: agent_access_disabled",
+                "agent_access_disabled",
             ),
             (
                 r#"{"settings":{"agent_access_enabled":true,"agent_access_past":true}}"#,
                 r#"{"settings":{"agent_access_enabled":true,"agent_access_past":false}}"#,
                 "list_meetings",
-                "refused: past_access_disabled",
+                "past_access_disabled",
             ),
             (
                 r#"{"settings":{"agent_access_enabled":true,"agent_access_todos":true}}"#,
                 r#"{"settings":{"agent_access_enabled":true,"agent_access_todos":false}}"#,
                 "list_todos",
-                "refused: todos_access_disabled",
+                "todos_access_disabled",
             ),
             (
                 r#"{"settings":{"agent_access_enabled":true,"agent_access_todos":true}}"#,
                 r#"{"settings":{"agent_access_enabled":true,"agent_access_todos":false}}"#,
                 "list_meeting_actions",
-                "refused: todos_access_disabled",
+                "todos_access_disabled",
             ),
         ] {
             fs::write(&sf, before).unwrap();
@@ -1607,7 +1576,7 @@ mod tests {
                 ),
                 (2, json!(false), json!(true))
             );
-            assert_refusal(&r[1]["result"], err.strip_prefix("refused: ").unwrap());
+            assert_refusal(&r[1]["result"], err);
         }
     }
 
@@ -1813,109 +1782,206 @@ mod tests {
     }
 
     #[test]
-    fn every_production_refusal_has_a_fix_and_matching_structured_code() {
-        for (label, src) in [
-            ("mcp.rs", include_str!("mcp.rs")),
-            ("mcp_store.rs", include_str!("mcp_store.rs")),
-            ("agent_ask.rs", include_str!("agent_ask.rs")),
-            ("agent_ask_bridge.rs", include_str!("agent_ask_bridge.rs")),
-        ] {
-            for literal in production_source(src, label).split("\"refused: ").skip(1) {
-                let (reason, _) = literal.split_once('"').unwrap();
-                if reason.is_empty() {
-                    continue;
-                }
-                let code = match reason.split_once(". ").map_or(reason, |(code, _)| code) {
-                    "peer uid mismatch" => "peer_uid_mismatch",
-                    "agent-ask socket path is a symlink"
-                    | "non-socket file exists at agent-ask socket path" => "unsafe_socket_path",
-                    code => code,
-                };
-                let reason = format!("refused: {reason}");
-                let reply = if label == "agent_ask_bridge.rs" {
-                    bridge_tool_err(&reason)
-                } else {
-                    refusal_response(refusal_details(&reason, RefusalOrigin::Local))
-                };
-                assert_refusal(&reply, code);
-            }
-        }
-
-        for (reason, code) in [
+    fn every_refusal_matches_the_f6_json_golden() {
+        for (code, fix, refusal) in [
             (
-                crate::agent_ask_bridge::ERR_QUESTIONS_OFF,
+                "agent_access_disabled",
+                "Agent access is off. Turn it on in Coco Voice: Meetings → Agent access. It takes effect right away, no reconnect needed.",
+                Refusal::AgentAccessDisabled,
+            ),
+            (
+                "live_access_disabled",
+                "Reading the meeting happening now is off. Turn on \"The meeting happening now\" in Meetings → Agent access. It takes effect right away, no reconnect needed.",
+                Refusal::LiveAccessDisabled,
+            ),
+            (
+                "past_access_disabled",
+                "Reading past meetings is off. Turn on \"Past meetings\" in Meetings → Agent access. It takes effect right away, no reconnect needed.",
+                Refusal::PastAccessDisabled,
+            ),
+            (
+                "todos_access_disabled",
+                "Reading decisions and to-dos is off. Turn on \"Decisions and to-dos\" in Meetings → Agent access. It takes effect right away, no reconnect needed.",
+                Refusal::TodosAccessDisabled,
+            ),
+            (
                 "agents_can_ask_disabled",
+                "Agents can ask you is off. Turn it on in Coco Voice: Settings → More settings. It takes effect right away, no reconnect needed.",
+                Refusal::AgentsCanAskDisabled,
             ),
             (
-                crate::agent_ask_bridge::ERR_DECLINED,
-                "voice_question_declined",
+                "store_unreadable",
+                "Open Coco Voice and confirm the meeting data is available before retrying.",
+                Refusal::StoreUnreadable,
             ),
             (
-                crate::agent_ask_bridge::ERR_TIMEOUT,
-                "voice_question_timeout",
+                "invalid_cursor",
+                "Retry without cursor, then use the cursor from the latest page of the same request.",
+                Refusal::InvalidCursor,
             ),
             (
-                crate::agent_ask_bridge::ERR_NOT_RUNNING,
-                "voice_app_not_running",
-            ),
-            (crate::agent_ask_bridge::ERR_APP_QUIT, "voice_app_quit"),
-            (
-                crate::agent_ask_bridge::ERR_WINDOWS_UNSUPPORTED,
-                "voice_unsupported",
+                "sync_token_invalid",
+                "Restart sync by calling list_meetings with changes_since set to start.",
+                Refusal::SyncTokenInvalid,
             ),
             (
-                crate::agent_ask_bridge::ERR_EMPTY_QUESTION,
+                "store_error",
+                "Reopen Coco Voice and try the request again.",
+                Refusal::StoreError,
+            ),
+            (
+                "unknown_tool",
+                "Call tools/list and pick a tool this connection offers.",
+                Refusal::UnknownTool,
+            ),
+            (
+                "invalid_date_range",
+                "Use YYYY-MM-DD or RFC 3339 for since, from, or to, with to on or after from.",
+                Refusal::InvalidDateRange,
+            ),
+            (
+                "audit_log_failed",
+                "Quit and reopen Coco Voice so it can try writing its read log again.",
+                Refusal::AuditLogFailed,
+            ),
+            (
+                "not_found",
+                "Call list_meetings and use a meeting ID from the current results.",
+                Refusal::NotFound,
+            ),
+            (
                 "empty_question",
+                "Send a question with nonempty text.",
+                Refusal::EmptyQuestion,
             ),
             (
-                crate::agent_ask_bridge::ERR_INVALID_REQUEST,
+                "unsafe_data_dir",
+                "Ask Coco Voice support to check the local data directory before retrying.",
+                Refusal::UnsafeDataDir,
+            ),
+            (
+                "update_pending",
+                "Open Coco Voice once to finish updating.",
+                Refusal::UpdatePending,
+            ),
+            (
+                "unsafe_store_file",
+                "Ask Coco Voice support to check the local data store before retrying.",
+                Refusal::UnsafeStoreFile,
+            ),
+            (
+                "unsafe_meetings_dir",
+                "Ask Coco Voice support to check the local Meetings directory before retrying.",
+                Refusal::UnsafeMeetingsDir,
+            ),
+            (
+                "meeting_is_live",
+                "Use live_meeting_transcript while the meeting is still running.",
+                Refusal::MeetingIsLive,
+            ),
+            (
+                "invalid_meeting_id",
+                "Use an integer meeting ID returned by list_meetings.",
+                Refusal::InvalidMeetingId,
+            ),
+            (
+                "invalid_limit",
+                "Use a positive integer for limit.",
+                Refusal::InvalidLimit,
+            ),
+            (
+                "invalid_arguments",
+                "Send an arguments object with the field types shown by tools/list.",
+                Refusal::InvalidArguments,
+            ),
+            (
+                "payload_too_large",
+                "Try get_meeting for a bounded result.",
+                Refusal::PayloadTooLarge,
+            ),
+            (
+                "no_active_question",
+                "Ask a new voice question if you still need an answer.",
+                Refusal::NoActiveQuestion,
+            ),
+            (
+                "meetings_not_in_build",
+                "Use a Coco Voice build that includes Meetings.",
+                Refusal::MeetingsNotInBuild,
+            ),
+            (
+                "empty_voice_answer",
+                "Continue without the answer or ask again if you still need it.",
+                Refusal::EmptyVoiceAnswer,
+            ),
+            (
+                "changes_since_conflict",
+                "Call list_meetings with changes_since and omit query, from, to, and cursor.",
+                Refusal::ChangesSinceConflict,
+            ),
+            (
+                "not offered",
+                "Call tools/list and choose one of the tools offered by Coco Voice.",
+                Refusal::NotOffered,
+            ),
+            (
+                "peer_uid_mismatch",
+                "Run the agent and Coco Voice under the same local user account.",
+                Refusal::PeerUidMismatch,
+            ),
+            (
+                "unsafe_socket_path",
+                "Ask Coco Voice support to check the local voice-question socket before retrying.",
+                Refusal::UnsafeSocketPath,
+            ),
+            (
+                "voice_question_declined",
+                "Continue without the voice answer because the person declined to answer.",
+                Refusal::VoiceQuestionDeclined,
+            ),
+            (
+                "voice_question_timeout",
+                "Continue without the voice answer or ask again if you still need it.",
+                Refusal::VoiceQuestionTimeout,
+            ),
+            (
+                "voice_app_not_running",
+                "Open Coco Voice before trying the voice question again.",
+                Refusal::VoiceAppNotRunning,
+            ),
+            (
+                "voice_app_quit",
+                "Reopen Coco Voice before asking another voice question.",
+                Refusal::VoiceAppQuit,
+            ),
+            (
+                "voice_unsupported",
+                "Use Coco Voice on a platform that supports voice questions.",
+                Refusal::VoiceUnsupported,
+            ),
+            (
                 "voice_bridge_error",
+                "Reopen Coco Voice and try the voice question again if you still need an answer.",
+                Refusal::VoiceBridgeError,
             ),
         ] {
-            assert_refusal(&bridge_tool_err(reason), code);
+            let expected = json!({
+                "content": [{ "type": "text", "text": format!("{fix} (code: {code})") }],
+                "isError": true,
+                "structuredContent": { "code": code, "fix": fix },
+            });
+            assert_eq!(tool_err(refusal).to_string(), expected.to_string(), "{code}");
         }
     }
 
     #[test]
-    fn only_code_shaped_local_refusals_keep_unlisted_codes() {
-        let local = tool_err("refused: some_future_code");
-        assert_refusal(&local, "some_future_code");
-        assert_eq!(
-            local["structuredContent"]["fix"],
-            json!("Reopen Coco Voice and try the request again.")
-        );
-        assert_refusal(&tool_err("refused: not offered"), "not offered");
-
-        for reason in [
-            "refused: some_future_code. synthetic details",
-            "refused: synthetic details",
-            "refused: ",
-        ] {
-            let reply = tool_err(reason);
-            assert_refusal(&reply, "voice_bridge_error");
-            assert!(!reply.to_string().contains(reason));
-            assert!(!reply.to_string().contains("some_future_code"));
-        }
-    }
-
-    #[test]
-    fn raw_bridge_diagnostics_never_supply_a_refusal_code_or_fix() {
-        for diagnostic in [
-            "synthetic unclassified bridge diagnostic",
-            "refused: some_future_code",
-            "refused: some_future_code. synthetic details",
-            "refused: agent_access_disabled",
-        ] {
-            let reply = bridge_tool_err(diagnostic);
-            assert_refusal(&reply, "voice_bridge_error");
-            assert_eq!(
-                reply["structuredContent"]["fix"],
-                json!("Reopen Coco Voice and try the voice question again if you still need an answer.")
-            );
-            assert!(!reply.to_string().contains(diagnostic));
-            assert!(!reply.to_string().contains("some_future_code"));
-            assert!(!reply.to_string().contains("synthetic details"));
-            assert!(!reply.to_string().contains("agent_access_disabled"));
+    fn every_f6_store_refusal_matches_its_structured_code() {
+        let prod = production_source(include_str!("mcp_store.rs"), "mcp_store.rs");
+        for literal in prod.split('"') {
+            if let Some(reason) = literal.strip_prefix("refused: ") {
+                let code = reason.split_once(". ").map_or(reason, |(code, _)| code);
+                assert_refusal(&tool_err(store_refusal(literal)), code);
+            }
         }
     }
 
@@ -2301,7 +2367,7 @@ mod tests {
         let mut client = String::from("Local Editor");
         let mut queue = AgentAskQueue::new("fn");
         let mut voice =
-            |_agent: &str, q: &str| -> Result<String, &'static str> { Ok(format!("reply:{q}")) };
+            |_agent: &str, q: &str| -> Result<String, Refusal> { Ok(format!("reply:{q}")) };
 
         let first = json!({
             "jsonrpc": "2.0",
@@ -2505,7 +2571,7 @@ mod tests {
             "Local Agent",
             &mut q,
             &json!({"question": "Proceed?"}),
-            &mut |_, _| Ok::<_, &'static str>("yes".to_string()),
+            &mut |_, _| Ok::<_, Refusal>("yes".to_string()),
         );
         assert_eq!(direct["isError"], json!(true));
         assert_refusal(&direct, "agents_can_ask_disabled");

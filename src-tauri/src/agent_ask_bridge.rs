@@ -12,6 +12,7 @@
 //! - Answers live only in memory and are delivered solely to the asking
 //!   connection's reply channel (never pasted, never written to disk).
 
+use crate::mcp::Refusal;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs;
@@ -32,9 +33,7 @@ pub(crate) const ERR_EMPTY_QUESTION: &str = "Question was empty.";
 pub(crate) const ERR_INVALID_REQUEST: &str = "Invalid request.";
 pub const ERR_DECLINED: &str = "The person declined to answer.";
 pub const ERR_TIMEOUT: &str = "No answer within 5 minutes.";
-pub const ERR_NOT_RUNNING: &str = "Coco Voice isn't running.";
 pub const ERR_APP_QUIT: &str = "Coco Voice quit.";
-pub const ERR_WINDOWS_UNSUPPORTED: &str = "Not available on Windows yet";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentAskRequest {
@@ -48,6 +47,29 @@ pub struct AgentAskResponse {
     pub answer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refusal: Option<Refusal>,
+}
+
+#[cfg(unix)]
+impl AgentAskResponse {
+    // The queue emits only fixed local statuses. Keep the legacy error field for
+    // older callers, but only the typed field is used by the current MCP client.
+    fn refused(reason: &str) -> Self {
+        let refusal = match reason {
+            ERR_QUESTIONS_OFF => Refusal::AgentsCanAskDisabled,
+            ERR_EMPTY_QUESTION => Refusal::EmptyQuestion,
+            ERR_DECLINED => Refusal::VoiceQuestionDeclined,
+            ERR_TIMEOUT => Refusal::VoiceQuestionTimeout,
+            ERR_APP_QUIT => Refusal::VoiceAppQuit,
+            _ => Refusal::VoiceBridgeError,
+        };
+        Self {
+            answer: None,
+            error: Some(reason.to_string()),
+            refusal: Some(refusal),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -335,7 +357,7 @@ pub fn reject_if_symlink(path: &Path) -> io::Result<()> {
             if meta.file_type().is_symlink() {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
-                    "refused: agent-ask socket path is a symlink",
+                    Refusal::UnsafeSocketPath,
                 ));
             }
             Ok(())
@@ -363,7 +385,7 @@ fn verify_peer_uid(stream: &std::os::unix::net::UnixStream) -> io::Result<()> {
         if peer_uid != expected_uid {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "refused: peer uid mismatch",
+                Refusal::PeerUidMismatch,
             ));
         }
         Ok(())
@@ -388,7 +410,7 @@ fn verify_peer_uid(stream: &std::os::unix::net::UnixStream) -> io::Result<()> {
         if cred.uid != expected_uid {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "refused: peer uid mismatch",
+                Refusal::PeerUidMismatch,
             ));
         }
         Ok(())
@@ -430,7 +452,7 @@ fn bind_secure_unix_socket(
         } else {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "refused: non-socket file exists at agent-ask socket path",
+                Refusal::UnsafeSocketPath,
             ));
         }
     }
@@ -575,13 +597,7 @@ fn handle_unix_client(
     let req: AgentAskRequest = match serde_json::from_str(line.trim()) {
         Ok(r) => r,
         Err(_) => {
-            let _ = write_response(
-                &mut stream,
-                &AgentAskResponse {
-                    answer: None,
-                    error: Some(ERR_INVALID_REQUEST.to_string()),
-                },
-            );
+            let _ = write_response(&mut stream, &AgentAskResponse::refused(ERR_INVALID_REQUEST));
             return;
         }
     };
@@ -600,13 +616,7 @@ fn handle_unix_client(
     let (rx, maybe_event) = match enqueued {
         Ok(pair) => pair,
         Err(reason) => {
-            let _ = write_response(
-                &mut stream,
-                &AgentAskResponse {
-                    answer: None,
-                    error: Some(reason.to_string()),
-                },
-            );
+            let _ = write_response(&mut stream, &AgentAskResponse::refused(reason));
             return;
         }
     };
@@ -619,15 +629,10 @@ fn handle_unix_client(
         Ok(Ok(answer)) => AgentAskResponse {
             answer: Some(answer),
             error: None,
+            refusal: None,
         },
-        Ok(Err(err)) => AgentAskResponse {
-            answer: None,
-            error: Some(err),
-        },
-        Err(_) => AgentAskResponse {
-            answer: None,
-            error: Some(ERR_TIMEOUT.to_string()),
-        },
+        Ok(Err(err)) => AgentAskResponse::refused(&err),
+        Err(_) => AgentAskResponse::refused(ERR_TIMEOUT),
     };
     let _ = write_response(&mut stream, &reply);
 }
@@ -651,38 +656,60 @@ pub fn send_question_over_socket(
     data_dir: &Path,
     agent: &str,
     question: &str,
-) -> Result<String, String> {
+) -> Result<String, Refusal> {
     let sock_path = socket_path_in(data_dir);
-    reject_if_symlink(&sock_path).map_err(|e| e.to_string())?;
+    reject_if_symlink(&sock_path).map_err(|e| {
+        e.get_ref()
+            .and_then(|source| source.downcast_ref::<Refusal>())
+            .copied()
+            .unwrap_or(Refusal::VoiceBridgeError)
+    })?;
     if !sock_path.exists() {
-        return Err(ERR_NOT_RUNNING.to_string());
+        return Err(Refusal::VoiceAppNotRunning);
     }
     let mut stream = std::os::unix::net::UnixStream::connect(&sock_path)
-        .map_err(|_| ERR_NOT_RUNNING.to_string())?;
+        .map_err(|_| Refusal::VoiceAppNotRunning)?;
     let req = AgentAskRequest {
         agent: sanitize_agent_name(agent),
         question: sanitize_and_truncate_question(question),
     };
-    let mut encoded = serde_json::to_string(&req).map_err(|e| e.to_string())?;
+    let mut encoded = serde_json::to_string(&req).map_err(|_| Refusal::VoiceBridgeError)?;
     encoded.push('\n');
     stream
         .write_all(encoded.as_bytes())
         .and_then(|()| stream.flush())
-        .map_err(|_| ERR_NOT_RUNNING.to_string())?;
+        .map_err(|_| Refusal::VoiceAppNotRunning)?;
 
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader
         .read_line(&mut line)
-        .map_err(|_| ERR_APP_QUIT.to_string())?;
+        .map_err(|_| Refusal::VoiceAppQuit)?;
     if line.trim().is_empty() {
-        return Err(ERR_APP_QUIT.to_string());
+        return Err(Refusal::VoiceAppQuit);
     }
-    let parsed: AgentAskResponse = serde_json::from_str(line.trim()).map_err(|e| e.to_string())?;
-    match (parsed.answer, parsed.error) {
-        (Some(answer), _) => Ok(answer),
-        (None, Some(err)) => Err(err),
-        (None, None) => Err(ERR_APP_QUIT.to_string()),
+    parse_answer(&line)
+}
+
+#[cfg(unix)]
+fn parse_answer(line: &str) -> Result<String, Refusal> {
+    let parsed: AgentAskResponse =
+        serde_json::from_str(line.trim()).map_err(|_| Refusal::VoiceBridgeError)?;
+    match (parsed.answer, parsed.refusal, parsed.error) {
+        (Some(answer), _, _) => Ok(answer),
+        (
+            None,
+            Some(
+                refusal @ (Refusal::AgentsCanAskDisabled
+                | Refusal::EmptyQuestion
+                | Refusal::VoiceQuestionDeclined
+                | Refusal::VoiceQuestionTimeout
+                | Refusal::VoiceAppQuit),
+            ),
+            _,
+        ) => Err(refusal),
+        (None, None, None) => Err(Refusal::VoiceAppQuit),
+        _ => Err(Refusal::VoiceBridgeError),
     }
 }
 
@@ -691,13 +718,40 @@ pub fn send_question_over_socket(
     _data_dir: &Path,
     _agent: &str,
     _question: &str,
-) -> Result<String, String> {
-    Err(ERR_WINDOWS_UNSUPPORTED.to_string())
+) -> Result<String, Refusal> {
+    Err(Refusal::VoiceUnsupported)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn only_typed_socket_refusals_supply_a_code() {
+        for raw in [
+            "synthetic bridge diagnostic",
+            "refused: agents_can_ask_disabled",
+            ERR_QUESTIONS_OFF,
+        ] {
+            let packet = serde_json::json!({"error": raw}).to_string();
+            assert_eq!(parse_answer(&packet), Err(Refusal::VoiceBridgeError));
+        }
+        for (legacy, refusal) in [
+            (ERR_QUESTIONS_OFF, Refusal::AgentsCanAskDisabled),
+            (ERR_EMPTY_QUESTION, Refusal::EmptyQuestion),
+            (ERR_DECLINED, Refusal::VoiceQuestionDeclined),
+            (ERR_TIMEOUT, Refusal::VoiceQuestionTimeout),
+            (ERR_APP_QUIT, Refusal::VoiceAppQuit),
+            (ERR_INVALID_REQUEST, Refusal::VoiceBridgeError),
+        ] {
+            let reply = serde_json::to_value(AgentAskResponse::refused(legacy)).unwrap();
+            assert_eq!(reply["error"], serde_json::json!(legacy));
+            assert_eq!(parse_answer(&reply.to_string()), Err(refusal));
+        }
+        let packet = r#"{"refusal":"agent_access_disabled"}"#;
+        assert_eq!(parse_answer(packet), Err(Refusal::VoiceBridgeError));
+    }
 
     #[test]
     fn question_is_plain_text_and_truncated_at_300_chars() {
@@ -763,7 +817,7 @@ mod tests {
     fn missing_socket_returns_not_running() {
         let dir = tempfile::tempdir().unwrap();
         let err = send_question_over_socket(dir.path(), "Claude", "Ready?").unwrap_err();
-        assert_eq!(err, ERR_NOT_RUNNING);
+        assert_eq!(err, Refusal::VoiceAppNotRunning);
     }
 
     #[cfg(unix)]
@@ -1007,6 +1061,6 @@ mod tests {
             .expect("start server");
 
         let err = send_question_over_socket(&sock_dir, "Claude Code", "Ship?").unwrap_err();
-        assert_eq!(err, ERR_QUESTIONS_OFF);
+        assert_eq!(err, Refusal::AgentsCanAskDisabled);
     }
 }
