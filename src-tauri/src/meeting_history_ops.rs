@@ -481,6 +481,13 @@ fn apply_transcript_retention(
              )",
             params![id, cutoff],
         )?;
+        // Left-out topics describe the deleted transcript; the manual delete removes them too.
+        if removed > 0 && has_left_out_table(&tx) {
+            tx.execute(
+                "DELETE FROM meeting_left_out WHERE meeting_id = ?1",
+                params![id],
+            )?;
+        }
         tx.commit()?;
         if removed > 0 {
             purged += 1;
@@ -800,6 +807,17 @@ mod tests {
                 }],
             )
             .unwrap();
+        let left_out = crate::meeting_notes_v42::LeftOutRecord {
+            kind: "small_talk".to_string(),
+            start_ms: 0,
+            end_ms: 1_000,
+            topic: "Weekend plans".to_string(),
+            reason: "Off topic".to_string(),
+            segment_ids: vec![],
+        };
+        for id in [old_id, recent_id] {
+            crate::meeting_notes_v42::save_left_out_spans(&store, id, &[left_out.clone()]).unwrap();
+        }
 
         store.set_status(old_id, "notes_ready").unwrap();
         store.add_notepad_point(old_id, 0, "My note").unwrap();
@@ -850,6 +868,12 @@ mod tests {
         assert_eq!(snapshot.lines[0].text, "Kept summary");
         assert_eq!(snapshot.lines[0].start_ms, None);
         assert_eq!(store.segments(recent_id).unwrap().len(), 1);
+        let left_out_rows = |id| {
+            crate::meeting_notes_v42::load_left_out_spans(&reopened, id)
+                .unwrap()
+                .len()
+        };
+        assert_eq!((left_out_rows(old_id), left_out_rows(recent_id)), (0, 1));
         assert_eq!(
             apply_transcript_retention(&store, due, &mut settings).unwrap(),
             0
