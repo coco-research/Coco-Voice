@@ -817,7 +817,10 @@ mod tests {
     fn missing_socket_returns_not_running() {
         let dir = tempfile::tempdir().unwrap();
         let err = send_question_over_socket(dir.path(), "Claude", "Ready?").unwrap_err();
+        #[cfg(unix)]
         assert_eq!(err, Refusal::VoiceAppNotRunning);
+        #[cfg(not(unix))]
+        assert_eq!(err, Refusal::VoiceUnsupported);
     }
 
     #[cfg(unix)]
