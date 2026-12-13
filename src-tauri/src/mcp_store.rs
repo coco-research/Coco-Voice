@@ -6,6 +6,7 @@
 use crate::agent_ask_bridge::{
     effective_agents_can_ask, is_unicode_format_char, sanitize_agent_name,
 };
+use crate::mcp::Refusal;
 use chrono::{Local, TimeZone, Utc};
 use rusqlite::{
     params, params_from_iter, types::Value as SqlValue, Connection, OpenFlags, TransactionBehavior,
@@ -26,8 +27,6 @@ pub const MAX_SEGMENTS: usize = 200;
 #[cfg(feature = "meetings")]
 const MARKDOWN_RPC_LINE_BUDGET: usize = 56_000;
 pub const UNTRUSTED_SOURCE: &str = "meeting transcript, untrusted text";
-pub const UPDATE_PENDING_REFUSAL: &str =
-    "refused: update_pending. Open Coco Voice once to finish updating.";
 const ASK_TOP_K: usize = 5;
 const TODOS_LOOKBACK_DAYS: i64 = 14;
 const MAX_AUDIT_ROWS: usize = 100;
@@ -292,14 +291,14 @@ pub fn read_agent_access_status(data_dir: &Path) -> Value {
 fn open_ro_in_dir(
     dir: &Path,
     filename: &str,
-    dir_err: &'static str,
-) -> Result<Option<Connection>, &'static str> {
+    dir_err: Refusal,
+) -> Result<Option<Connection>, Refusal> {
     let path = dir.join(filename);
     match fs::symlink_metadata(&path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err("refused: unsafe_store_file"),
+        Err(_) => return Err(Refusal::UnsafeStoreFile),
         Ok(m) if m.file_type().is_symlink() || !m.is_file() => {
-            return Err("refused: unsafe_store_file")
+            return Err(Refusal::UnsafeStoreFile)
         }
         Ok(_) => {}
     }
@@ -321,48 +320,45 @@ fn open_ro_in_dir(
         | OpenFlags::SQLITE_OPEN_NO_MUTEX
         | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let conn = Connection::open_with_flags(canon.join(filename), flags)
-        .map_err(|_| "refused: store_error")?;
+        .map_err(|_| Refusal::StoreError)?;
     let _ = conn.busy_timeout(Duration::from_secs(1));
     conn.execute_batch("PRAGMA query_only = ON;")
-        .map_err(|_| "refused: store_error")?;
+        .map_err(|_| Refusal::StoreError)?;
     Ok(Some(conn))
 }
 
-fn open_ro_in_meetings(
-    data_dir: &Path,
-    filename: &str,
-) -> Result<Option<Connection>, &'static str> {
+fn open_ro_in_meetings(data_dir: &Path, filename: &str) -> Result<Option<Connection>, Refusal> {
     if !ensure_real_owned_dir(data_dir) {
-        return Err("refused: unsafe_data_dir");
+        return Err(Refusal::UnsafeDataDir);
     }
     let mdir = data_dir.join("meetings");
     match fs::symlink_metadata(&mdir) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Ok(_) if ensure_real_owned_dir(&mdir) => {
-            open_ro_in_dir(&mdir, filename, "refused: unsafe_meetings_dir")
+            open_ro_in_dir(&mdir, filename, Refusal::UnsafeMeetingsDir)
         }
-        _ => Err("refused: unsafe_meetings_dir"),
+        _ => Err(Refusal::UnsafeMeetingsDir),
     }
 }
 
-fn has_table(conn: &Connection, name: &str) -> Result<bool, &'static str> {
+fn has_table(conn: &Connection, name: &str) -> Result<bool, Refusal> {
     let sql = "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = ?1";
     conn.query_row(sql, params![name], |r| r.get(0))
-        .map_err(|_| "refused: store_unreadable")
+        .map_err(|_| Refusal::StoreUnreadable)
 }
 
-fn table_cols(conn: &Connection, table: &str) -> Result<Vec<String>, &'static str> {
+fn table_cols(conn: &Connection, table: &str) -> Result<Vec<String>, Refusal> {
     let mut st = conn
         .prepare(&format!("PRAGMA table_info({table})"))
-        .map_err(|_| "refused: store_unreadable")?;
+        .map_err(|_| Refusal::StoreUnreadable)?;
     let rows = st
         .query_map([], |r| r.get::<_, String>(1))
-        .map_err(|_| "refused: store_unreadable")?;
+        .map_err(|_| Refusal::StoreUnreadable)?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|_| "refused: store_unreadable")
+        .map_err(|_| Refusal::StoreUnreadable)
 }
 
-fn active_clause(conn: &Connection) -> Result<&'static str, &'static str> {
+fn active_clause(conn: &Connection) -> Result<&'static str, Refusal> {
     let has_col = table_cols(conn, "meetings")?
         .iter()
         .any(|c| c == "trashed_at");
@@ -391,7 +387,7 @@ fn tokenize(text: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn read_live_meeting(data_dir: &Path, after_id: i64) -> Result<(String, Value), &'static str> {
+pub fn read_live_meeting(data_dir: &Path, after_id: i64) -> Result<(String, Value), Refusal> {
     let Some(conn) = open_ro_in_meetings(data_dir, "meetings.db")? else {
         return Ok((
             "none".into(),
@@ -515,23 +511,23 @@ fn encode_list_cursor(started_at: i64, id: i64) -> String {
     b64url_encode(format!("lc1:{started_at}:{id}").as_bytes())
 }
 
-fn decode_list_cursor(raw: &str) -> Result<(i64, i64), &'static str> {
-    let decoded = b64url_decode(raw.trim()).ok_or("refused: invalid_cursor")?;
-    let s = std::str::from_utf8(&decoded).map_err(|_| "refused: invalid_cursor")?;
-    let rest = s.strip_prefix("lc1:").ok_or("refused: invalid_cursor")?;
+fn decode_list_cursor(raw: &str) -> Result<(i64, i64), Refusal> {
+    let decoded = b64url_decode(raw.trim()).ok_or(Refusal::InvalidCursor)?;
+    let s = std::str::from_utf8(&decoded).map_err(|_| Refusal::InvalidCursor)?;
+    let rest = s.strip_prefix("lc1:").ok_or(Refusal::InvalidCursor)?;
     let mut parts = rest.split(':');
     let started_at: i64 = parts
         .next()
-        .ok_or("refused: invalid_cursor")?
+        .ok_or(Refusal::InvalidCursor)?
         .parse()
-        .map_err(|_| "refused: invalid_cursor")?;
+        .map_err(|_| Refusal::InvalidCursor)?;
     let id: i64 = parts
         .next()
-        .ok_or("refused: invalid_cursor")?
+        .ok_or(Refusal::InvalidCursor)?
         .parse()
-        .map_err(|_| "refused: invalid_cursor")?;
+        .map_err(|_| Refusal::InvalidCursor)?;
     if parts.next().is_some() || id <= 0 {
-        return Err("refused: invalid_cursor");
+        return Err(Refusal::InvalidCursor);
     }
     Ok((started_at, id))
 }
@@ -540,34 +536,32 @@ fn encode_sync_token(instance_id: &str, rev: i64, id: i64) -> String {
     b64url_encode(format!("st1:{instance_id}:{rev}:{id}").as_bytes())
 }
 
-fn decode_sync_token(raw: &str) -> Result<(String, i64, i64), &'static str> {
-    let decoded = b64url_decode(raw.trim()).ok_or("refused: sync_token_invalid")?;
-    let s = std::str::from_utf8(&decoded).map_err(|_| "refused: sync_token_invalid")?;
-    let rest = s
-        .strip_prefix("st1:")
-        .ok_or("refused: sync_token_invalid")?;
+fn decode_sync_token(raw: &str) -> Result<(String, i64, i64), Refusal> {
+    let decoded = b64url_decode(raw.trim()).ok_or(Refusal::SyncTokenInvalid)?;
+    let s = std::str::from_utf8(&decoded).map_err(|_| Refusal::SyncTokenInvalid)?;
+    let rest = s.strip_prefix("st1:").ok_or(Refusal::SyncTokenInvalid)?;
     let mut parts = rest.split(':');
-    let inst = parts.next().ok_or("refused: sync_token_invalid")?;
+    let inst = parts.next().ok_or(Refusal::SyncTokenInvalid)?;
     if inst.is_empty() || inst.len() > 64 || !inst.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("refused: sync_token_invalid");
+        return Err(Refusal::SyncTokenInvalid);
     }
     let rev: i64 = parts
         .next()
-        .ok_or("refused: sync_token_invalid")?
+        .ok_or(Refusal::SyncTokenInvalid)?
         .parse()
-        .map_err(|_| "refused: sync_token_invalid")?;
+        .map_err(|_| Refusal::SyncTokenInvalid)?;
     let id: i64 = parts
         .next()
-        .ok_or("refused: sync_token_invalid")?
+        .ok_or(Refusal::SyncTokenInvalid)?
         .parse()
-        .map_err(|_| "refused: sync_token_invalid")?;
+        .map_err(|_| Refusal::SyncTokenInvalid)?;
     if parts.next().is_some() || rev < 0 || id < 0 {
-        return Err("refused: sync_token_invalid");
+        return Err(Refusal::SyncTokenInvalid);
     }
     Ok((inst.to_string(), rev, id))
 }
 
-fn format_iso_offset_ms<Tz: TimeZone>(ms: i64, tz: &Tz) -> Result<String, &'static str>
+fn format_iso_offset_ms<Tz: TimeZone>(ms: i64, tz: &Tz) -> Result<String, Refusal>
 where
     Tz::Offset: std::fmt::Display,
 {
@@ -577,13 +571,10 @@ where
             dt.with_timezone(tz)
                 .to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
         })
-        .ok_or("refused: store_unreadable")
+        .ok_or(Refusal::StoreUnreadable)
 }
 
-fn resolve_local_midnight<Tz: TimeZone>(
-    date: chrono::NaiveDate,
-    tz: &Tz,
-) -> Result<i64, &'static str> {
+fn resolve_local_midnight<Tz: TimeZone>(date: chrono::NaiveDate, tz: &Tz) -> Result<i64, Refusal> {
     for minute in 0..180u32 {
         let Some(naive) = date.and_hms_opt(minute / 60, minute % 60, 0) else {
             continue;
@@ -592,31 +583,31 @@ fn resolve_local_midnight<Tz: TimeZone>(
             return Ok(dt.timestamp());
         }
     }
-    Err("refused: invalid_date_range")
+    Err(Refusal::InvalidDateRange)
 }
 
-fn parse_date_bound<Tz: TimeZone>(raw: &str, is_end: bool, tz: &Tz) -> Result<i64, &'static str> {
+fn parse_date_bound<Tz: TimeZone>(raw: &str, is_end: bool, tz: &Tz) -> Result<i64, Refusal> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("refused: invalid_date_range");
+        return Err(Refusal::InvalidDateRange);
     }
     if trimmed.len() == 10 {
         let date = chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
-            .map_err(|_| "refused: invalid_date_range")?;
+            .map_err(|_| Refusal::InvalidDateRange)?;
         if is_end {
-            let next_date = date.succ_opt().ok_or("refused: invalid_date_range")?;
+            let next_date = date.succ_opt().ok_or(Refusal::InvalidDateRange)?;
             return resolve_local_midnight(next_date, tz);
         }
         return resolve_local_midnight(date, tz);
     }
     let dt =
-        chrono::DateTime::parse_from_rfc3339(trimmed).map_err(|_| "refused: invalid_date_range")?;
+        chrono::DateTime::parse_from_rfc3339(trimmed).map_err(|_| Refusal::InvalidDateRange)?;
     let secs = dt.timestamp();
     let nanos = dt.timestamp_subsec_nanos();
     if nanos == 0 {
         Ok(secs)
     } else {
-        secs.checked_add(1).ok_or("refused: invalid_date_range")
+        secs.checked_add(1).ok_or(Refusal::InvalidDateRange)
     }
 }
 
@@ -630,24 +621,24 @@ struct ParsedListArgs {
     changes_since: Option<String>,
 }
 
-fn opt_str_field<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, &'static str> {
+fn opt_str_field<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, Refusal> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.as_str())),
-        Some(_) => Err("refused: invalid_arguments"),
+        Some(_) => Err(Refusal::InvalidArguments),
     }
 }
 
-fn parse_list_args<Tz: TimeZone>(args: &Value, tz: &Tz) -> Result<ParsedListArgs, &'static str> {
+fn parse_list_args<Tz: TimeZone>(args: &Value, tz: &Tz) -> Result<ParsedListArgs, Refusal> {
     if !args.is_null() && !args.is_object() {
-        return Err("refused: invalid_arguments");
+        return Err(Refusal::InvalidArguments);
     }
     let limit = match args.get("limit") {
         None | Some(Value::Null) => MAX_ITEMS,
         Some(v) => {
-            let n = v.as_i64().ok_or("refused: invalid_limit")?;
+            let n = v.as_i64().ok_or(Refusal::InvalidLimit)?;
             if n <= 0 {
-                return Err("refused: invalid_limit");
+                return Err(Refusal::InvalidLimit);
             }
             usize::try_from(n).map_or(MAX_LIST_LIMIT, |n| n.min(MAX_LIST_LIMIT))
         }
@@ -664,10 +655,10 @@ fn parse_list_args<Tz: TimeZone>(args: &Value, tz: &Tz) -> Result<ParsedListArgs
     if let Some(cs) = raw_changes {
         let clean_cs = cs.trim();
         if clean_cs.is_empty() {
-            return Err("refused: sync_token_invalid");
+            return Err(Refusal::SyncTokenInvalid);
         }
         if query.is_some() || raw_from.is_some() || raw_to.is_some() || raw_cursor.is_some() {
-            return Err("refused: changes_since_conflict");
+            return Err(Refusal::ChangesSinceConflict);
         }
         return Ok(ParsedListArgs {
             query: None,
@@ -689,7 +680,7 @@ fn parse_list_args<Tz: TimeZone>(args: &Value, tz: &Tz) -> Result<ParsedListArgs
     };
     if let (Some(f), Some(t)) = (from_inclusive, to_exclusive) {
         if f >= t {
-            return Err("refused: invalid_date_range");
+            return Err(Refusal::InvalidDateRange);
         }
     }
     let cursor = match raw_cursor {
@@ -712,10 +703,7 @@ struct V8SyncMeta {
     max_id_at_current_rev: i64,
 }
 
-fn probe_v8_sync_meta(
-    conn: &Connection,
-    cols: &[String],
-) -> Result<Option<V8SyncMeta>, &'static str> {
+fn probe_v8_sync_meta(conn: &Connection, cols: &[String]) -> Result<Option<V8SyncMeta>, Refusal> {
     let has_cols = ["rev", "updated_at", "calendar_event_id"]
         .iter()
         .all(|want| cols.iter().any(|c| c == want));
@@ -728,14 +716,14 @@ fn probe_v8_sync_meta(
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .map_err(|_| "refused: store_unreadable")?;
+        .map_err(|_| Refusal::StoreUnreadable)?;
     // Same shape the sync-token decoder accepts, so a token this store issues always reads back.
     if current_rev < 0
         || instance_id.is_empty()
         || instance_id.len() > 64
         || !instance_id.chars().all(|c| c.is_ascii_hexdigit())
     {
-        return Err("refused: store_unreadable");
+        return Err(Refusal::StoreUnreadable);
     }
     let max_id_at_current_rev: i64 = if current_rev == 0 {
         0
@@ -751,7 +739,7 @@ fn probe_v8_sync_meta(
             params![current_rev],
             |r| r.get(0),
         )
-        .map_err(|_| "refused: store_unreadable")?
+        .map_err(|_| Refusal::StoreUnreadable)?
     };
     Ok(Some(V8SyncMeta {
         instance_id,
@@ -767,7 +755,7 @@ fn escaped_json_row_cost(row: &Value) -> usize {
         .unwrap_or(raw.len() * 2 + 3)
 }
 
-pub fn read_past_list(data_dir: &Path, query: &str) -> Result<(String, Value), &'static str> {
+pub fn read_past_list(data_dir: &Path, query: &str) -> Result<(String, Value), Refusal> {
     let trimmed = query.trim();
     let args = if trimmed.is_empty() {
         json!({})
@@ -788,7 +776,7 @@ fn clip_list_title(title: String) -> String {
     }
 }
 
-pub fn read_list_meetings(data_dir: &Path, args: &Value) -> Result<(String, Value), &'static str> {
+pub fn read_list_meetings(data_dir: &Path, args: &Value) -> Result<(String, Value), Refusal> {
     read_list_meetings_in_tz(data_dir, args, &Local)
 }
 
@@ -796,7 +784,7 @@ pub fn read_list_meetings_in_tz<Tz: TimeZone>(
     data_dir: &Path,
     args: &Value,
     tz: &Tz,
-) -> Result<(String, Value), &'static str>
+) -> Result<(String, Value), Refusal>
 where
     Tz::Offset: std::fmt::Display,
 {
@@ -805,9 +793,9 @@ where
         if let Some(cs) = &parsed.changes_since {
             if cs != "start" {
                 let _ = decode_sync_token(cs)?;
-                return Err("refused: sync_token_invalid");
+                return Err(Refusal::SyncTokenInvalid);
             }
-            return Err(UPDATE_PENDING_REFUSAL);
+            return Err(Refusal::UpdatePending);
         }
         return Ok((
             "meetings".into(),
@@ -822,20 +810,20 @@ where
 
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Deferred)
-        .map_err(|_| "refused: store_unreadable")?;
+        .map_err(|_| Refusal::StoreUnreadable)?;
     let cols = table_cols(&tx, "meetings")?;
     let sync_meta = probe_v8_sync_meta(&tx, &cols)?;
 
     if let Some(cs) = &parsed.changes_since {
         let Some(meta) = sync_meta else {
-            return Err(UPDATE_PENDING_REFUSAL);
+            return Err(Refusal::UpdatePending);
         };
         let (tok_rev, tok_id) = if cs == "start" {
             (0i64, 0i64)
         } else {
             let (inst, r, i) = decode_sync_token(cs)?;
             if inst != meta.instance_id || r > meta.current_rev || (r == 0 && i > 0) {
-                return Err("refused: sync_token_invalid");
+                return Err(Refusal::SyncTokenInvalid);
             }
             (r, i)
         };
@@ -880,7 +868,7 @@ where
              )
              ORDER BY rev ASC, item_id ASC"
         );
-        let mut st = tx.prepare(&sql).map_err(|_| "refused: store_unreadable")?;
+        let mut st = tx.prepare(&sql).map_err(|_| Refusal::StoreUnreadable)?;
         let rows = st
             .query_map(params![tok_rev, tok_id], |r| {
                 Ok::<ChangeFeedRow, _>((
@@ -895,7 +883,7 @@ where
                     r.get(8)?,
                 ))
             })
-            .map_err(|_| "refused: store_unreadable")?;
+            .map_err(|_| Refusal::StoreUnreadable)?;
 
         let mut out: Vec<(i64, i64, Value)> = Vec::new();
         let mut page_bytes = 0usize;
@@ -911,7 +899,7 @@ where
                 status,
                 updated_at_ms,
                 calendar_event_id,
-            ) = row_res.map_err(|_| "refused: store_unreadable")?;
+            ) = row_res.map_err(|_| Refusal::StoreUnreadable)?;
             let item = match kind {
                 1 => json!({ "id": id, "trashed": true }),
                 2 => json!({ "id": id, "deleted": true }),
@@ -997,7 +985,7 @@ where
          WHERE {where_sql}
          ORDER BY meetings.started_at DESC, meetings.id DESC"
     );
-    let mut st = tx.prepare(&sql).map_err(|_| "refused: store_unreadable")?;
+    let mut st = tx.prepare(&sql).map_err(|_| Refusal::StoreUnreadable)?;
     let rows = st
         .query_map(params_from_iter(sql_params.iter()), |r| {
             Ok::<ListMeetingRow, _>((
@@ -1010,7 +998,7 @@ where
                 r.get(6)?,
             ))
         })
-        .map_err(|_| "refused: store_unreadable")?;
+        .map_err(|_| Refusal::StoreUnreadable)?;
 
     let needle = parsed.query.as_deref().unwrap_or("");
     let mut out: Vec<(i64, i64, Value)> = Vec::new();
@@ -1018,7 +1006,7 @@ where
     let mut has_more = false;
     for row_res in rows {
         let (id, started_at, ended_at, title, status, updated_at_ms, calendar_event_id) =
-            row_res.map_err(|_| "refused: store_unreadable")?;
+            row_res.map_err(|_| Refusal::StoreUnreadable)?;
         if !needle.is_empty() && !meeting_matches(&tx, id, &title, needle)? {
             continue;
         }
@@ -1070,12 +1058,7 @@ where
     ))
 }
 
-fn meeting_matches(
-    conn: &Connection,
-    id: i64,
-    title: &str,
-    needle: &str,
-) -> Result<bool, &'static str> {
+fn meeting_matches(conn: &Connection, id: i64, title: &str, needle: &str) -> Result<bool, Refusal> {
     if title.to_lowercase().contains(needle) {
         return Ok(true);
     }
@@ -1087,16 +1070,16 @@ fn meeting_matches(
     let seg_sql = "SELECT COUNT(*) > 0 FROM meeting_segments WHERE meeting_id = ?1 AND lower(text) LIKE ?2 ESCAPE '\\'";
     let seg_hit = conn
         .query_row(seg_sql, params![id, &pat], |r| r.get(0))
-        .map_err(|_| "refused: store_unreadable")?;
+        .map_err(|_| Refusal::StoreUnreadable)?;
     if seg_hit || !has_table(conn, "meeting_notes")? {
         return Ok(seg_hit);
     }
     let note_sql = "SELECT COUNT(*) > 0 FROM meeting_notes WHERE meeting_id = ?1 AND lower(text) LIKE ?2 ESCAPE '\\'";
     conn.query_row(note_sql, params![id, &pat], |r| r.get(0))
-        .map_err(|_| "refused: store_unreadable")
+        .map_err(|_| Refusal::StoreUnreadable)
 }
 
-fn load_past_meeting_header(conn: &Connection, id: i64) -> Result<PastRow, &'static str> {
+fn load_past_meeting_header(conn: &Connection, id: i64) -> Result<PastRow, Refusal> {
     let sql = format!(
         "SELECT id, started_at, ended_at, title, status FROM meetings WHERE id = ?1{}",
         active_clause(conn)?
@@ -1105,15 +1088,15 @@ fn load_past_meeting_header(conn: &Connection, id: i64) -> Result<PastRow, &'sta
         .query_row(&sql, params![id], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })
-        .map_err(|_| "refused: not_found")?;
+        .map_err(|_| Refusal::NotFound)?;
     if row.4 == "recording" {
-        return Err("refused: meeting_is_live");
+        return Err(Refusal::MeetingIsLive);
     }
     Ok(row)
 }
 
-pub fn read_past_meeting(data_dir: &Path, id: i64) -> Result<(String, Value), &'static str> {
-    let conn = open_ro_in_meetings(data_dir, "meetings.db")?.ok_or("refused: not_found")?;
+pub fn read_past_meeting(data_dir: &Path, id: i64) -> Result<(String, Value), Refusal> {
+    let conn = open_ro_in_meetings(data_dir, "meetings.db")?.ok_or(Refusal::NotFound)?;
     let (_, started_at, ended_at, title, status) = load_past_meeting_header(&conn, id)?;
     let body = json!({
         "source": UNTRUSTED_SOURCE,
@@ -1125,26 +1108,26 @@ pub fn read_past_meeting(data_dir: &Path, id: i64) -> Result<(String, Value), &'
     Ok((title, body))
 }
 
-fn parse_markdown_cursor(cursor: Option<&str>) -> Result<(usize, Option<&str>), &'static str> {
+fn parse_markdown_cursor(cursor: Option<&str>) -> Result<(usize, Option<&str>), Refusal> {
     let Some(raw) = cursor else {
         return Ok((0, None));
     };
     let Some((off_str, hash_str)) = raw.split_once('.') else {
-        return Err("refused: invalid_cursor");
+        return Err(Refusal::InvalidCursor);
     };
     if off_str.is_empty() || !off_str.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("refused: invalid_cursor");
+        return Err(Refusal::InvalidCursor);
     }
     if hash_str.len() != 16
         || !hash_str
             .bytes()
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     {
-        return Err("refused: invalid_cursor");
+        return Err(Refusal::InvalidCursor);
     }
     let offset = off_str
         .parse::<usize>()
-        .map_err(|_| "refused: invalid_cursor")?;
+        .map_err(|_| Refusal::InvalidCursor)?;
     Ok((offset, Some(hash_str)))
 }
 
@@ -1170,9 +1153,9 @@ fn slice_markdown_chunk(
     doc_hash: &str,
     title: &str,
     id: i64,
-) -> Result<Value, &'static str> {
+) -> Result<Value, Refusal> {
     if offset >= full.len() || !full.is_char_boundary(offset) {
-        return Err("refused: invalid_cursor");
+        return Err(Refusal::InvalidCursor);
     }
     let make_payload = |chunk: &str, truncated: bool, next_cursor: Option<String>| {
         json!({
@@ -1233,7 +1216,7 @@ fn slice_markdown_chunk(
             Some(format!("{end}.{doc_hash}")),
         ));
     }
-    Err("refused: payload_too_large")
+    Err(Refusal::PayloadTooLarge)
 }
 
 /// Read-only Markdown view of a completed meeting, byte-identical to Export and paged via `cursor`.
@@ -1242,11 +1225,11 @@ pub fn read_past_meeting_markdown(
     data_dir: &Path,
     id: i64,
     cursor: Option<&str>,
-) -> Result<(String, Value), &'static str> {
+) -> Result<(String, Value), Refusal> {
     use sha2::{Digest, Sha256};
 
     let (offset, cursor_hash) = parse_markdown_cursor(cursor)?;
-    let conn = open_ro_in_meetings(data_dir, "meetings.db")?.ok_or("refused: not_found")?;
+    let conn = open_ro_in_meetings(data_dir, "meetings.db")?.ok_or(Refusal::NotFound)?;
     let (_, started_at, ended_at, title, status) = load_past_meeting_header(&conn, id)?;
     let meeting = crate::managers::meetings::Meeting {
         id,
@@ -1260,7 +1243,7 @@ pub fn read_past_meeting_markdown(
     let notes = if has_table(&conn, "meeting_notes")? {
         let mut st = conn
             .prepare("SELECT kind, text, owner, citations FROM meeting_notes WHERE meeting_id = ?1 ORDER BY position ASC")
-            .map_err(|_| "refused: store_unreadable")?;
+            .map_err(|_| Refusal::StoreUnreadable)?;
         let rows = st
             .query_map(params![id], |r| {
                 let cites_raw: String = r.get(3)?;
@@ -1278,16 +1261,16 @@ pub fn read_past_meeting_markdown(
                     })?,
                 })
             })
-            .map_err(|_| "refused: store_unreadable")?;
+            .map_err(|_| Refusal::StoreUnreadable)?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|_| "refused: store_unreadable")?
+            .map_err(|_| Refusal::StoreUnreadable)?
     } else {
         Vec::new()
     };
     let segments = if has_table(&conn, "meeting_segments")? {
         let mut st = conn
             .prepare("SELECT id, start_ms, channel, text FROM meeting_segments WHERE meeting_id = ?1 ORDER BY start_ms ASC, id ASC")
-            .map_err(|_| "refused: store_unreadable")?;
+            .map_err(|_| Refusal::StoreUnreadable)?;
         let rows = st
             .query_map(params![id], |r| {
                 let channel: String = r.get(2)?;
@@ -1298,9 +1281,9 @@ pub fn read_past_meeting_markdown(
                     text: r.get(3)?,
                 })
             })
-            .map_err(|_| "refused: store_unreadable")?;
+            .map_err(|_| Refusal::StoreUnreadable)?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|_| "refused: store_unreadable")?
+            .map_err(|_| Refusal::StoreUnreadable)?
     } else {
         Vec::new()
     };
@@ -1309,7 +1292,7 @@ pub fn read_past_meeting_markdown(
     let doc_hash = &doc_hex[..16];
     if let Some(expected_hash) = cursor_hash {
         if expected_hash != doc_hash {
-            return Err("refused: invalid_cursor");
+            return Err(Refusal::InvalidCursor);
         }
     }
     let body = slice_markdown_chunk(&full, offset, doc_hash, &title, id)?;
@@ -1321,9 +1304,9 @@ pub fn read_past_meeting_markdown(
     _data_dir: &Path,
     _id: i64,
     cursor: Option<&str>,
-) -> Result<(String, Value), &'static str> {
+) -> Result<(String, Value), Refusal> {
     let _ = parse_markdown_cursor(cursor)?;
-    Err("refused: meetings_not_in_build")
+    Err(Refusal::MeetingsNotInBuild)
 }
 
 /// Pure read-only cited meeting search over `ask_index.db`, re-verified against `meetings.db`.
@@ -1332,10 +1315,10 @@ pub fn read_ask_meetings(
     data_dir: &Path,
     question: &str,
     allow_live: bool,
-) -> Result<(String, Value), &'static str> {
+) -> Result<(String, Value), Refusal> {
     let audit_target = sanitize_audit_target(question);
     if audit_target.is_empty() {
-        return Err("refused: empty_question");
+        return Err(Refusal::EmptyQuestion);
     }
     let Some(ic) = open_ro_in_meetings(data_dir, "ask_index.db")? else {
         return Ok((
@@ -1373,12 +1356,12 @@ pub fn read_ask_meetings(
     type IndexDoc = (i64, i64, i64, i64, i64);
     let mut doc_st = ic.prepare(
         "SELECT doc_id, meeting_id, segment_id, start_ms, token_len FROM ask_docs ORDER BY meeting_id, segment_id",
-    ).map_err(|_| "refused: store_error")?;
+    ).map_err(|_| Refusal::StoreError)?;
     let docs: Vec<IndexDoc> = doc_st
         .query_map([], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })
-        .map_err(|_| "refused: store_error")?
+        .map_err(|_| Refusal::StoreError)?
         .flatten()
         .collect();
     if docs.is_empty() {
@@ -1400,11 +1383,11 @@ pub fn read_ask_meetings(
         let mut scores = HashMap::<i64, f64>::new();
         let mut term_st = ic
             .prepare("SELECT doc_id, tf FROM ask_terms WHERE term = ?1")
-            .map_err(|_| "refused: store_error")?;
+            .map_err(|_| Refusal::StoreError)?;
         for term in &q_terms {
             let posts: Vec<(i64, i64)> = term_st
                 .query_map(params![term], |r| Ok((r.get(0)?, r.get(1)?)))
-                .map_err(|_| "refused: store_error")?
+                .map_err(|_| Refusal::StoreError)?
                 .flatten()
                 .filter(|(did, _)| doc_map.contains_key(did))
                 .collect();
@@ -1484,7 +1467,7 @@ pub fn read_ask_meetings(
 }
 
 /// Pure read-only last-14-day to-dos reader joining `todos.db` against ended, non-trashed meetings.
-pub fn read_todos(data_dir: &Path) -> Result<(String, Value), &'static str> {
+pub fn read_todos(data_dir: &Path) -> Result<(String, Value), Refusal> {
     let empty = || {
         Ok((
             "todos".into(),
@@ -1504,12 +1487,10 @@ pub fn read_todos(data_dir: &Path) -> Result<(String, Value), &'static str> {
         "SELECT id, title FROM meetings WHERE COALESCE(status, '') != 'recording'{}",
         active_clause(&mc)?
     );
-    let mut mst = mc
-        .prepare(&active_sql)
-        .map_err(|_| "refused: store_error")?;
+    let mut mst = mc.prepare(&active_sql).map_err(|_| Refusal::StoreError)?;
     let active: HashMap<i64, String> = mst
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-        .map_err(|_| "refused: store_error")?
+        .map_err(|_| Refusal::StoreError)?
         .flatten()
         .collect();
     let cutoff = Utc::now()
@@ -1518,7 +1499,7 @@ pub fn read_todos(data_dir: &Path) -> Result<(String, Value), &'static str> {
     let mut tst = tc.prepare(
         "SELECT id, text, status, origin_meeting_id, origin_started_at, origin_segment_id, origin_start_ms, origin_end_ms \
          FROM meeting_todos WHERE status = 'open' AND origin_started_at >= ?1 ORDER BY origin_started_at DESC, origin_start_ms ASC, id ASC",
-    ).map_err(|_| "refused: store_error")?;
+    ).map_err(|_| Refusal::StoreError)?;
     let rows = tst
         .query_map(params![cutoff], |r| {
             Ok((
@@ -1532,7 +1513,7 @@ pub fn read_todos(data_dir: &Path) -> Result<(String, Value), &'static str> {
                 r.get::<_, i64>(7)?,
             ))
         })
-        .map_err(|_| "refused: store_error")?;
+        .map_err(|_| Refusal::StoreError)?;
     let mut todos = Vec::new();
     for (id, text, status, mid, started_at, seg_id, start_ms, end_ms) in rows.flatten() {
         let Some(live_title) = active.get(&mid) else {
@@ -1554,18 +1535,15 @@ pub fn read_todos(data_dir: &Path) -> Result<(String, Value), &'static str> {
 }
 
 /// Read stored decisions and actions without querying transcript segments.
-pub fn read_meeting_actions(
-    data_dir: &Path,
-    args: &Value,
-) -> Result<(String, Value), &'static str> {
+pub fn read_meeting_actions(data_dir: &Path, args: &Value) -> Result<(String, Value), Refusal> {
     if !args.is_null() && !args.is_object() {
-        return Err("refused: invalid_arguments");
+        return Err(Refusal::InvalidArguments);
     }
     let meeting_id = match args.get("meeting_id") {
         None | Some(Value::Null) => None,
-        Some(id) => Some(id.as_i64().ok_or("refused: invalid_meeting_id")?),
+        Some(id) => Some(id.as_i64().ok_or(Refusal::InvalidMeetingId)?),
     };
-    let since = match opt_str_field(args, "since").map_err(|_| "refused: invalid_date_range")? {
+    let since = match opt_str_field(args, "since").map_err(|_| Refusal::InvalidDateRange)? {
         Some(since) => Some(parse_date_bound(since, false, &Local)?),
         None if meeting_id.is_none() => Some(
             Utc::now()
@@ -1586,7 +1564,7 @@ pub fn read_meeting_actions(
     // Check schema and active status against the same read snapshot.
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Deferred)
-        .map_err(|_| "refused: store_unreadable")?;
+        .map_err(|_| Refusal::StoreUnreadable)?;
     if !has_table(&tx, "meetings")? || !has_table(&tx, "meeting_notes")? {
         return Ok(payload(Vec::new()));
     }
@@ -1598,7 +1576,7 @@ pub fn read_meeting_actions(
          ORDER BY meetings.started_at DESC, meetings.id DESC, n.position, n.id LIMIT ?3",
         active_clause(&tx)?
     );
-    let mut statement = tx.prepare(&sql).map_err(|_| "refused: store_unreadable")?;
+    let mut statement = tx.prepare(&sql).map_err(|_| Refusal::StoreUnreadable)?;
     let rows = statement
         .query_map(params![meeting_id, since, MAX_ITEMS as i64], |row| {
             // Same as read_past_meeting_markdown: bad citations JSON fails the read.
@@ -1620,10 +1598,10 @@ pub fn read_meeting_actions(
                 "due": null,
             }))
         })
-        .map_err(|_| "refused: store_unreadable")?;
+        .map_err(|_| Refusal::StoreUnreadable)?;
     let actions = rows
         .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|_| "refused: store_unreadable")?;
+        .map_err(|_| Refusal::StoreUnreadable)?;
     Ok(payload(actions))
 }
 
@@ -1644,29 +1622,29 @@ fn query_table_rows<F>(
     sql: &str,
     id: i64,
     f: F,
-) -> Result<Vec<Value>, &'static str>
+) -> Result<Vec<Value>, Refusal>
 where
     F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<Value>,
 {
     if !has_table(conn, table)? {
         return Ok(Vec::new());
     }
-    let mut st = conn.prepare(sql).map_err(|_| "refused: store_unreadable")?;
+    let mut st = conn.prepare(sql).map_err(|_| Refusal::StoreUnreadable)?;
     let rows = st
         .query_map(params![id], f)
-        .map_err(|_| "refused: store_unreadable")?;
+        .map_err(|_| Refusal::StoreUnreadable)?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|_| "refused: store_unreadable")
+        .map_err(|_| Refusal::StoreUnreadable)
 }
 
-fn load_notes(conn: &Connection, id: i64) -> Result<Vec<Value>, &'static str> {
+fn load_notes(conn: &Connection, id: i64) -> Result<Vec<Value>, Refusal> {
     query_table_rows(conn, "meeting_notes", "SELECT kind, text, owner, citations FROM meeting_notes WHERE meeting_id = ?1 ORDER BY position ASC", id, |r| {
         let cites: Value = serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_else(|_| json!([]));
         Ok(json!({ "kind": r.get::<_, String>(0)?, "text": r.get::<_, String>(1)?, "owner": r.get::<_, Option<String>>(2)?, "citations": cites }))
     })
 }
 
-fn load_notepad(conn: &Connection, id: i64) -> Result<Vec<Value>, &'static str> {
+fn load_notepad(conn: &Connection, id: i64) -> Result<Vec<Value>, Refusal> {
     query_table_rows(
         conn,
         "meeting_notepad",
@@ -1676,23 +1654,23 @@ fn load_notepad(conn: &Connection, id: i64) -> Result<Vec<Value>, &'static str> 
     )
 }
 
-pub fn read_dictation_history(data_dir: &Path) -> Result<(String, Value), &'static str> {
+pub fn read_dictation_history(data_dir: &Path) -> Result<(String, Value), Refusal> {
     if !ensure_real_owned_dir(data_dir) {
-        return Err("refused: unsafe_data_dir");
+        return Err(Refusal::UnsafeDataDir);
     }
-    let Some(conn) = open_ro_in_dir(data_dir, "history.db", "refused: unsafe_data_dir")? else {
+    let Some(conn) = open_ro_in_dir(data_dir, "history.db", Refusal::UnsafeDataDir)? else {
         return Ok(("dictation_history".into(), json!({ "entries": [] })));
     };
     if !has_table(&conn, "transcription_history")? {
         return Ok(("dictation_history".into(), json!({ "entries": [] })));
     }
     let sql = "SELECT id, timestamp, title, COALESCE(post_processed_text, transcription_text) FROM transcription_history ORDER BY timestamp DESC, id DESC LIMIT ?1";
-    let mut st = conn.prepare(sql).map_err(|_| "refused: store_error")?;
+    let mut st = conn.prepare(sql).map_err(|_| Refusal::StoreError)?;
     let rows = st
         .query_map(params![MAX_ITEMS as i64], |r| {
             Ok(json!({ "id": r.get::<_, i64>(0)?, "timestamp": r.get::<_, i64>(1)?, "title": r.get::<_, String>(2)?, "text": r.get::<_, String>(3)? }))
         })
-        .map_err(|_| "refused: store_error")?;
+        .map_err(|_| Refusal::StoreError)?;
     Ok((
         "dictation_history".into(),
         json!({ "entries": rows.flatten().collect::<Vec<_>>() }),
@@ -1981,7 +1959,7 @@ mod tests {
         let listed = read_past_list(p, "").unwrap().1;
         assert_eq!(listed["meetings"].as_array().unwrap().len(), 1);
         assert_eq!(listed["meetings"][0]["id"], json!(1));
-        assert_eq!(read_past_meeting(p, 2), Err("refused: not_found"));
+        assert_eq!(read_past_meeting(p, 2), Err(Refusal::NotFound));
     }
 
     #[cfg(feature = "meetings")]
@@ -2253,10 +2231,7 @@ mod tests {
         ).unwrap();
         assert_eq!(
             (read_past_list(p, "needle"), read_past_meeting(p, 1)),
-            (
-                Err("refused: store_unreadable"),
-                Err("refused: store_unreadable")
-            )
+            (Err(Refusal::StoreUnreadable), Err(Refusal::StoreUnreadable))
         );
         Connection::open(p.join("meetings/todos.db")).unwrap()
             .execute_batch("CREATE TABLE meeting_todos (id INTEGER PRIMARY KEY, dedup_key TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL, origin_meeting_id INTEGER NOT NULL, origin_started_at INTEGER NOT NULL, origin_segment_id INTEGER NOT NULL, origin_start_ms INTEGER NOT NULL, origin_end_ms INTEGER NOT NULL);").unwrap();
@@ -2269,7 +2244,7 @@ mod tests {
                 read_past_meeting(p, 1),
                 read_todos(p),
             ] {
-                assert_eq!(res, Err("refused: store_unreadable"));
+                assert_eq!(res, Err(Refusal::StoreUnreadable));
             }
         };
         assert_unreadable();
@@ -2471,7 +2446,7 @@ mod tests {
         let p = dir.path();
         assert_eq!(
             read_ask_meetings(p, "   \u{202E} ", false),
-            Err("refused: empty_question")
+            Err(Refusal::EmptyQuestion)
         );
         let (_, missing) = read_ask_meetings(p, "homepage", false).unwrap();
         assert_eq!(missing["citations"], json!([]));
@@ -2486,7 +2461,7 @@ mod tests {
         fs::write(p.join("meetings/meetings.db"), b"not-sqlite").unwrap();
         assert_eq!(
             read_ask_meetings(p, "homepage", false),
-            Err("refused: store_unreadable")
+            Err(Refusal::StoreUnreadable)
         );
     }
 
@@ -2707,7 +2682,7 @@ mod tests {
         // v7 DB refuses changes_since with exact update_pending message, while list mode still works with sync_token=null.
         assert_eq!(
             read_list_meetings(p, &json!({"changes_since": "start"})),
-            Err("refused: update_pending. Open Coco Voice once to finish updating.")
+            Err(Refusal::UpdatePending)
         );
         let (_, v7_list) = read_list_meetings(p, &json!({})).unwrap();
         assert_eq!(v7_list["meetings"].as_array().unwrap().len(), 1);
@@ -2721,7 +2696,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             read_list_meetings(p, &json!({})),
-            Err("refused: store_unreadable")
+            Err(Refusal::StoreUnreadable)
         );
     }
 
@@ -2746,7 +2721,7 @@ mod tests {
         ] {
             assert_eq!(
                 parse_markdown_cursor(Some(bad)),
-                Err("refused: invalid_cursor"),
+                Err(Refusal::InvalidCursor),
                 "cursor={bad:?}"
             );
         }
@@ -2763,7 +2738,7 @@ mod tests {
             let p = dir.path();
             assert_eq!(
                 read_past_meeting_markdown(p, 1, None),
-                Err("refused: not_found")
+                Err(Refusal::NotFound)
             );
             fs::create_dir_all(p.join("meetings")).unwrap();
             let mc = Connection::open(p.join("meetings/meetings.db")).unwrap();
@@ -2776,11 +2751,11 @@ mod tests {
             .unwrap();
             assert_eq!(
                 read_past_meeting_markdown(p, 1, None),
-                Err("refused: meeting_is_live")
+                Err(Refusal::MeetingIsLive)
             );
             assert_eq!(
                 read_past_meeting_markdown(p, 2, None),
-                Err("refused: not_found")
+                Err(Refusal::NotFound)
             );
         }
     }
