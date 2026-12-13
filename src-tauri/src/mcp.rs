@@ -426,7 +426,7 @@ fn tool_specs_for(tool_set: McpToolSet) -> Vec<Value> {
             ),
             readonly_spec(
                 "list_meeting_actions",
-                "List decisions and to-dos without the transcript. Defaults to the last 14 days.",
+                "List decisions and to-dos without transcripts. Defaults to the last 14 days. Use meeting_id or an earlier since date for older meetings, even when Past meetings is off.",
                 &[("meeting_id", "integer", false), ("since", "string", false)],
             ),
             ask_user_spec(),
@@ -982,6 +982,39 @@ mod tests {
         assert_eq!(row.kind.as_deref(), Some("actions"));
     }
 
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn meeting_actions_refuses_malformed_citations() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        seed_actions(p);
+        // A bad second row must also withhold the first, valid decision.
+        let updated = Connection::open(p.join("meetings/meetings.db"))
+            .unwrap()
+            .execute("UPDATE meeting_notes SET citations = '[' WHERE id = 2", [])
+            .unwrap();
+        assert_eq!(updated, 1);
+
+        let result = actions_call(p, json!({"meeting_id": 1}));
+        assert_eq!(result, tool_err(Refusal::StoreUnreadable));
+        assert!(recent_reads(p).is_empty());
+    }
+
+    #[cfg(all(unix, feature = "meetings"))]
+    #[test]
+    fn meeting_actions_refuses_failed_audit_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        seed_actions(p);
+        let target = p.join("fixture.txt");
+        fs::write(&target, "untouched").unwrap();
+        std::os::unix::fs::symlink(&target, p.join("agent_reads.jsonl")).unwrap();
+
+        let result = actions_call(p, json!({"meeting_id": 1}));
+        assert_eq!(result, tool_err(Refusal::AuditLogFailed));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "untouched");
+    }
+
     #[test]
     fn meeting_actions_is_offered_as_read_only_with_optional_filters() {
         let dir = tempfile::tempdir().unwrap();
@@ -1000,6 +1033,10 @@ mod tests {
             })
         );
         assert_eq!(spec["inputSchema"]["required"], json!([]));
+        // N2: the description says how to reach meetings outside the 14-day window.
+        let description = spec["description"].as_str().unwrap();
+        assert!(description.contains("14 days"));
+        assert!(description.contains("meeting_id") && description.contains("earlier since"));
     }
 
     #[cfg(feature = "meetings")]
