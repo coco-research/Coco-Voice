@@ -24,12 +24,23 @@ import {
   AddAudioControl,
   OlderNoteWhileRecordingBanner,
 } from "./MeetingHistoryExtras";
-import { runOptimisticCommand } from "./optimisticCommand";
+import {
+  appendMeetingAudioWithConsent,
+  requestMeetingNotesRetry,
+  runOptimisticCommand,
+} from "./optimisticCommand";
+import {
+  MEETING_SPLIT_GRID_CLASS,
+  MEETING_SPLIT_NOTES_SCROLL_CLASS,
+  MEETING_SPLIT_STICKY_COLUMN_CLASS,
+  MEETING_SPLIT_TRANSCRIPT_SCROLL_CLASS,
+} from "./meetingSplitLayout";
 import { EditableMeetingTitle } from "./MeetingEntryPanels";
 import { MeetingNotesSection } from "./MeetingNotesPanel";
 import { AskMeetingsView } from "./AskMeetingsView";
 import { NOTEPAD_SAVE_DEBOUNCE_MS } from "./RecordMeetingPage";
 import { formatShortDateDddDDMon } from "./UpcomingMeetings";
+import { PageContainer } from "../ui";
 import {
   MEETING_EXTRAS_READY_EVENT,
   MEETING_NOTES_FAILED_EVENT,
@@ -206,10 +217,7 @@ export function MeetingsListSection({
     : t("meetings.list.emptyList");
 
   return (
-    <div
-      data-testid="meeting-history-section"
-      className="max-w-3xl w-full mx-auto"
-    >
+    <PageContainer data-testid="meeting-history-section">
       <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-logo-primary">
         {t("meetings.sidebar")}
       </p>
@@ -370,14 +378,20 @@ export function MeetingsListSection({
           })}
         </ul>
       )}
-    </div>
+    </PageContainer>
   );
 }
 
 export function MeetingsList({
   initialItems,
+  initialSelectedMeeting = null,
+  initialDetailNotes = null,
+  initialDetailSegments = [],
 }: {
   initialItems?: MeetingListItem[];
+  initialSelectedMeeting?: MeetingListItem | null;
+  initialDetailNotes?: MeetingNotesSnapshot | null;
+  initialDetailSegments?: MeetingSegmentView[];
 }) {
   const { t, i18n } = useTranslation();
   const SpeakerSplitSection = useSpeakerSplitSection();
@@ -391,13 +405,15 @@ export function MeetingsList({
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const requestSeq = useRef(0);
   const [selectedMeeting, setSelectedMeeting] =
-    useState<MeetingListItem | null>(null);
+    useState<MeetingListItem | null>(initialSelectedMeeting);
   const [detailNotes, setDetailNotes] = useState<MeetingNotesSnapshot | null>(
-    null,
+    initialDetailNotes,
   );
-  const [detailNotepad, setDetailNotepad] = useState("");
+  const [detailNotepad, setDetailNotepad] = useState(
+    initialDetailNotes?.notepad_text ?? "",
+  );
   const [detailSegments, setDetailSegments] = useState<MeetingSegmentView[]>(
-    [],
+    initialDetailSegments,
   );
   const [transcriptQuery, setTranscriptQuery] = useState("");
   const [matchCursor, setMatchCursor] = useState(0);
@@ -416,7 +432,9 @@ export function MeetingsList({
       peekPendingMeetingCitationJump(),
     );
   const jumpSeqRef = useRef(0);
-  const selectedIdRef = useRef<number | null>(null);
+  const selectedIdRef = useRef<number | null>(
+    initialSelectedMeeting?.id ?? null,
+  );
   const notepadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingNotepadRef = useRef<{ meetingId: number; text: string } | null>(
     null,
@@ -819,10 +837,7 @@ export function MeetingsList({
     );
 
     return (
-      <div
-        data-testid="meeting-detail-view"
-        className="max-w-3xl w-full mx-auto space-y-3"
-      >
+      <PageContainer data-testid="meeting-detail-view" className="space-y-3">
         {isLiveActive && liveStatus ? (
           <OlderNoteWhileRecordingBanner
             liveTitle={liveBannerTitle}
@@ -953,165 +968,174 @@ export function MeetingsList({
             </div>
           </header>
         </div>
-        <MeetingNotesSection
-          recording={false}
-          snapshot={detailNotes}
-          notepadDraft={detailNotepad}
-          segments={detailSegments}
-          hasSpokenSegments={hasSpoken}
-          onNotepadChange={(val) => {
-            setDetailNotepad(val);
-            pendingNotepadRef.current = {
-              meetingId: selectedMeeting.id,
-              text: val,
-            };
-            if (notepadTimerRef.current !== null) {
-              clearTimeout(notepadTimerRef.current);
-            }
-            notepadTimerRef.current = setTimeout(() => {
-              flushDetailNotepad();
-            }, NOTEPAD_SAVE_DEBOUNCE_MS);
-          }}
-          onJumpToSegment={jumpToTimestamp}
-          onRetry={() => {
-            const mid = selectedMeeting.id;
-            setFinishingIds((prev) =>
-              prev.includes(mid) ? prev : [...prev, mid],
-            );
-            setDetailNotes((prev) => ({
-              meeting_id: mid,
-              state: "running",
-              progress_label: prev?.progress_label ?? null,
-              progress_step: 1,
-              progress_total: 1,
-              elapsed_secs: 0,
-              estimate_secs: null,
-              time_to_notes_secs: null,
-              failure_reason: null,
-              notepad_text: detailNotepad,
-              lines: prev?.lines ?? [],
-              oversized_count: prev?.oversized_count ?? 0,
-            }));
-            void meetingCommands.retryMeetingNotes(mid).then((r) => {
-              if (r.status === "ok") setDetailNotes(r.data);
-            });
-          }}
-        />
-        {isLiveActive ? (
-          <p
-            data-testid="older-note-live-hint"
-            className="text-[12px] text-mid-gray"
-          >
-            {t("meetings.storage.olderNoteHint", { title: liveBannerTitle })}
-          </p>
-        ) : null}
-        <AddAudioControl
-          onConfirmAppendAudio={() => {
-            void meetingCommands
-              .requestAppendMeetingConsent(selectedMeeting.id)
-              .then((res) => {
-                if (res.status === "ok") {
-                  return meetingCommands.confirmAppendMeetingAudio(
-                    selectedMeeting.id,
-                    res.data,
-                  );
+        <div className={MEETING_SPLIT_GRID_CLASS}>
+          <div className={`${MEETING_SPLIT_NOTES_SCROLL_CLASS} space-y-3`}>
+            <MeetingNotesSection
+              recording={false}
+              snapshot={detailNotes}
+              notepadDraft={detailNotepad}
+              segments={detailSegments}
+              hasSpokenSegments={hasSpoken}
+              onNotepadChange={(val) => {
+                setDetailNotepad(val);
+                pendingNotepadRef.current = {
+                  meetingId: selectedMeeting.id,
+                  text: val,
+                };
+                if (notepadTimerRef.current !== null) {
+                  clearTimeout(notepadTimerRef.current);
                 }
-                return meetingCommands.appendMeetingAudio(selectedMeeting.id);
-              });
-          }}
-        />
-        <AskMeetingsView
-          meetingId={selectedMeeting.id}
-          initialMeetingTitle={selectedMeeting.title}
-          onJumpToCitation={(citation) => jumpToTimestamp(citation.start_ms)}
-        />
-        {SpeakerSplitSection ? (
-          <SpeakerSplitSection
-            meetingId={selectedMeeting.id}
-            segments={detailSegments}
-            onSlotsLoaded={(loaded) => {
-              setSpeakerNames(buildSpeakerNameMapFromSlots(loaded));
-            }}
-            onRenamed={(updated) => {
-              setSpeakerNames(buildSpeakerNameMapFromSlots(updated));
-              void openMeetingDetail(selectedMeeting);
-            }}
-          />
-        ) : null}
-        <LiveTranscriptSection
-          status={{
-            state: "idle",
-            elapsed_secs: Math.max(
-              0,
-              (selectedMeeting.ended_at ?? selectedMeeting.started_at) -
-                selectedMeeting.started_at,
-            ),
-            attendees: selectedMeeting.attendees ?? [],
-            meeting_id: selectedMeeting.id,
-            mic_name: null,
-            warnings: selectedMeeting.system_audio_silent
-              ? ["system_audio_silent"]
-              : [],
-          }}
-          segments={detailSegments}
-          showSpeakerLabels={Boolean(SpeakerSplitSection)}
-          speakerNames={speakerNames}
-          jumpTarget={jumpTarget}
-          onStop={() => {}}
-          searchQuery={transcriptQuery}
-          selectedKeys={selectedSpanKeys}
-          onSelectSegment={handleSelectSegment}
-          childrenBelowHeader={
-            selectedSpanKeys.length > 0 || confirmDeletePart ? (
-              <div className="space-y-2">
-                {selectedSpanKeys.length > 0 && !confirmDeletePart ? (
-                  <div className="flex flex-wrap items-center justify-end gap-2 text-[12px]">
-                    <button
-                      type="button"
-                      data-testid="delete-this-part-btn"
-                      onClick={() => setConfirmDeletePart(true)}
-                      className="rounded-[8px] border border-red-500/45 px-2.5 py-1 text-[12px] font-semibold text-red-600 cursor-pointer hover:bg-red-500/10"
-                    >
-                      {t("meetings.storage.deleteThisPart", "Delete this part")}
-                    </button>
-                  </div>
-                ) : null}
+                notepadTimerRef.current = setTimeout(() => {
+                  flushDetailNotepad();
+                }, NOTEPAD_SAVE_DEBOUNCE_MS);
+              }}
+              onJumpToSegment={jumpToTimestamp}
+              onRetry={() => {
+                const meetingId = selectedMeeting.id;
+                setDetailErrorKey(null);
+                void requestMeetingNotesRetry(
+                  meetingId,
+                  detailNotes?.meeting_id === meetingId ? detailNotes : null,
+                  detailNotepad,
+                  setDetailNotes,
+                  setFinishingIds,
+                  meetingCommands.retryMeetingNotes,
+                  () => {
+                    if (selectedIdRef.current === meetingId) {
+                      setDetailErrorKey("meetings.notes.failed");
+                    }
+                  },
+                );
+              }}
+            />
+            {isLiveActive ? (
+              <p
+                data-testid="older-note-live-hint"
+                className="text-[12px] text-mid-gray"
+              >
+                {t("meetings.storage.olderNoteHint", {
+                  title: liveBannerTitle,
+                })}
+              </p>
+            ) : null}
+            <AddAudioControl
+              onConfirmAppendAudio={() => {
+                const meetingId = selectedMeeting.id;
+                setDetailErrorKey(null);
+                void appendMeetingAudioWithConsent(
+                  meetingId,
+                  meetingCommands.requestAppendMeetingConsent,
+                  meetingCommands.confirmAppendMeetingAudio,
+                  () => {
+                    if (selectedIdRef.current === meetingId) {
+                      setDetailErrorKey("meetings.consent.cannotStart");
+                    }
+                  },
+                );
+              }}
+            />
+            <AskMeetingsView
+              meetingId={selectedMeeting.id}
+              initialMeetingTitle={selectedMeeting.title}
+              onJumpToCitation={(citation) =>
+                jumpToTimestamp(citation.start_ms)
+              }
+            />
+            {SpeakerSplitSection ? (
+              <SpeakerSplitSection
+                meetingId={selectedMeeting.id}
+                segments={detailSegments}
+                onSlotsLoaded={(loaded) => {
+                  setSpeakerNames(buildSpeakerNameMapFromSlots(loaded));
+                }}
+                onRenamed={(updated) => {
+                  setSpeakerNames(buildSpeakerNameMapFromSlots(updated));
+                  void openMeetingDetail(selectedMeeting);
+                }}
+              />
+            ) : null}
+          </div>
+          <div className={MEETING_SPLIT_STICKY_COLUMN_CLASS}>
+            <LiveTranscriptSection
+              status={{
+                state: "idle",
+                elapsed_secs: Math.max(
+                  0,
+                  (selectedMeeting.ended_at ?? selectedMeeting.started_at) -
+                    selectedMeeting.started_at,
+                ),
+                attendees: selectedMeeting.attendees ?? [],
+                meeting_id: selectedMeeting.id,
+                mic_name: null,
+                warnings: selectedMeeting.system_audio_silent
+                  ? ["system_audio_silent"]
+                  : [],
+              }}
+              segments={detailSegments}
+              showSpeakerLabels={Boolean(SpeakerSplitSection)}
+              speakerNames={speakerNames}
+              jumpTarget={jumpTarget}
+              onStop={() => {}}
+              searchQuery={transcriptQuery}
+              selectedKeys={selectedSpanKeys}
+              onSelectSegment={handleSelectSegment}
+              transcriptScrollClassName={MEETING_SPLIT_TRANSCRIPT_SCROLL_CLASS}
+              childrenBelowHeader={
+                selectedSpanKeys.length > 0 || confirmDeletePart ? (
+                  <div className="space-y-2">
+                    {selectedSpanKeys.length > 0 && !confirmDeletePart ? (
+                      <div className="flex flex-wrap items-center justify-end gap-2 text-[12px]">
+                        <button
+                          type="button"
+                          data-testid="delete-this-part-btn"
+                          onClick={() => setConfirmDeletePart(true)}
+                          className="rounded-[8px] border border-red-500/45 px-2.5 py-1 text-[12px] font-semibold text-red-600 cursor-pointer hover:bg-red-500/10"
+                        >
+                          {t(
+                            "meetings.storage.deleteThisPart",
+                            "Delete this part",
+                          )}
+                        </button>
+                      </div>
+                    ) : null}
 
-                {confirmDeletePart ? (
-                  <div
-                    role="alertdialog"
-                    data-testid="confirm-delete-part"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-red-500/40 bg-red-500/10 p-3 text-[12.5px]"
-                  >
-                    <p className="font-medium text-text">
-                      {t(
-                        "meetings.storage.deletePartConfirm",
-                        "Delete these lines from the transcript, the audio and the notes? This can't be undone.",
-                      )}
-                    </p>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteSelectedPart()}
-                        className="rounded-[8px] border border-red-600 bg-red-600 px-3 py-1 text-[12px] font-semibold text-white cursor-pointer"
+                    {confirmDeletePart ? (
+                      <div
+                        role="alertdialog"
+                        data-testid="confirm-delete-part"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-red-500/40 bg-red-500/10 p-3 text-[12.5px]"
                       >
-                        {t("meetings.list.delete")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeletePart(false)}
-                        className="rounded-[8px] border border-mid-gray/45 px-2.5 py-1 text-[12px] text-text cursor-pointer"
-                      >
-                        {t("meetings.consent.cancel")}
-                      </button>
-                    </div>
+                        <p className="font-medium text-text">
+                          {t(
+                            "meetings.storage.deletePartConfirm",
+                            "Delete these lines from the transcript, the audio and the notes? This can't be undone.",
+                          )}
+                        </p>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteSelectedPart()}
+                            className="rounded-[8px] border border-red-600 bg-red-600 px-3 py-1 text-[12px] font-semibold text-white cursor-pointer"
+                          >
+                            {t("meetings.list.delete")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeletePart(false)}
+                            className="rounded-[8px] border border-mid-gray/45 px-2.5 py-1 text-[12px] text-text cursor-pointer"
+                          >
+                            {t("meetings.consent.cancel")}
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
-                ) : null}
-              </div>
-            ) : null
-          }
-        />
-      </div>
+                ) : null
+              }
+            />
+          </div>
+        </div>
+      </PageContainer>
     );
   }
 
