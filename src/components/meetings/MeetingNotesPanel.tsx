@@ -340,7 +340,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
         <h4 className="text-[12px] font-semibold text-mid-gray">
           {rawHeading ? headingKey : t(headingKey)}
         </h4>
-        <ul className="max-w-[70ch] space-y-0.5 text-[12.5px] text-text">
+        <ul className="prose-measure space-y-0.5 text-[12.5px] text-text">
           {items.map((item, idx) => {
             const start = notesOnly ? null : item.start_ms;
             const timeLabel = start === null ? null : formatNoteTime(start);
@@ -573,7 +573,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
               {t("meetings.notes.failed")}
             </p>
             {failureReasonMessage(snapshot.failure_reason, t) ? (
-              <p className="max-w-[70ch] text-[12px] text-mid-gray">
+              <p className="prose-measure text-[12px] text-mid-gray">
                 {failureReasonMessage(snapshot.failure_reason, t)}
               </p>
             ) : null}
@@ -612,7 +612,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
           </span>
         </div>
         {citedLines.length > 0 ? (
-          <ul className="max-w-[70ch] space-y-1.5 text-[13.5px] text-text">
+          <ul className="prose-measure space-y-1.5 text-[13.5px] text-text">
             {citedLines.map((item, idx) => {
               const timeLabel = formatNoteTime(item.start_ms);
               const cite = `[${timeLabel}]`;
@@ -719,7 +719,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
             )}
           </div>
         </div>
-        <p className="max-w-[70ch] text-[12px] text-mid-gray">
+        <p className="prose-measure text-[12px] text-mid-gray">
           {t(
             "meetings.notes.leftOutRule",
             "Ideas that were rejected or left as maybe are not notes. They stay in the transcript.",
@@ -729,7 +729,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
     );
 
     return (
-      <div className="!mt-0">
+      <div className="!mt-0 @container/notes">
         <div className="my-4 flex items-center justify-start">
           <div
             role="group"
@@ -771,7 +771,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
         {!notesOnly && activeView === "left_out" ? (
           leftOutSection
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
+          <div className="grid grid-cols-1 @[640px]/notes:grid-cols-2 gap-3 items-stretch">
             {notepadCard(5)}
             <section
               data-testid="frame-14-notes"
@@ -798,7 +798,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
               {!notesOnly && (
                 <p
                   data-testid="notes-cite-rule"
-                  className="max-w-[70ch] pt-0.5 text-[11px] leading-[15px] text-mid-gray"
+                  className="prose-measure pt-0.5 text-[11px] leading-[15px] text-mid-gray"
                 >
                   {t("meetings.notes.citeRule")}
                 </p>

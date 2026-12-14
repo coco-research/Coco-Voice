@@ -455,7 +455,7 @@ pub mod meetings_ext {
         let kind =
             crate::mcp_store::audit_read_kind(&entry.tool, entry.kind.as_deref()).to_string();
         let target_title = match kind.as_str() {
-            "list" | "todos" | "ask_user" => String::new(),
+            "list" | "todos" | "actions" | "ask_user" => String::new(),
             "live" if entry.target == "none" => String::new(),
             _ => entry.target,
         };
@@ -1099,6 +1099,24 @@ mod plan_c_agent_access_tests {
                 format_mcp_command_line(Some(Path::new(non_utf8))),
                 MCP_FALLBACK_COMMAND
             );
+        }
+    }
+
+    #[test]
+    fn actions_audit_hides_the_target_title() {
+        for kind in [Some("actions".into()), None] {
+            let row = map_agent_read_audit(
+                0,
+                AgentReadEntry {
+                    ts: 1_700_000_500,
+                    client: "Fixture".into(),
+                    tool: "list_meeting_actions".into(),
+                    target: "Fixture title".into(),
+                    kind,
+                },
+            );
+            assert_eq!(row.kind, "actions");
+            assert!(row.target_title.is_empty());
         }
     }
 

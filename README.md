@@ -6,7 +6,7 @@
     <img
       src="assets/branding/banner-dark.png"
       width="100%"
-      alt="Coco Voice v0.26.1 by Coco Research — on-device dictation and meeting notes that type straight into the app you have open."
+      alt="Coco Voice v0.28.0 by Coco Research — on-device dictation and meeting notes that type straight into the app you have open."
     />
   </picture>
 </p>
@@ -43,10 +43,10 @@ Talking is faster than typing, but most dictation tools record you, send the aud
 
 ### For users
 
-Release `0.26.1` targets macOS (`_aarch64.dmg` for Apple Silicon and `_x64.dmg` for Intel), Windows `x64` (`_x64-setup.exe` per-user NSIS installer with bundled ONNX Runtime, plus `_x64_en-US.msi`), and Linux (`_amd64.AppImage`, `_amd64.deb`, and `.x86_64.rpm`). Every release publishes `SHA256SUMS`, `latest.json`, and minisign `.sig` updater signatures on the [latest release](https://github.com/coco-research/Coco-Voice/releases/latest) page. Step-by-step macOS, Windows x64, and Linux x64 install and checksum verification instructions are in [INSTALL.md](INSTALL.md). <!-- x-release-please-version -->
+Release `0.28.0` targets macOS (`_aarch64.dmg` for Apple Silicon and `_x64.dmg` for Intel), Windows `x64` (`_x64-setup.exe` per-user NSIS installer with bundled ONNX Runtime, plus `_x64_en-US.msi`), and Linux (`_amd64.AppImage`, `_amd64.deb`, and `.x86_64.rpm`). Every release publishes `SHA256SUMS`, `latest.json`, and minisign `.sig` updater signatures on the [latest release](https://github.com/coco-research/Coco-Voice/releases/latest) page. Step-by-step macOS, Windows x64, and Linux x64 install and checksum verification instructions are in [INSTALL.md](INSTALL.md). <!-- x-release-please-version -->
 
 - **macOS (Apple Silicon & Intel):** Download the `.dmg` for your Mac from the [latest release](https://github.com/coco-research/Coco-Voice/releases/latest), drag **Coco Voice** into **Applications**, and on first launch right-click **Coco Voice** in Applications → **Open** → **Open** (a one-time step while builds use self-signed code signing rather than paid Apple notarization).
-- **Windows x64:** Download `Coco.Voice_0.26.1_x64-setup.exe`, optionally verify its SHA-256 with `Get-FileHash` against `SHA256SUMS`, and if Windows SmartScreen prompts on first launch click **More info** → **Run anyway**. <!-- x-release-please-version -->
+- **Windows x64:** Download `Coco.Voice_0.28.0_x64-setup.exe`, optionally verify its SHA-256 with `Get-FileHash` against `SHA256SUMS`, and if Windows SmartScreen prompts on first launch click **More info** → **Run anyway**. <!-- x-release-please-version -->
 - **Linux x64:** Download the `_amd64.AppImage` (`chmod +x` and run) or install the `_amd64.deb` / `.x86_64.rpm` package from the [latest release](https://github.com/coco-research/Coco-Voice/releases/latest).
 
 On first launch macOS asks for Microphone and Accessibility permissions (Accessibility enables the global push-to-talk shortcut and paste keystroke; signing with the fixed Coco Research certificate preserves Accessibility across updates). Choose and download a local speech model in onboarding — default push-to-talk is `Option+Space` on macOS and `Ctrl+Space` on Windows and Linux.
@@ -80,7 +80,7 @@ CMAKE_POLICY_VERSION_MINIMUM=3.5 bun run tauri dev
 - You pick a local model: Whisper, Parakeet, Moonshine, and other architectures, through transcribe-cpp, with older ONNX models through transcribe-rs.
 - transcribe.cpp uses the GPU when one is there: Metal on macOS, Vulkan on Windows x64 and Linux, and the CPU otherwise. A Windows on ARM build of the speech engine is CPU only.
 - You can clean a transcript afterwards through an OpenAI-compatible API, or through Apple Intelligence on Apple Silicon when that provider was compiled in. The 0.9.5 download does not include Apple Intelligence because the provider is a stub.
-- Names and fixes stay local: custom words, whole-word corrections, and a transcript history stored in a database on disk.
+- Names and fixes stay local: custom words, whole-word corrections, and a transcript history stored on disk.
 - The settings window is translated into 22 languages.
 
 ## How it works
@@ -95,7 +95,7 @@ The shortcut opens the microphone through cpal. Silero voice activity detection 
 
 ## Status and roadmap
 
-Coco Voice `0.26.1` ships local dictation, custom vocabulary and whole-word corrections, local SQLite transcript history, minisign-verified in-app updates, and local meeting capture/notes infrastructure. See [CHANGELOG.md](CHANGELOG.md) for version-by-version changes and [INSTALL.md](INSTALL.md) for platform setup notes. <!-- x-release-please-version -->
+Coco Voice `0.28.0` ships local dictation, custom vocabulary and whole-word corrections, local SQLite transcript history, minisign-verified in-app updates, and local meeting capture/notes infrastructure. See [CHANGELOG.md](CHANGELOG.md) for version-by-version changes and [INSTALL.md](INSTALL.md) for platform setup notes. <!-- x-release-please-version -->
 
 ## Models and licences
 

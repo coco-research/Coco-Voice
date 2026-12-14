@@ -9,7 +9,7 @@ pub use audio::unlink_regular_file_non_unix;
 pub use audio::{
     is_microphone_access_denied, is_no_input_device_error, list_input_devices, list_output_devices,
     read_wav_samples, save_wav_file, save_wav_file_exclusive, verify_wav_file, AudioRecorder,
-    CpalDeviceInfo, ExclusiveWavError, VadPolicy,
+    CpalDeviceInfo, ExclusiveWavError, StreamErrorCallback, StreamErrorKind, VadPolicy,
 };
 pub use text::{
     apply_corrections, apply_custom_words, filter_transcription_output, resolve_take_language,

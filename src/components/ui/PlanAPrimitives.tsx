@@ -329,7 +329,7 @@ export const Notice: React.FC<NoticeProps> = ({
     } ${className}`}
   >
     <h3 className="text-[15px] font-semibold text-text">{title}</h3>
-    <p className="max-w-[70ch] text-[13px] leading-[19px] text-mid-gray">
+    <p className="prose-measure text-[13px] leading-[19px] text-mid-gray">
       {body}
     </p>
     <div className="pt-0.5">
