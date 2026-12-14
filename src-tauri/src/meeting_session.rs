@@ -21,7 +21,7 @@ use crate::managers::meeting_chunker::{
 };
 use crate::managers::meetings::{DeleteOutcome, MeetingsStore};
 use crate::managers::model::ModelManager;
-use crate::managers::transcription::TranscriptionManager;
+use crate::managers::transcription::{TranscriptionManager, MEETING_STOP_WAIT};
 use crate::meeting_controller::{
     MeetingEnd, MeetingRecorders, MeetingRefusal, MeetingWarning, SessionPoll, StartedMeeting,
 };
@@ -103,6 +103,8 @@ pub struct MeetingSession {
     test_pin: Option<Arc<dyn Fn(&str) + Send + Sync>>,
     test_load: Option<Arc<dyn Fn(i64, &str) + Send + Sync>>,
     test_clear: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(test)]
+    test_stop: Option<Arc<dyn Fn() + Send + Sync>>,
     #[cfg(all(test, target_os = "macos"))]
     test_tap_start:
         Option<Arc<dyn Fn() -> Result<(), crate::meetings_tap::TapError> + Send + Sync>>,
@@ -123,6 +125,8 @@ impl MeetingSession {
             test_pin: None,
             test_load: None,
             test_clear: None,
+            #[cfg(test)]
+            test_stop: None,
             #[cfg(all(test, target_os = "macos"))]
             test_tap_start: None,
             #[cfg(test)]
@@ -150,11 +154,18 @@ impl MeetingSession {
             test_pin: Some(pin),
             test_load: None,
             test_clear: Some(clear),
+            test_stop: None,
             #[cfg(target_os = "macos")]
             test_tap_start: None,
             test_mic_armed: None,
             test_mic: None,
         }
+    }
+
+    #[cfg(test)]
+    fn with_test_stop(mut self, stop: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.test_stop = Some(stop);
+        self
     }
 
     #[cfg(test)]
@@ -378,6 +389,15 @@ impl MeetingSession {
         let Some(active) = active else {
             return Vec::new();
         };
+        #[cfg(test)]
+        if let Some(stop) = &self.test_stop {
+            stop();
+        }
+        if let Some(app) = &self.app {
+            if let Some(tm) = app.try_state::<Arc<TranscriptionManager>>() {
+                tm.begin_meeting_stop(MEETING_STOP_WAIT);
+            }
+        }
         let warnings = finish_active(active, reason);
         self.clear_runtime();
         warnings
@@ -932,6 +952,80 @@ mod tests {
 
     fn set_meeting_active_now() -> bool {
         crate::managers::meetings::meeting_is_active()
+    }
+
+    #[test]
+    fn stop_releases_a_leased_feed_records_a_gap_and_dispatches_notes() {
+        use crate::meeting_controller::{MeetingController, MeetingState};
+        use std::time::{Duration, Instant};
+
+        struct Recorders(Arc<MeetingSession>);
+        impl MeetingRecorders for Recorders {
+            fn start(&self) -> Result<StartedMeeting, MeetingRefusal> {
+                self.0.start()
+            }
+
+            fn stop(&self, id: i64, reason: MeetingEnd) -> Vec<MeetingWarning> {
+                self.0.stop(id, reason)
+            }
+        }
+
+        let _guard = test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let tm = Arc::new(TranscriptionManager::new_for_test(app.handle().clone()));
+        tm.lease_engine_for_test(PARAKEET);
+        let (entered, waiting) = mpsc::channel();
+        let transcriber = Arc::clone(&tm);
+        let stop_tm = Arc::clone(&tm);
+        let wait = Duration::from_millis(40);
+        let session = Arc::new(
+            MeetingSession::for_test(
+                dir.path().to_path_buf(),
+                PARAKEET,
+                vec![PARAKEET.into()],
+                Arc::new(move |samples| {
+                    let _ = entered.send(());
+                    transcriber
+                        .transcribe_meeting_chunk(samples)
+                        .map_err(|err| err.to_string())
+                }),
+                Arc::new(|_| {}),
+                Arc::new(|| {}),
+            )
+            .with_test_stop(Arc::new(move || stop_tm.begin_meeting_stop(wait))),
+        );
+        let controller = Arc::new(MeetingController::new(Box::new(Recorders(Arc::clone(
+            &session,
+        )))));
+        controller.open_consent();
+        let id = controller.confirm_start().unwrap().meeting_id.unwrap();
+        session.push_others(&vec![0.5; 16_000 * 31]);
+        waiting.recv_timeout(Duration::from_secs(1)).unwrap();
+        let (queue, queued) = mpsc::channel();
+        let start = Instant::now();
+        let stopping = controller.stop_in_background(
+            |_| {},
+            move |id| {
+                queue.send(id).unwrap();
+            },
+        );
+        assert_eq!(stopping.state, MeetingState::Stopping);
+        let queued_id = queued.recv_timeout(wait + Duration::from_secs(1));
+        tm.release_engine_lease_for_test(PARAKEET);
+
+        assert_eq!(queued_id.unwrap(), Some(id));
+        assert!(start.elapsed() < wait + Duration::from_secs(1));
+        assert_eq!(controller.state(), MeetingState::Idle);
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        assert_eq!(store.meeting(id).unwrap().status, "transcript_ready");
+        assert!(store
+            .segments(id)
+            .unwrap()
+            .iter()
+            .any(|segment| segment.text.is_empty()));
     }
 
     #[test]
