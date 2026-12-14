@@ -296,7 +296,8 @@ trait LiveMicStream: Send {
 
 impl LiveMicStream for AudioRecorder {
     fn close(&mut self) -> Result<()> {
-        AudioRecorder::close(self).map_err(|e| anyhow!("{e}"))
+        AudioRecorder::close(self)
+            .map_err(|e| anyhow!("Failed to close the meeting microphone: {e}"))
     }
 }
 
@@ -650,6 +651,14 @@ impl MeetingMic {
         self.reopen()
     }
 
+    fn on_input_rate_changed_gen(&self, gen: u64, new_rate: u32) -> Result<()> {
+        if self.on_stream_died_gen(gen, &format!("input sample rate changed to {new_rate} Hz")) {
+            self.reopen()
+        } else {
+            Ok(())
+        }
+    }
+
     /// Reopen after a pause and close the gap. On failure the track stays
     /// paused and the gap stays open, so a later success covers the whole hole.
     pub fn reopen(&self) -> Result<()> {
@@ -890,8 +899,7 @@ fn watch_loop(mic: MeetingMic) {
             }
         } else if last_probe.elapsed() >= poll_interval {
             last_probe = Instant::now();
-            backoff = init_backoff;
-            next_reopen = None;
+            let gen = mic.stream_gen.load(Ordering::SeqCst);
             let active_mic = mic.mic_name();
             let active_rate = *mic.sample_rate.lock().unwrap_or_else(|e| e.into_inner());
             match mic
@@ -899,21 +907,25 @@ fn watch_loop(mic: MeetingMic) {
                 .probe_device(mic.device_name.as_deref(), active_mic.as_deref())
             {
                 DeviceProbe::Missing(reason) => {
-                    mic.on_stream_died(&reason);
-                    backoff = init_backoff;
-                    next_reopen = Some(Instant::now() + backoff);
+                    if mic.on_stream_died_gen(gen, &reason) {
+                        backoff = init_backoff;
+                        next_reopen = Some(Instant::now() + backoff);
+                    }
                 }
                 DeviceProbe::Present {
                     sample_rate: Some(r),
                 } if active_rate.is_some_and(|o| o != r) => {
                     backoff = init_backoff;
                     next_reopen = mic
-                        .on_input_rate_changed(r)
+                        .on_input_rate_changed_gen(gen, r)
                         .is_err()
                         .then(|| Instant::now() + backoff);
                     last_probe = Instant::now();
                 }
-                DeviceProbe::Present { .. } => {}
+                DeviceProbe::Present { .. } => {
+                    backoff = init_backoff;
+                    next_reopen = None;
+                }
             }
         }
 
@@ -1290,6 +1302,7 @@ mod tests {
         closes: Arc<AtomicUsize>,
         fail_reopens: AtomicBool,
         state: Mutex<(u32, DeviceProbe, Vec<u32>)>,
+        probe_tx: Mutex<Option<std::sync::mpsc::Sender<()>>>,
         hooks: Mutex<(Option<MicFrameHook>, Option<MicErrorHook>)>,
         block_open: Mutex<Option<BlockGate>>,
     }
@@ -1304,6 +1317,7 @@ mod tests {
                 closes: Arc::new(AtomicUsize::new(0)),
                 fail_reopens: AtomicBool::new(false),
                 state: Mutex::new((rate, probe, Vec::new())),
+                probe_tx: Mutex::new(None),
                 hooks: Mutex::new((None, None)),
                 block_open: Mutex::new(None),
             })
@@ -1362,7 +1376,11 @@ mod tests {
             ))
         }
         fn probe_device(&self, _selected: Option<&str>, _active_mic: Option<&str>) -> DeviceProbe {
-            self.state.lock().unwrap().1.clone()
+            let state = self.state.lock().unwrap();
+            if let Some(tx) = self.probe_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            state.1.clone()
         }
     }
 
@@ -1537,6 +1555,52 @@ mod tests {
             (1..=5).contains(&reopens),
             "reopens over 200ms with 25ms backoff must stay bounded in 1..=5, got {reopens}"
         );
+    }
+
+    fn assert_stale_probe_ignored(probe: DeviceProbe) {
+        let dir = tempfile::tempdir().unwrap();
+        let ops = FakeMicOps::new(48_000);
+        let mic = test_mic(dir.path(), ops.clone(), 20, 25, 80);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let gate = lock_mic_gate();
+        {
+            // Arm the signal with the result so an earlier probe cannot consume it.
+            let mut state = ops.state.lock().unwrap();
+            state.1 = probe;
+            *ops.probe_tx.lock().unwrap() = Some(tx.clone());
+        }
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        // Replace stream 1 while the watcher still needs the gate to close it.
+        mic.close_stream();
+        mic.start_stream().unwrap();
+        assert_eq!(ops.closes.load(Ordering::SeqCst), 1);
+        ops.set_rate(48_000);
+        *ops.probe_tx.lock().unwrap() = Some(tx);
+        drop(gate);
+
+        // A second probe proves the watcher finished handling the stale result.
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(ops.closes.load(Ordering::SeqCst), 1);
+        assert_eq!(ops.opens.load(Ordering::SeqCst), 2);
+        assert!(!mic.is_paused() && mic.error().is_none() && mic.gaps().is_empty());
+        let before = read_back(&mic).len();
+        let frames = tone(0.1);
+        ops.emit_frames(&frames);
+        assert_eq!(read_back(&mic).len(), before + frames.len());
+        mic.stop();
+    }
+
+    #[test]
+    fn probe_missing_after_concurrent_reopen_does_not_close_new_stream() {
+        assert_stale_probe_ignored(DeviceProbe::Missing("fixture missing".into()));
+    }
+
+    #[test]
+    fn probe_rate_change_after_concurrent_reopen_does_not_close_new_stream() {
+        assert_stale_probe_ignored(DeviceProbe::Present {
+            sample_rate: Some(16_000),
+        });
     }
 
     #[test]
