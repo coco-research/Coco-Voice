@@ -1,32 +1,37 @@
+<!-- x-release-please-start-version -->
 <p align="center">
-  <img
-    src="docs/assets/coco-voice-hero.png"
-    width="100%"
-    alt="Coco Voice. Hold a key, speak, and your words land in the app you already have open. The speech model runs on your own computer."
-  />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/banner-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/banner-light.png" />
+    <img
+      src="assets/branding/banner-dark.png"
+      width="100%"
+      alt="Coco Voice v0.27.0 by Coco Research — on-device dictation and meeting notes that type straight into the app you have open."
+    />
+  </picture>
 </p>
+<!-- x-release-please-end -->
 
 <h1 align="center">Coco Voice</h1>
 
 <p align="center">
-  Desktop dictation for people who want speech typed into the app they already
-  have open.
+  On-device dictation and meeting notes for macOS, Windows x64, and Linux x64.
 </p>
 
 <p align="center">
   <a href="LICENSE"
     ><img
       alt="Licence: MIT"
-      src="https://img.shields.io/badge/licence-MIT-5F5F58?style=flat-square"
+      src="https://img.shields.io/badge/licence-MIT-5b8dff?style=flat-square&labelColor=03050b"
   /></a>
   <a href="https://github.com/coco-research/Coco-Voice/releases/latest"
     ><img
       alt="Latest release"
-      src="https://img.shields.io/github/v/release/coco-research/Coco-Voice?color=5F5F58&style=flat-square"
+      src="https://img.shields.io/github/v/release/coco-research/Coco-Voice?color=5b8dff&labelColor=03050b&style=flat-square"
   /></a>
   <img
-    alt="Ships for macOS Apple Silicon"
-    src="https://img.shields.io/badge/platform-macOS%20Apple%20Silicon-5F5F58?style=flat-square"
+    alt="Platforms: macOS, Windows x64, Linux x64"
+    src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20x64%20%7C%20Linux%20x64-5F5F58?style=flat-square&labelColor=03050b"
   />
 </p>
 
@@ -38,25 +43,13 @@ Talking is faster than typing, but most dictation tools record you, send the aud
 
 ### For users
 
-Release 0.9.6 ships installers for macOS, Windows, and Linux. macOS: `Coco.Voice_0.9.6_aarch64.dmg` (Apple Silicon) and `Coco.Voice_0.9.6_x64.dmg` (Intel). Windows: x64 and arm64 installers (`-setup.exe` and `.msi`). Linux: an AppImage, a `.deb`, and an `.rpm` for x86_64/amd64 and aarch64/arm64. Builds are ad-hoc signed and not notarized, so Gatekeeper warns the first time you open the Mac app. Updater artifacts carry `.sig` files and `latest.json`. There is also a `SHA256SUMS` file. On a Mac, [INSTALL.md](INSTALL.md) covers the one-time quarantine step.
+Release `0.27.0` targets macOS (`_aarch64.dmg` for Apple Silicon and `_x64.dmg` for Intel), Windows `x64` (`_x64-setup.exe` per-user NSIS installer with bundled ONNX Runtime, plus `_x64_en-US.msi`), and Linux (`_amd64.AppImage`, `_amd64.deb`, and `.x86_64.rpm`). Every release publishes `SHA256SUMS`, `latest.json`, and minisign `.sig` updater signatures on the [latest release](https://github.com/coco-research/Coco-Voice/releases/latest) page. Step-by-step macOS, Windows x64, and Linux x64 install and checksum verification instructions are in [INSTALL.md](INSTALL.md). <!-- x-release-please-version -->
 
-On an Apple Silicon Mac, one command downloads the latest release, copies Coco Voice into Applications, clears the quarantine flag, and launches it:
+- **macOS (Apple Silicon & Intel):** Download the `.dmg` for your Mac from the [latest release](https://github.com/coco-research/Coco-Voice/releases/latest), drag **Coco Voice** into **Applications**, and on first launch right-click **Coco Voice** in Applications → **Open** → **Open** (a one-time step while builds use self-signed code signing rather than paid Apple notarization).
+- **Windows x64:** Download `Coco.Voice_0.27.0_x64-setup.exe`, optionally verify its SHA-256 with `Get-FileHash` against `SHA256SUMS`, and if Windows SmartScreen prompts on first launch click **More info** → **Run anyway**. <!-- x-release-please-version -->
+- **Linux x64:** Download the `_amd64.AppImage` (`chmod +x` and run) or install the `_amd64.deb` / `.x86_64.rpm` package from the [latest release](https://github.com/coco-research/Coco-Voice/releases/latest).
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/coco-research/Coco-Voice/main/install.sh | bash
-```
-
-Or by hand on a Mac:
-
-1. Open the `.dmg` and drag **Coco Voice** into **Applications**.
-2. Clear quarantine, then launch:
-
-```bash
-xattr -dr com.apple.quarantine "/Applications/Coco Voice.app"
-open "/Applications/Coco Voice.app"
-```
-
-On first launch macOS asks for the microphone and for Accessibility. Accessibility is what lets the global shortcut and the paste keystroke work. After that, the app asks you to download a speech model. Nothing is transcribed until that download finishes. The default shortcut is hold Option+Space (push-to-talk). After an update, Accessibility may need to be granted again.
+On first launch macOS asks for Microphone and Accessibility permissions (Accessibility enables the global push-to-talk shortcut and paste keystroke; signing with the fixed Coco Research certificate preserves Accessibility across updates). Choose and download a local speech model in onboarding — default push-to-talk is `Option+Space` on macOS and `Ctrl+Space` on Windows and Linux.
 
 ### Build from source
 
@@ -87,7 +80,7 @@ CMAKE_POLICY_VERSION_MINIMUM=3.5 bun run tauri dev
 - You pick a local model: Whisper, Parakeet, Moonshine, and other architectures, through transcribe-cpp, with older ONNX models through transcribe-rs.
 - transcribe.cpp uses the GPU when one is there: Metal on macOS, Vulkan on Windows x64 and Linux, and the CPU otherwise. A Windows on ARM build of the speech engine is CPU only.
 - You can clean a transcript afterwards through an OpenAI-compatible API, or through Apple Intelligence on Apple Silicon when that provider was compiled in. The 0.9.5 download does not include Apple Intelligence because the provider is a stub.
-- Names and fixes stay local: custom words, whole-word corrections, and a transcript history stored in a database on disk.
+- Names and fixes stay local: custom words, whole-word corrections, and a transcript history stored on disk.
 - The settings window is translated into 22 languages.
 
 ## How it works
@@ -102,13 +95,7 @@ The shortcut opens the microphone through cpal. Silero voice activity detection 
 
 ## Status and roadmap
 
-This is a beta. The latest release is 0.9.6. See [CHANGELOG.md](CHANGELOG.md) for what changed. Today, on an Apple Silicon Mac, you can hold the shortcut, speak, and paste a local transcript, with history, custom words, and corrections. The app includes an updater that reads the latest GitHub release. The Mac build is ad-hoc signed and not notarized. Apple Intelligence is not in the 0.9.5 download.
-
-Next:
-
-1. A Coco-hosted model mirror, with sha256 checks on each download. [Pull request #2](https://github.com/coco-research/Coco-Voice/pull/2) is open.
-2. Per-app profiles, plus cleanup that stays on the device with a local model. [Pull request #3](https://github.com/coco-research/Coco-Voice/pull/3) is open (still a draft).
-3. Meeting mode: long-form capture and summaries on the device. Planned. There is no pull request yet.
+Coco Voice `0.27.0` ships local dictation, custom vocabulary and whole-word corrections, local SQLite transcript history, minisign-verified in-app updates, and local meeting capture/notes infrastructure. See [CHANGELOG.md](CHANGELOG.md) for version-by-version changes and [INSTALL.md](INSTALL.md) for platform setup notes. <!-- x-release-please-version -->
 
 ## Models and licences
 
@@ -134,20 +121,36 @@ Coco Voice is in a feature freeze. A pull request for a new feature the communit
 
 Coco Voice is a fork of [Handy](https://github.com/cjpais/Handy) by CJ Pais, which is also MIT. Handy is the speech pipeline this app still runs: recording, local models, shortcuts, and paste. Thank you to CJ Pais and the Handy contributors.
 
-On top of that fork, Coco Voice changed the name, the parrot mark, and the blue theme. It added the macOS install helper and an updater signed for this repository. On macOS, after updating, Accessibility may need to be granted again. It also added Apple Intelligence as an on-device cleanup provider when the app is built with full Xcode, and a speak-a-correction shortcut that replaces the last dictation, including corrections learned from edits you make in history.
+On top of that fork, Coco Voice adopted the Coco Research luminous orb mark and deep-space blue theme, added macOS and Windows x64 installer packaging plus minisign-verified GitHub Release updates, added Apple Intelligence as an on-device cleanup provider when built with full Xcode, and added a speak-a-correction shortcut that learns from history edits.
 
 Key libraries: [transcribe-cpp](https://github.com/handy-computer/transcribe.cpp), transcribe-rs, Silero VAD, and [Tauri](https://tauri.app/).
+
+### Speech models (CC BY 4.0)
+
+- **[Moondream Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra/tree/73175eb7aeb0d82f1e2a6b53b3aabc10a90bcd0b)** — Moondream (based on NVIDIA parakeet-tdt-0.6b-v3). Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: converted to GGUF by handy-computer.
+- **[Canary 180M Flash](https://huggingface.co/nvidia/canary-180m-flash/tree/b12ab418510d093e83890178fd0e8b0d0f7918a6)** — NVIDIA NeMo. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: converted to GGUF / ONNX by handy-computer / istupakov/onnx-asr.
+- **[Canary 1B Flash](https://huggingface.co/nvidia/canary-1b-flash/tree/a9a55e0295e7dd50d0c8c2a19491900a0daf24f3)** — NVIDIA NeMo. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: converted to GGUF by handy-computer.
+- **[Canary 1B v2](https://huggingface.co/nvidia/canary-1b-v2/tree/87bc52657add533cd0156b3fc1aef027280754bf)** — NVIDIA. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: converted to GGUF / ONNX by handy-computer / istupakov/onnx-asr.
+- **[Canary-Qwen-2.5B](https://huggingface.co/nvidia/canary-qwen-2.5b/tree/b1469e1bba1cfe140205529c79c434ca47180960)** — NVIDIA NeMo. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: converted to GGUF by handy-computer. Copyright NVIDIA "Canary-1B-Flash" - CC-BY-4.0 License; Copyright 2025 Alibaba Cloud (Qwen3-1.7B, Apache-2.0).
+- **[Parakeet CTC 0.6B (en)](https://huggingface.co/nvidia/parakeet-ctc-0.6b/tree/ad09ba1cc62743fbc9814de5d2016fca9096485a)** — NVIDIA NeMo and Suno.ai. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: converted to GGUF by handy-computer.
+- **[Parakeet CTC 1.1B (en)](https://huggingface.co/nvidia/parakeet-ctc-1.1b/tree/a707e818195cb97c8f7da2fc36b221a29f69a5db)** — NVIDIA NeMo and Suno.ai. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: converted to GGUF by handy-computer.
+- **[Parakeet RNNT 0.6B (en)](https://huggingface.co/nvidia/parakeet-rnnt-0.6b/tree/c0c1f09fdc3f18b0b2ddbeafd5d6684f1b38078f)** — NVIDIA NeMo and Suno.ai. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: converted to GGUF by handy-computer.
+- **[Parakeet RNNT 1.1B (en)](https://huggingface.co/nvidia/parakeet-rnnt-1.1b/tree/a07b19e98a26c1873a3f2622c446a4a1ca6316cb)** — NVIDIA NeMo and Suno.ai. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: converted to GGUF by handy-computer.
+- **[Parakeet TDT 0.6B V2 (En)](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2/tree/1b149a3589351c96ddb101709fe7dd9c7069572f)** — NVIDIA. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: converted to GGUF / ONNX by handy-computer / istupakov/onnx-asr.
+- **[parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/tree/6d590f77001d318fb17a0b5bf7ee329a91b52598)** — NVIDIA. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: converted to GGUF / ONNX by handy-computer / istupakov/onnx-asr.
+- **[Parakeet TDT 1.1B (en)](https://huggingface.co/nvidia/parakeet-tdt-1.1b/tree/53276c6469d1f17a1352e30c4d11be3d0d7e9575)** — NVIDIA NeMo and Suno.ai. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: converted to GGUF by handy-computer.
+- **[Parakeet TDT-CTC 1.1B PnC(en)](https://huggingface.co/nvidia/parakeet-tdt_ctc-1.1b/tree/675e78684c83ae21e2a8fb042726b66d91b9ba3d)** — NVIDIA NeMo and Suno.ai. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: converted to GGUF by handy-computer.
+- **[Parakeet TDT-CTC 110M PnC(en)](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m/tree/431a349f3051ab85c22b9b7a2741b5fe77065665)** — NVIDIA NeMo and Suno.ai. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: converted to GGUF by handy-computer.
 
 ## More
 
 ### Platforms
 
-| Where you run it | What the code does                                                                                                                            |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| macOS            | Apple Silicon and Intel disk images. transcribe.cpp uses Metal. First launch asks for the microphone and Accessibility.                       |
-| Windows x64      | An x64 `-setup.exe` and `.msi`. transcribe.cpp uses Vulkan.                                                                                   |
-| Windows on ARM   | An arm64 `-setup.exe` and `.msi`. The speech engine is CPU-only.                                                                              |
-| Linux            | An AppImage, a `.deb`, and an `.rpm` for x86_64/amd64 and aarch64/arm64. transcribe.cpp uses Vulkan. The recording overlay is off by default. |
+| Where you run it | What the code does                                                                                                                      |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS            | Apple Silicon (`aarch64`) and Intel (`x64`) disk images. `transcribe.cpp` uses Metal. First launch asks for Microphone & Accessibility. |
+| Windows x64      | Per-user x64 `-setup.exe` (bundled ONNX Runtime) and `.msi`. `transcribe.cpp` uses Vulkan with CPU fallback.                            |
+| Linux x64        | `amd64` `.AppImage`, `.deb`, and `x86_64` `.rpm`. `transcribe.cpp` uses Vulkan with CPU fallback. Recording overlay is off by default.  |
 
 On Linux, `HANDY_NO_GTK_LAYER_SHELL=1` skips the GTK layer-shell overlay. Wayland paste depends on a typing tool such as `wtype`, `ydotool`, `dotool`, or `xdotool`. Install notes and the long build troubleshooting (Windows path length, AppImage, Intel Mac ONNX Runtime) are in [BUILD.md](BUILD.md).
 

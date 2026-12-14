@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Tooltip } from "./Tooltip";
 
 interface SettingContainerProps {
@@ -22,6 +23,7 @@ export const SettingContainer: React.FC<SettingContainerProps> = ({
   disabled = false,
   tooltipPosition = "top",
 }) => {
+  const { t } = useTranslation();
   const [showTooltip, setShowTooltip] = useState(false);
   const tooltipRef = useRef<HTMLDivElement>(null);
 
@@ -73,7 +75,7 @@ export const SettingContainer: React.FC<SettingContainerProps> = ({
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
-                aria-label="More information"
+                aria-label={t("common.moreInfo")}
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
@@ -110,7 +112,9 @@ export const SettingContainer: React.FC<SettingContainerProps> = ({
           <h3 className={`text-sm font-medium ${disabled ? "opacity-50" : ""}`}>
             {title}
           </h3>
-          <p className={`text-sm ${disabled ? "opacity-50" : ""}`}>
+          <p
+            className={`prose-measure text-sm ${disabled ? "opacity-50" : ""}`}
+          >
             {description}
           </p>
         </div>
@@ -146,7 +150,7 @@ export const SettingContainer: React.FC<SettingContainerProps> = ({
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
-                aria-label="More information"
+                aria-label={t("common.moreInfo")}
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
@@ -184,7 +188,7 @@ export const SettingContainer: React.FC<SettingContainerProps> = ({
         <h3 className={`text-sm font-medium ${disabled ? "opacity-50" : ""}`}>
           {title}
         </h3>
-        <p className={`text-sm ${disabled ? "opacity-50" : ""}`}>
+        <p className={`prose-measure text-sm ${disabled ? "opacity-50" : ""}`}>
           {description}
         </p>
       </div>

@@ -10,13 +10,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Set once a settings read fell back to defaults. After that, writes are
 /// refused so a read-modify-write can never save defaults over the user's file.
 static STORE_READ_FAILED: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "macos")]
+use crate::secret_store::{self, SecretStore, KEYCHAIN};
 use tauri::AppHandle;
+#[cfg(not(target_os = "macos"))]
 use tauri_plugin_store::StoreExt;
 
 pub const APPLE_INTELLIGENCE_PROVIDER_ID: &str = "apple_intelligence";
 pub const APPLE_INTELLIGENCE_DEFAULT_MODEL_ID: &str = "Apple Intelligence";
 pub const LOCAL_LLM_PROVIDER_ID: &str = "local_llm";
-pub const LOCAL_LLM_DEFAULT_MODEL_ID: &str = "Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf";
+pub const LOCAL_LLM_DEFAULT_MODEL_ID: &str =
+    "unsloth/Qwen3-4B-Instruct-2507-GGUF/Qwen3-4B-Instruct-2507-Q4_K_M.gguf";
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
 #[serde(rename_all = "lowercase")]
@@ -104,6 +108,40 @@ pub struct LLMPrompt {
 /// A single user-defined text correction. Every occurrence of `from` in the
 /// output is replaced with `to` as a case-insensitive, whole-word match. Applied
 /// as a deterministic final pass, after LLM post-processing and custom words.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Type)]
+pub struct SavedBlock {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default, alias = "trigger", alias = "name")]
+    pub cue: String,
+    #[serde(default, alias = "expansion")]
+    pub content: String,
+}
+
+fn default_true_flag() -> bool {
+    true
+}
+
+#[cfg(feature = "meetings")]
+pub(crate) fn default_delete_audio_after_notes() -> bool {
+    true
+}
+
+#[cfg(feature = "meetings")]
+pub(crate) fn default_meeting_language() -> String {
+    "auto".to_string()
+}
+
+#[cfg(feature = "meetings")]
+fn default_agent_scope_live() -> bool {
+    true
+}
+
+#[cfg(feature = "meetings")]
+fn default_agent_scope_past() -> bool {
+    true
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Type)]
 pub struct CorrectionPair {
     pub from: String,
@@ -114,6 +152,10 @@ pub struct CorrectionPair {
 pub struct PostProcessProvider {
     pub id: String,
     pub label: String,
+    #[serde(default)]
+    pub maker: String,
+    #[serde(default)]
+    pub country: String,
     pub base_url: String,
     #[serde(default)]
     pub allow_base_url_edit: bool,
@@ -192,11 +234,100 @@ pub enum AutoSubmitKey {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordingRetentionPeriod {
+    /// Legacy "never auto-delete" (keep forever). Stored as `"never"` for
+    /// backward compatibility with existing settings files; `"Never"` (never
+    /// store anything to disk) is controlled by `AppSettings::never_store_history`.
+    #[serde(alias = "forever")]
     Never,
     PreserveLimit,
+    #[serde(alias = "hours_24")]
+    Hours24,
+    #[serde(alias = "days_3")]
     Days3,
+    #[serde(alias = "weeks_2")]
     Weeks2,
+    #[serde(alias = "days_30")]
+    Days30,
+    #[serde(alias = "months_3")]
     Months3,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum KeepDictationsChoice {
+    Never,
+    #[serde(alias = "hours_24")]
+    Hours24,
+    #[serde(alias = "days_30")]
+    Days30,
+    Forever,
+    KeepLatest {
+        count: usize,
+    },
+    #[serde(alias = "days_3")]
+    Days3,
+    #[serde(alias = "weeks_2")]
+    Weeks2,
+    #[serde(alias = "months_3")]
+    Months3,
+}
+
+/// Applies a `KeepDictationsChoice` atomically to `never_store_history`,
+/// `recording_retention_period`, and `history_limit` without altering
+/// `keep_dictation_audio` (preserved for when storage is turned back on).
+pub fn apply_keep_dictations_choice(settings: &mut AppSettings, choice: &KeepDictationsChoice) {
+    match *choice {
+        KeepDictationsChoice::Never => {
+            settings.never_store_history = true;
+        }
+        KeepDictationsChoice::Hours24 => {
+            settings.never_store_history = false;
+            settings.recording_retention_period = RecordingRetentionPeriod::Hours24;
+        }
+        KeepDictationsChoice::Days30 => {
+            settings.never_store_history = false;
+            settings.recording_retention_period = RecordingRetentionPeriod::Days30;
+        }
+        KeepDictationsChoice::Forever => {
+            settings.never_store_history = false;
+            settings.recording_retention_period = RecordingRetentionPeriod::Never;
+        }
+        KeepDictationsChoice::KeepLatest { count } => {
+            settings.never_store_history = false;
+            settings.recording_retention_period = RecordingRetentionPeriod::PreserveLimit;
+            settings.history_limit = count;
+        }
+        KeepDictationsChoice::Days3 => {
+            settings.never_store_history = false;
+            settings.recording_retention_period = RecordingRetentionPeriod::Days3;
+        }
+        KeepDictationsChoice::Weeks2 => {
+            settings.never_store_history = false;
+            settings.recording_retention_period = RecordingRetentionPeriod::Weeks2;
+        }
+        KeepDictationsChoice::Months3 => {
+            settings.never_store_history = false;
+            settings.recording_retention_period = RecordingRetentionPeriod::Months3;
+        }
+    }
+}
+
+/// Reads the effective `KeepDictationsChoice` represented by the stored settings.
+pub fn keep_dictations_choice(settings: &AppSettings) -> KeepDictationsChoice {
+    if settings.never_store_history {
+        return KeepDictationsChoice::Never;
+    }
+    match settings.recording_retention_period {
+        RecordingRetentionPeriod::Hours24 => KeepDictationsChoice::Hours24,
+        RecordingRetentionPeriod::Days30 => KeepDictationsChoice::Days30,
+        RecordingRetentionPeriod::Never => KeepDictationsChoice::Forever,
+        RecordingRetentionPeriod::PreserveLimit => KeepDictationsChoice::KeepLatest {
+            count: settings.history_limit,
+        },
+        RecordingRetentionPeriod::Days3 => KeepDictationsChoice::Days3,
+        RecordingRetentionPeriod::Weeks2 => KeepDictationsChoice::Weeks2,
+        RecordingRetentionPeriod::Months3 => KeepDictationsChoice::Months3,
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
@@ -350,7 +481,7 @@ impl std::ops::DerefMut for SecretMap {
     }
 }
 
-/* still handy for composing the initial JSON in the store ------------- */
+/* useful for composing the initial JSON in the store ------------------ */
 /// The container-level `serde(default)` (backed by the `Default` impl below)
 /// guarantees every field — including ones added in the future — falls back to
 /// its `get_default_settings()` value when missing from a stored settings
@@ -455,7 +586,7 @@ pub struct AppSettings {
     pub post_process_models: HashMap<String, String>,
     #[serde(default = "default_post_process_prompts")]
     pub post_process_prompts: Vec<LLMPrompt>,
-    #[serde(default)]
+    #[serde(default = "default_post_process_selected_prompt_id")]
     pub post_process_selected_prompt_id: Option<String>,
     /// Enables the explicit iterative-correction feature. When on, the dedicated
     /// "correction" hotkey (empty by default; assigned in settings) lets the user
@@ -511,12 +642,94 @@ pub struct AppSettings {
     // Off by default; only when true may a local agent ask a question.
     #[serde(default)]
     pub agents_can_ask_enabled: bool,
+    #[serde(default)]
+    pub app_profiles: Vec<crate::app_profiles::AppProfile>,
+    #[serde(default)]
+    pub blocked_apps: Vec<String>,
+    #[serde(default)]
+    pub blocked_sites: Vec<crate::app_profiles::BlockedSite>,
+    #[serde(default)]
+    pub never_dictate_apps: Vec<String>,
+    #[serde(default)]
+    pub voice_pages_seeded: bool,
+    #[serde(default)]
+    pub saved_blocks: Vec<SavedBlock>,
+    #[serde(default)]
+    pub double_tap_hands_free: bool,
+    #[serde(default)]
+    pub hands_free_enabled: bool,
+    #[serde(default)]
+    pub never_store_history: bool,
+    #[serde(default)]
+    pub keep_dictation_audio: bool,
+    #[serde(default)]
+    pub pill_placement: Option<String>,
+    #[serde(default)]
+    pub microphone_priority: Vec<String>,
+    #[serde(default)]
+    pub agent_ask_enabled: bool,
+    #[serde(default = "default_true_flag")]
+    pub offer_remember_fix_enabled: bool,
+    #[serde(default = "default_true_flag")]
+    pub filler_word_removal_enabled: bool,
+    #[serde(default = "default_true_flag")]
+    pub repo_words_enabled: bool,
+    #[serde(default = "default_true_flag")]
+    pub code_editor_mode_enabled: bool,
+    #[serde(default)]
+    pub read_focused_text_enabled: bool,
+    #[serde(default)]
+    pub read_focused_window_context_enabled: bool,
+    #[serde(default)]
+    pub meeting_templates_seeded: bool,
+    #[cfg(feature = "meetings")]
+    #[serde(default = "default_delete_audio_after_notes")]
+    pub delete_audio_after_notes: bool,
+    #[cfg(feature = "meetings")]
+    #[serde(default)]
+    pub save_notes_as_markdown: bool,
+    #[cfg(feature = "meetings")]
+    #[serde(default)]
+    pub notes_markdown_folder: Option<String>,
+    #[cfg(feature = "meetings")]
+    #[serde(default)]
+    pub meeting_audio_retention_secs: Option<i64>,
+    #[cfg(feature = "meetings")]
+    #[serde(default)]
+    pub transcript_delete_after_days: Option<u32>,
+    #[cfg(feature = "meetings")]
+    #[serde(default = "default_meeting_language")]
+    pub meeting_language: String,
+    #[cfg(feature = "meetings")]
+    #[serde(default)]
+    pub meeting_custom_words: Vec<String>,
+    #[cfg(feature = "meetings")]
+    #[serde(default)]
+    pub agent_access_enabled: bool,
+    #[cfg(feature = "meetings")]
+    #[serde(default = "default_agent_scope_live")]
+    pub agent_access_live: bool,
+    #[cfg(feature = "meetings")]
+    #[serde(default = "default_agent_scope_past")]
+    pub agent_access_past: bool,
+    #[cfg(feature = "meetings")]
+    #[serde(default)]
+    pub agent_access_todos: bool,
     /// Beta switch for Meetings. Only present when the crate is built with
     /// `--features meetings`. A default build has no field, so a stored
     /// `meetings_enabled` key is ignored.
     #[cfg(feature = "meetings")]
     #[serde(default = "default_meetings_enabled")]
     pub meetings_enabled: bool,
+    #[cfg(feature = "meetings")]
+    #[serde(default)]
+    pub selected_calendars: Vec<String>,
+    #[cfg(feature = "meetings")]
+    #[serde(default)]
+    pub blocked_work_calendars: Vec<String>,
+    #[cfg(feature = "meetings")]
+    #[serde(default)]
+    pub allowed_work_calendars: Vec<String>,
 }
 
 fn default_model() -> String {
@@ -594,7 +807,7 @@ fn default_overlay_style() -> OverlayStyle {
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn default_meetings_enabled() -> bool {
-    false
+    true
 }
 
 /// Meetings UI shows only when the setting is on and `os` is macOS 14.4 or newer.
@@ -675,7 +888,7 @@ fn default_history_limit() -> usize {
 }
 
 fn default_recording_retention_period() -> RecordingRetentionPeriod {
-    RecordingRetentionPeriod::PreserveLimit
+    RecordingRetentionPeriod::Days30
 }
 
 fn default_audio_feedback_volume() -> f32 {
@@ -690,15 +903,21 @@ fn default_theme() -> Theme {
     Theme::System
 }
 
+pub const DEFAULT_POST_PROCESS_PROMPT_ID: &str = "default_improve_transcriptions";
+
+fn default_post_process_selected_prompt_id() -> Option<String> {
+    Some(DEFAULT_POST_PROCESS_PROMPT_ID.to_string())
+}
+
 fn default_post_process_enabled() -> bool {
-    // Coco: on-device post-processing is ON by default on Apple Silicon (uses the
-    // local Apple Intelligence provider — nothing leaves the machine). Off on other
-    // targets so the default never triggers an accidental cloud call.
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    // On-device post-processing is ON by default on macOS (Apple Intelligence on
+    // Apple Silicon, or the local llama.cpp model — nothing leaves the machine).
+    // Off on other targets so the default never triggers an accidental cloud call.
+    #[cfg(target_os = "macos")]
     {
         true
     }
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(not(target_os = "macos"))]
     {
         false
     }
@@ -728,13 +947,16 @@ fn default_show_tray_icon() -> bool {
 }
 
 fn default_post_process_provider_id() -> String {
-    // Coco: default to the on-device Apple Intelligence provider on Apple Silicon so
-    // the default post-processing path never leaves the machine.
+    // Default to an on-device provider on macOS so clean-up never leaves the machine.
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         APPLE_INTELLIGENCE_PROVIDER_ID.to_string()
     }
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+    {
+        LOCAL_LLM_PROVIDER_ID.to_string()
+    }
+    #[cfg(not(target_os = "macos"))]
     {
         "openai".to_string()
     }
@@ -745,6 +967,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "openai".to_string(),
             label: "OpenAI".to_string(),
+            maker: "OpenAI".into(),
+            country: "United States".into(),
             base_url: "https://api.openai.com/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -753,6 +977,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "zai".to_string(),
             label: "Z.AI".to_string(),
+            maker: "Zhipu AI".into(),
+            country: "China".into(),
             base_url: "https://api.z.ai/api/paas/v4".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -761,6 +987,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "openrouter".to_string(),
             label: "OpenRouter".to_string(),
+            // Serves models from many makers; the maker depends on the model chosen.
+            maker: "unknown".into(),
+            country: "unknown".into(),
             base_url: "https://openrouter.ai/api/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -769,6 +998,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "anthropic".to_string(),
             label: "Anthropic".to_string(),
+            maker: "Anthropic".into(),
+            country: "United States".into(),
             base_url: "https://api.anthropic.com/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -777,6 +1008,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "groq".to_string(),
             label: "Groq".to_string(),
+            // Serves models from many makers; the maker depends on the model chosen.
+            maker: "unknown".into(),
+            country: "unknown".into(),
             base_url: "https://api.groq.com/openai/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -785,6 +1019,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "cerebras".to_string(),
             label: "Cerebras".to_string(),
+            // Serves models from many makers; the maker depends on the model chosen.
+            maker: "unknown".into(),
+            country: "unknown".into(),
             base_url: "https://api.cerebras.ai/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -801,6 +1038,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         providers.push(PostProcessProvider {
             id: APPLE_INTELLIGENCE_PROVIDER_ID.to_string(),
             label: "Apple Intelligence".to_string(),
+            maker: "Apple".into(),
+            country: "United States".into(),
             base_url: "apple-intelligence://local".to_string(),
             allow_base_url_edit: false,
             models_endpoint: None,
@@ -812,6 +1051,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
     providers.push(PostProcessProvider {
         id: "bedrock_mantle".to_string(),
         label: "AWS Bedrock (Mantle)".to_string(),
+        // Serves models from many makers; the maker depends on the model chosen.
+        maker: "unknown".into(),
+        country: "unknown".into(),
         base_url: "https://bedrock-mantle.us-east-1.api.aws/v1".to_string(),
         allow_base_url_edit: false,
         models_endpoint: Some("/models".to_string()),
@@ -824,6 +1066,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
     providers.push(PostProcessProvider {
         id: LOCAL_LLM_PROVIDER_ID.to_string(),
         label: "Local (llama.cpp)".to_string(),
+        maker: "unknown".into(),
+        country: "unknown".into(),
         base_url: "llama-cpp://local".to_string(),
         allow_base_url_edit: false,
         models_endpoint: None,
@@ -834,6 +1078,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
     providers.push(PostProcessProvider {
         id: "custom".to_string(),
         label: "Custom".to_string(),
+        maker: "unknown".into(),
+        country: "unknown".into(),
         base_url: "http://localhost:11434/v1".to_string(),
         allow_base_url_edit: true,
         models_endpoint: Some("/models".to_string()),
@@ -1011,6 +1257,11 @@ fn ensure_post_process_defaults(settings: &mut AppSettings) -> bool {
             .find(|p| p.id == provider.id)
         {
             Some(existing) => {
+                if existing.maker != provider.maker || existing.country != provider.country {
+                    existing.maker = provider.maker;
+                    existing.country = provider.country;
+                    changed = true;
+                }
                 // Sync supports_structured_output field for existing providers (migration)
                 if existing.supports_structured_output != provider.supports_structured_output {
                     debug!(
@@ -1051,6 +1302,19 @@ fn ensure_post_process_defaults(settings: &mut AppSettings) -> bool {
                     .insert(provider.id.clone(), default_model);
                 changed = true;
             }
+        }
+    }
+
+    if settings.post_process_selected_prompt_id.is_none() {
+        let fallback_id = settings
+            .post_process_prompts
+            .iter()
+            .find(|p| p.id == DEFAULT_POST_PROCESS_PROMPT_ID)
+            .or_else(|| settings.post_process_prompts.first())
+            .map(|p| p.id.clone());
+        if fallback_id.is_some() {
+            settings.post_process_selected_prompt_id = fallback_id;
+            changed = true;
         }
     }
 
@@ -1116,6 +1380,17 @@ pub fn get_default_settings() -> AppSettings {
     // like a normal dictation but edits the last output and REPLACES it at the
     // cursor (see the "correction" action in actions.rs). Registered only while
     // `iterative_correction_enabled` is true and a key has been assigned.
+    bindings.insert(
+        "hands_free".to_string(),
+        ShortcutBinding {
+            id: "hands_free".to_string(),
+            name: "Hands-Free Dictation".to_string(),
+            description: "Starts or stops hands-free dictation on press. Assign a key to enable."
+                .to_string(),
+            default_binding: String::new(),
+            current_binding: String::new(),
+        },
+    );
     bindings.insert(
         "correction".to_string(),
         ShortcutBinding {
@@ -1191,7 +1466,7 @@ pub fn get_default_settings() -> AppSettings {
         post_process_api_keys: default_post_process_api_keys(),
         post_process_models: default_post_process_models(),
         post_process_prompts: default_post_process_prompts(),
-        post_process_selected_prompt_id: None,
+        post_process_selected_prompt_id: default_post_process_selected_prompt_id(),
         iterative_correction_enabled: default_iterative_correction_enabled(),
         mute_while_recording: false,
         append_trailing_space: false,
@@ -1213,8 +1488,56 @@ pub fn get_default_settings() -> AppSettings {
         vad_enabled: default_vad_enabled(),
         overlay_style: default_overlay_style(),
         agents_can_ask_enabled: false,
+        app_profiles: Vec::new(),
+        blocked_apps: Vec::new(),
+        blocked_sites: Vec::new(),
+        never_dictate_apps: Vec::new(),
+        voice_pages_seeded: false,
+        saved_blocks: Vec::new(),
+        double_tap_hands_free: false,
+        hands_free_enabled: false,
+        never_store_history: false,
+        keep_dictation_audio: false,
+        pill_placement: None,
+        microphone_priority: Vec::new(),
+        agent_ask_enabled: false,
+        offer_remember_fix_enabled: true,
+        filler_word_removal_enabled: true,
+        repo_words_enabled: true,
+        code_editor_mode_enabled: true,
+        read_focused_text_enabled: false,
+        read_focused_window_context_enabled: false,
+        meeting_templates_seeded: false,
+        #[cfg(feature = "meetings")]
+        delete_audio_after_notes: default_delete_audio_after_notes(),
+        #[cfg(feature = "meetings")]
+        save_notes_as_markdown: false,
+        #[cfg(feature = "meetings")]
+        notes_markdown_folder: None,
+        #[cfg(feature = "meetings")]
+        meeting_audio_retention_secs: None,
+        #[cfg(feature = "meetings")]
+        transcript_delete_after_days: None,
+        #[cfg(feature = "meetings")]
+        meeting_language: default_meeting_language(),
+        #[cfg(feature = "meetings")]
+        meeting_custom_words: Vec::new(),
+        #[cfg(feature = "meetings")]
+        agent_access_enabled: false,
+        #[cfg(feature = "meetings")]
+        agent_access_live: default_agent_scope_live(),
+        #[cfg(feature = "meetings")]
+        agent_access_past: default_agent_scope_past(),
+        #[cfg(feature = "meetings")]
+        agent_access_todos: false,
         #[cfg(feature = "meetings")]
         meetings_enabled: default_meetings_enabled(),
+        #[cfg(feature = "meetings")]
+        selected_calendars: Vec::new(),
+        #[cfg(feature = "meetings")]
+        blocked_work_calendars: Vec::new(),
+        #[cfg(feature = "meetings")]
+        allowed_work_calendars: Vec::new(),
     }
 }
 
@@ -1225,6 +1548,22 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    pub(crate) fn post_process_api_key(
+        &self,
+        provider: &str,
+    ) -> Result<Option<String>, &'static str> {
+        #[cfg(target_os = "macos")]
+        {
+            KEYCHAIN.get(provider)
+        }
+        // ponytail: Windows and Linux retain this map until Windows Credential
+        // Manager and Linux Secret Service are implemented.
+        #[cfg(not(target_os = "macos"))]
+        {
+            Ok(self.post_process_api_keys.get(provider).cloned())
+        }
+    }
+
     pub fn post_process_provider(&self, provider_id: &str) -> Option<&PostProcessProvider> {
         self.post_process_providers
             .iter()
@@ -1256,7 +1595,131 @@ pub fn load_or_create_app_settings(app: &AppHandle) -> AppSettings {
 }
 
 pub fn get_settings<R: tauri::Runtime>(app: &AppHandle<R>) -> AppSettings {
-    let store = match app.store(crate::portable::store_path(SETTINGS_STORE_PATH)) {
+    get_settings_from_store_path(app, crate::portable::store_path(SETTINGS_STORE_PATH))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn get_settings_for_webview(app: &AppHandle) -> AppSettings {
+    let store_path = crate::portable::store_path(SETTINGS_STORE_PATH);
+    // Masking is presence-only. The regular settings loader owns migration.
+    let mut settings = load_private_settings(app, store_path, false);
+    secret_store::mask_keys(&KEYCHAIN, &mut settings.post_process_api_keys);
+    settings
+}
+
+#[cfg(target_os = "macos")]
+fn get_settings_from_store_path<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    store_path: std::path::PathBuf,
+) -> AppSettings {
+    load_private_settings(app, store_path, true)
+}
+
+// Migration must not re-create a credential concurrently cleared by a key save.
+// Ordinary settings reads never wait for this gate. Explicit saves can overlap.
+#[cfg(target_os = "macos")]
+static KEY_CHANGES: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+#[cfg(target_os = "macos")]
+fn load_private_settings<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    store_path: std::path::PathBuf,
+    migrate_keys: bool,
+) -> AppSettings {
+    static MIGRATION_ATTEMPTED: AtomicBool = AtomicBool::new(false);
+    let migration_guard = if migrate_keys && !MIGRATION_ATTEMPTED.load(Ordering::SeqCst) {
+        KEY_CHANGES.try_write().ok()
+    } else {
+        None
+    };
+    let loaded = private_settings_path(app, store_path).and_then(|path| {
+        load_private_settings_at(&path, &KEYCHAIN, || {
+            migration_guard.is_some() && !MIGRATION_ATTEMPTED.swap(true, Ordering::SeqCst)
+        })
+    });
+    match loaded {
+        Ok(settings) => settings,
+        Err(code) => {
+            error!("{code}");
+            STORE_READ_FAILED.store(true, Ordering::SeqCst);
+            get_default_settings()
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn load_private_settings_at(
+    path: &Path,
+    store: &impl SecretStore,
+    should_migrate: impl FnOnce() -> bool,
+) -> Result<AppSettings, &'static str> {
+    let mut file = open_private_settings_at(path)?;
+    let mut updated = false;
+    let mut settings =
+        load_settings_value(file.values.get("settings").cloned(), |_| updated = true);
+    let Some(legacy) = file.legacy_keys() else {
+        // Keep malformed legacy entries on disk for recovery instead of
+        // silently replacing a credential map with its deserialization default.
+        error!("settings_legacy_keys_invalid");
+        return Ok(settings);
+    };
+    settings
+        .post_process_api_keys
+        .extend(legacy.iter().map(|(id, value)| (id.clone(), value.clone())));
+    if updated && file.save(&settings).is_err() {
+        error!("settings_save_failed");
+    }
+    let mut migrated = legacy.0;
+    migrated.retain(|_, value| !value.is_empty());
+    if migrated.is_empty() || !should_migrate() {
+        return Ok(settings);
+    }
+    drop(file);
+    let migrated_any = secret_store::migrate_legacy(store, &mut migrated);
+    if migrated_any {
+        match clear_migrated_keys_at(path, &settings.post_process_api_keys, migrated) {
+            Ok(current) => settings.post_process_api_keys.extend(current.0),
+            Err(code) => error!("{code}"),
+        }
+    }
+    Ok(settings)
+}
+
+#[cfg(target_os = "macos")]
+fn clear_migrated_keys_at(
+    path: &Path,
+    snapshot: &SecretMap,
+    migrated: HashMap<String, String>,
+) -> Result<SecretMap, &'static str> {
+    let mut file = open_private_settings_at(path)?;
+    let mut current = file.legacy_keys().ok_or("settings_legacy_keys_invalid")?;
+    let mut changed = false;
+    for (provider, remaining) in migrated {
+        if !remaining.is_empty() {
+            continue;
+        }
+        if let Some(value) = current.get_mut(&provider) {
+            if snapshot.get(&provider) == Some(&*value) && file.clear_legacy_key(&provider) {
+                value.clear();
+                changed = true;
+            }
+        } else {
+            // Do not reinsert a missing slot on disk or return its stale value.
+            current.insert(provider, String::new());
+        }
+    }
+    if changed {
+        file.save_document().map_err(|_| "settings_save_failed")?;
+    }
+    Ok(current)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn get_settings_from_store_path<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    store_path: std::path::PathBuf,
+) -> AppSettings {
+    let store = match app.store(store_path) {
         Ok(store) => store,
         Err(e) => {
             // Keep the app running (and the hotkey thread alive) on defaults.
@@ -1266,14 +1729,29 @@ pub fn get_settings<R: tauri::Runtime>(app: &AppHandle<R>) -> AppSettings {
         }
     };
 
+    load_settings_value(
+        store.get("settings"),
+        |settings| match serde_json::to_value(settings).map_err(|_| "settings_save_failed") {
+            Ok(value) => {
+                store.set("settings", value);
+            }
+            Err(code) => error!("{code}"),
+        },
+    )
+}
+
+fn load_settings_value(
+    stored: Option<serde_json::Value>,
+    mut persist: impl FnMut(&AppSettings),
+) -> AppSettings {
     // Settings reads also persist one-time migrations. Migration helpers are
     // idempotent, so this converges after the first read of an older store.
-    let mut settings = if let Some(settings_value) = store.get("settings") {
+    let mut settings = if let Some(settings_value) = stored {
         let (mut settings, mut updated) =
             match serde_json::from_value::<AppSettings>(settings_value.clone()) {
                 Ok(settings) => (settings, false),
-                Err(e) => {
-                    warn!("Failed to parse stored settings ({e}); salvaging valid fields");
+                Err(_) => {
+                    warn!("settings_parse_failed");
                     (salvage_settings(&settings_value), true)
                 }
             };
@@ -1292,21 +1770,47 @@ pub fn get_settings<R: tauri::Runtime>(app: &AppHandle<R>) -> AppSettings {
         }
 
         if updated {
-            store.set("settings", serde_json::to_value(&settings).unwrap());
+            persist(&settings);
         }
 
         settings
     } else {
         let default_settings = get_default_settings();
-        store.set("settings", serde_json::to_value(&default_settings).unwrap());
+        persist(&default_settings);
         default_settings
     };
 
     if ensure_post_process_defaults(&mut settings) {
-        store.set("settings", serde_json::to_value(&settings).unwrap());
+        persist(&settings);
+    }
+
+    if ensure_voice_pages_seeded(&mut settings) {
+        persist(&settings);
     }
 
     settings
+}
+
+/// Plan C F9 strict seeding order (runs once on load, after legacy migration):
+/// 1. Union legacy `never_dictate_apps` into `blocked_apps` (0 lost entries).
+/// 2. Seed 1Password once if `blocked_apps` is empty and not yet seeded.
+/// 3. Seed Mail, Messages, Cursor, Terminal profiles once and flip `voice_pages_seeded = true`.
+fn ensure_voice_pages_seeded(settings: &mut AppSettings) -> bool {
+    let had_legacy = !settings.never_dictate_apps.is_empty();
+    let was_seeded = settings.voice_pages_seeded;
+    if !had_legacy && was_seeded {
+        return false;
+    }
+    crate::app_profiles::merge_legacy_never_dictate_into_blocked(
+        &mut settings.blocked_apps,
+        &mut settings.never_dictate_apps,
+    );
+    crate::app_profiles::seed_blocked_apps(&mut settings.blocked_apps, settings.voice_pages_seeded);
+    crate::app_profiles::seed_app_profiles(
+        &mut settings.app_profiles,
+        &mut settings.voice_pages_seeded,
+    );
+    true
 }
 
 /// Rebuilds settings from a store value that failed to deserialize as a whole.
@@ -1330,6 +1834,9 @@ fn salvage_settings(stored: &serde_json::Value) -> AppSettings {
             .insert(key.clone(), value.clone());
         if serde_json::from_value::<AppSettings>(merged.clone()).is_err() {
             // Log only the key: values may hold secrets (e.g. API keys).
+            #[cfg(target_os = "macos")]
+            warn!("settings_field_invalid");
+            #[cfg(not(target_os = "macos"))]
             warn!("Dropping invalid settings field '{key}', keeping its default");
             let map = merged
                 .as_object_mut()
@@ -1341,8 +1848,8 @@ fn salvage_settings(stored: &serde_json::Value) -> AppSettings {
         }
     }
 
-    serde_json::from_value(merged).unwrap_or_else(|e| {
-        warn!("Failed to reassemble salvaged settings ({e}); falling back to defaults");
+    serde_json::from_value(merged).unwrap_or_else(|_| {
+        warn!("settings_salvage_failed");
         get_default_settings()
     })
 }
@@ -1472,9 +1979,283 @@ fn apply_settings_migrations(
         updated = true;
     }
 
+    // Plan E Part 6: one-time upgrade sync from legacy `agent_ask_enabled` to
+    // `agents_can_ask_enabled` so users who opted in previously stay opted in.
+    if !settings.agents_can_ask_enabled && settings.agent_ask_enabled {
+        settings.agents_can_ask_enabled = true;
+        updated = true;
+    }
+
+    // Plan C F9: union any legacy `never_dictate_apps` into `blocked_apps` so
+    // zero legacy entries are lost before seeding defaults.
+    if !settings.never_dictate_apps.is_empty() {
+        crate::app_profiles::merge_legacy_never_dictate_into_blocked(
+            &mut settings.blocked_apps,
+            &mut settings.never_dictate_apps,
+        );
+        updated = true;
+    }
+
     updated
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) const SETTINGS_WRITE_DIR: &str = ".settings-write";
+
+// The plugin store broadcasts changed values. macOS uses the same disk
+// document without that event path while a legacy key may remain in it.
+#[cfg(target_os = "macos")]
+struct PrivateSettingsFile {
+    path: std::path::PathBuf,
+    values: serde_json::Map<String, serde_json::Value>,
+    _lock: std::fs::File,
+}
+
+#[cfg(target_os = "macos")]
+fn private_settings_path<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    store_path: std::path::PathBuf,
+) -> Result<std::path::PathBuf, &'static str> {
+    if store_path.is_absolute() {
+        Ok(store_path)
+    } else {
+        Ok(crate::portable::app_data_dir(app)
+            .map_err(|_| "settings_path_failed")?
+            .join(store_path))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn open_private_settings<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    store_path: std::path::PathBuf,
+) -> Result<PrivateSettingsFile, &'static str> {
+    open_private_settings_at(&private_settings_path(app, store_path)?)
+}
+
+#[cfg(target_os = "macos")]
+fn open_private_settings_at(path: &Path) -> Result<PrivateSettingsFile, &'static str> {
+    use std::fs;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    if !path.is_absolute() {
+        return Err("settings_path_failed");
+    }
+    let parent = path.parent().ok_or("settings_path_failed")?;
+    fs::create_dir_all(parent).map_err(|_| "settings_path_failed")?;
+    let scratch = parent.join(SETTINGS_WRITE_DIR);
+    match fs::DirBuilder::new().mode(0o700).create(&scratch) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return Err("settings_path_failed"),
+    }
+    if !crate::mcp_store::ensure_real_owned_dir(&scratch) {
+        return Err("settings_path_failed");
+    }
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(scratch.join("lock"))
+        .map_err(|_| "settings_lock_failed")?;
+    if !lock
+        .metadata()
+        .map_err(|_| "settings_lock_failed")?
+        .is_file()
+    {
+        return Err("settings_lock_failed");
+    }
+    // SAFETY: the descriptor remains open until the settings document is dropped.
+    while unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return Err("settings_lock_failed");
+        }
+    }
+    let values = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file)
+            if file
+                .metadata()
+                .map_err(|_| "settings_open_failed")?
+                .is_file() =>
+        {
+            serde_json::from_reader(std::io::BufReader::new(file))
+                .map_err(|_| "settings_parse_failed")?
+        }
+        Ok(_) => return Err("settings_open_failed"),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(_) => return Err("settings_open_failed"),
+    };
+    Ok(PrivateSettingsFile {
+        path: path.to_path_buf(),
+        values,
+        _lock: lock,
+    })
+}
+
+#[cfg(target_os = "macos")]
+impl PrivateSettingsFile {
+    fn legacy_keys(&self) -> Option<SecretMap> {
+        match self
+            .values
+            .get("settings")
+            .and_then(|value| value.get("post_process_api_keys"))
+        {
+            Some(keys) => serde_json::from_value(keys.clone()).ok(),
+            None => Some(default_post_process_api_keys()),
+        }
+    }
+
+    fn clear_legacy_key(&mut self, provider: &str) -> bool {
+        let Some(slot) = self
+            .values
+            .get_mut("settings")
+            .and_then(|settings| settings.get_mut("post_process_api_keys"))
+            .and_then(|keys| keys.get_mut(provider))
+        else {
+            return false;
+        };
+        if !slot.as_str().is_some_and(|value| !value.is_empty()) {
+            return false;
+        }
+        *slot = serde_json::Value::String(String::new());
+        true
+    }
+
+    fn save(&mut self, settings: &AppSettings) -> Result<(), &'static str> {
+        self.values.insert(
+            "settings".to_string(),
+            serde_json::to_value(settings).map_err(|_| "settings_save_failed")?,
+        );
+        self.save_document()
+    }
+
+    fn save_document(&self) -> Result<(), &'static str> {
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        self.save_document_with_sequence(&SEQUENCE)
+    }
+
+    fn save_document_with_sequence(
+        &self,
+        sequence: &std::sync::atomic::AtomicU64,
+    ) -> Result<(), &'static str> {
+        use std::fs;
+        use std::io::ErrorKind;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let parent = self.path.parent().ok_or("settings_path_failed")?;
+        let scratch = parent.join(SETTINGS_WRITE_DIR);
+        for _ in 0..8 {
+            let seq = sequence.fetch_add(1, Ordering::Relaxed);
+            let tmp = scratch.join(format!("{}-{seq}.tmp", std::process::id()));
+            let file = match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)
+            {
+                Ok(file) => file,
+                Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+                Err(_) => return Err("settings_save_failed"),
+            };
+            let result = (|| {
+                serde_json::to_writer_pretty(&file, &self.values)
+                    .map_err(|_| "settings_save_failed")?;
+                file.sync_all().map_err(|_| "settings_save_failed")?;
+                fs::rename(&tmp, &self.path).map_err(|_| "settings_save_failed")?;
+                Ok(())
+            })();
+            if result.is_err() {
+                let _ = fs::remove_file(&tmp);
+            }
+            return result;
+        }
+        Err("settings_save_failed")
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn write_post_process_key<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    provider: &str,
+    value: &str,
+) -> Result<(), &'static str> {
+    if value == secret_store::SAVED_KEY_MASK {
+        return Ok(());
+    }
+    let path = private_settings_path(app, crate::portable::store_path(SETTINGS_STORE_PATH))?;
+    // A poisoned guard refuses the save with the existing lock code.
+    let _key_guard = KEY_CHANGES.read().map_err(|_| "settings_lock_failed")?;
+    write_post_process_key_at(&path, &KEYCHAIN, provider, value)
+}
+
+#[cfg(target_os = "macos")]
+fn write_post_process_key_at(
+    path: &Path,
+    store: &impl SecretStore,
+    provider: &str,
+    value: &str,
+) -> Result<(), &'static str> {
+    let file = open_private_settings_at(path)?;
+    // Validate against the locked document without starting a legacy migration.
+    let settings = load_settings_value(file.values.get("settings").cloned(), |_| {});
+    if settings.post_process_provider(provider).is_none() {
+        return Err("provider_not_found");
+    }
+    file.legacy_keys().ok_or("settings_legacy_keys_invalid")?;
+    drop(file);
+    secret_store::update_key_item(store, provider, value)?;
+
+    // Concurrent explicit saves are last-writer-wins in the Keychain. Each
+    // clears only a non-empty plaintext slot in the re-opened document.
+    let mut file = open_private_settings_at(path)?;
+    file.legacy_keys().ok_or("settings_legacy_keys_invalid")?;
+    if file.clear_legacy_key(provider) {
+        file.save_document()?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn settings_save_allowed(read_failed: bool) -> bool {
+    if read_failed {
+        error!("settings_not_saved_after_read_failure");
+    }
+    !read_failed
+}
+
+#[cfg(target_os = "macos")]
+pub fn write_settings<R: tauri::Runtime>(app: &AppHandle<R>, mut settings: AppSettings) {
+    if !settings_save_allowed(STORE_READ_FAILED.load(Ordering::SeqCst)) {
+        return;
+    }
+    let mut file =
+        match open_private_settings(app, crate::portable::store_path(SETTINGS_STORE_PATH)) {
+            Ok(file) => file,
+            Err(code) => {
+                error!("{code}");
+                return;
+            }
+        };
+    // Replace the stale snapshot's credential map with the current disk state.
+    let Some(legacy) = file.legacy_keys() else {
+        error!("settings_legacy_keys_invalid");
+        return;
+    };
+    settings.post_process_api_keys = legacy;
+    if let Err(code) = file.save(&settings) {
+        error!("{code}");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn write_settings<R: tauri::Runtime>(app: &AppHandle<R>, settings: AppSettings) {
     if STORE_READ_FAILED.load(Ordering::SeqCst) {
         error!("Settings were read as defaults this session; not saving over the store");
@@ -1488,7 +2269,49 @@ pub fn write_settings<R: tauri::Runtime>(app: &AppHandle<R>, settings: AppSettin
         }
     };
 
-    store.set("settings", serde_json::to_value(&settings).unwrap());
+    match serde_json::to_value(&settings).map_err(|_| "settings_save_failed") {
+        Ok(value) => {
+            store.set("settings", value);
+        }
+        Err(code) => error!("{code}"),
+    }
+}
+
+/// Apply the "Agents can ask" toggle to `settings` and return the effective
+/// state. Turning it off also clears the legacy `agent_ask_enabled` flag so
+/// the load-time upgrade migration cannot re-enable it on next launch.
+pub fn apply_agents_can_ask_setting(settings: &mut AppSettings, enabled: bool) -> bool {
+    settings.agents_can_ask_enabled = enabled;
+    if !enabled {
+        settings.agent_ask_enabled = false;
+    }
+    crate::agent_ask_bridge::effective_agents_can_ask(
+        settings.agents_can_ask_enabled,
+        settings.agent_ask_enabled,
+    )
+}
+
+/// Flush the settings store to `settings_store.json` on disk immediately so
+/// external processes (such as `--mcp-ask-user` reading `AgentsCanAskPolicy::load`)
+/// observe the updated value without waiting for auto-save debounce.
+#[cfg(target_os = "macos")]
+pub fn save_settings_store<R: tauri::Runtime>(_: &AppHandle<R>) {
+    // The macOS file is written synchronously in write_settings.
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn save_settings_store<R: tauri::Runtime>(app: &AppHandle<R>) {
+    if STORE_READ_FAILED.load(Ordering::SeqCst) {
+        return;
+    }
+    match app.store(crate::portable::store_path(SETTINGS_STORE_PATH)) {
+        Ok(store) => {
+            if let Err(e) = store.save() {
+                error!("Failed to flush settings store to disk ({e})");
+            }
+        }
+        Err(e) => error!("Failed to open settings store for immediate flush ({e})"),
+    }
 }
 
 /// Serializes read-modify-write cycles of the settings document so two
@@ -1547,6 +2370,11 @@ pub fn get_history_limit(app: &AppHandle) -> usize {
 pub fn get_recording_retention_period(app: &AppHandle) -> RecordingRetentionPeriod {
     let settings = get_settings(app);
     settings.recording_retention_period
+}
+
+pub fn get_never_store_history(app: &AppHandle) -> bool {
+    let settings = get_settings(app);
+    settings.never_store_history
 }
 
 /// Truncate `coco-voice.log` and delete rotated `coco-voice*.log` files in
@@ -1648,6 +2476,250 @@ fn truncate_voice_log(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    mod keychain_lock_tests {
+        use super::*;
+        use std::collections::HashSet;
+        use std::sync::{mpsc, Mutex};
+        use std::time::Duration;
+
+        const PROVIDER: &str = "openai";
+        const LEGACY: &str = "invented-g3-legacy";
+        const NEW: &str = "invented-g3-new";
+        const WAIT: Duration = Duration::from_secs(5);
+
+        struct SlowStore {
+            values: Mutex<HashMap<String, String>>,
+            entered: mpsc::Sender<()>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+
+        impl SecretStore for SlowStore {
+            fn saved_providers(&self) -> Result<HashSet<String>, &'static str> {
+                Ok(self.values.lock().unwrap().keys().cloned().collect())
+            }
+
+            fn get(&self, provider: &str) -> Result<Option<String>, &'static str> {
+                Ok(self.values.lock().unwrap().get(provider).cloned())
+            }
+
+            fn set(&self, provider: &str, value: &str) -> Result<(), &'static str> {
+                let _ = self.entered.send(());
+                self.release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(15))
+                    .map_err(|_| "keychain_write_failed")?;
+                self.values
+                    .lock()
+                    .unwrap()
+                    .insert(provider.to_string(), value.to_string());
+                Ok(())
+            }
+
+            fn delete(&self, provider: &str) -> Result<(), &'static str> {
+                self.values.lock().unwrap().remove(provider);
+                Ok(())
+            }
+        }
+
+        fn fixture_path(dir: &tempfile::TempDir) -> std::path::PathBuf {
+            let path = dir.path().canonicalize().unwrap().join(SETTINGS_STORE_PATH);
+            write_fixture(&path, LEGACY);
+            path
+        }
+
+        fn write_fixture(path: &Path, value: &str) {
+            let mut settings = get_default_settings();
+            settings
+                .post_process_api_keys
+                .insert(PROVIDER.into(), value.into());
+            let document = serde_json::json!({ "settings": settings });
+            std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
+        }
+
+        fn plaintext_on_disk(path: &Path) -> String {
+            let document: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            document["settings"]["post_process_api_keys"][PROVIDER]
+                .as_str()
+                .unwrap()
+                .to_string()
+        }
+
+        fn while_store_is_blocked<T: Send, U: Send>(
+            writer: impl FnOnce(&SlowStore) -> T + Send,
+            during: impl FnOnce(&SlowStore) -> U + Send,
+        ) -> (T, U, SlowStore) {
+            let (entered, started) = mpsc::channel();
+            let (release, resume) = mpsc::channel();
+            let store = SlowStore {
+                values: Mutex::new(HashMap::new()),
+                entered,
+                release: Mutex::new(resume),
+            };
+            let (result, observed) = std::thread::scope(|scope| {
+                let worker = scope.spawn(|| writer(&store));
+                let did_enter = started.recv_timeout(WAIT).is_ok();
+                let (done, observation) = mpsc::channel();
+                let store_ref = &store;
+                let reader = scope.spawn(move || {
+                    if did_enter {
+                        let _ = done.send(during(store_ref));
+                    }
+                });
+                let observed = observation.recv_timeout(WAIT);
+                // Release the fake, and join both threads, before any assertion.
+                let _ = release.send(());
+                let result = worker.join().unwrap();
+                reader.join().unwrap();
+                assert!(did_enter, "the fake Keychain write did not start");
+                let observed = observed.expect("the settings operation blocked on Keychain I/O");
+                (result, observed)
+            });
+            (result, observed, store)
+        }
+
+        #[test]
+        fn key_save_allows_settings_reads_during_keychain_write() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = fixture_path(&dir);
+            let (save, read, store) = while_store_is_blocked(
+                |store| write_post_process_key_at(&path, store, PROVIDER, NEW),
+                |store| load_private_settings_at(&path, store, || false),
+            );
+            assert!(save.is_ok());
+            assert!(read.unwrap().post_process_api_keys[PROVIDER] == LEGACY);
+            assert!(plaintext_on_disk(&path).is_empty());
+            assert!(store.get(PROVIDER).unwrap().as_deref() == Some(NEW));
+        }
+
+        #[test]
+        fn legacy_migration_allows_settings_reads_during_keychain_write() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = fixture_path(&dir);
+            let (migrated, read, store) = while_store_is_blocked(
+                |store| load_private_settings_at(&path, store, || true),
+                |store| load_private_settings_at(&path, store, || false),
+            );
+            assert!(read.unwrap().post_process_api_keys[PROVIDER] == LEGACY);
+            assert!(migrated.unwrap().post_process_api_keys[PROVIDER].is_empty());
+            assert!(plaintext_on_disk(&path).is_empty());
+            assert!(store.get(PROVIDER).unwrap().as_deref() == Some(LEGACY));
+        }
+
+        #[test]
+        fn legacy_migration_preserves_plaintext_changed_during_keychain_write() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = fixture_path(&dir);
+            let (migrated, (), store) = while_store_is_blocked(
+                |store| load_private_settings_at(&path, store, || true),
+                |_| write_fixture(&path, NEW),
+            );
+            assert!(migrated.unwrap().post_process_api_keys[PROVIDER] == NEW);
+            assert!(plaintext_on_disk(&path) == NEW);
+            assert!(store.get(PROVIDER).unwrap().as_deref() == Some(LEGACY));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn settings_save_retries_temp_collisions_without_touching_their_files() {
+        use std::sync::atomic::AtomicU64;
+
+        for (collisions, expected) in [(1_u64, Ok(())), (8, Err("settings_save_failed"))] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("fixture.json");
+            std::fs::write(&path, r#"{"before":true}"#).unwrap();
+            let mut file = open_private_settings_at(&path).unwrap();
+            file.values.insert("after".into(), serde_json::json!(true));
+            let scratch = dir.path().join(SETTINGS_WRITE_DIR);
+            let pid = std::process::id();
+            for seq in 0..collisions {
+                std::fs::write(scratch.join(format!("{pid}-{seq}.tmp")), b"occupied").unwrap();
+            }
+
+            let sequence = AtomicU64::new(0);
+            assert_eq!(file.save_document_with_sequence(&sequence), expected);
+            let saved: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let expected_document = if expected.is_ok() {
+                serde_json::json!({"before":true,"after":true})
+            } else {
+                serde_json::json!({"before":true})
+            };
+            assert_eq!(saved, expected_document);
+            assert_eq!(sequence.load(Ordering::Relaxed), (collisions + 1).min(8));
+            for seq in 0..collisions {
+                let occupied = std::fs::read(scratch.join(format!("{pid}-{seq}.tmp"))).unwrap();
+                assert_eq!(occupied.as_slice(), b"occupied");
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn failed_settings_read_logs_only_the_fixed_refusal_code() {
+        use std::sync::{Mutex, Once};
+
+        const CHILD: &str = "COCO_VOICE_F13_REFUSAL_LOG_TEST_CHILD";
+        const CHILD_OK: &str = "settings refusal fixture passed";
+        // The log facade has one process-wide logger. Use a fresh test process
+        // so neither logger registration nor parallel tests can affect capture.
+        if std::env::var(CHILD).as_deref() != Ok("1") {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "settings::tests::failed_settings_read_logs_only_the_fixed_refusal_code",
+                    "--nocapture",
+                ])
+                .env_clear()
+                .env(CHILD, "1")
+                .output()
+                .expect("start isolated settings refusal fixture");
+            assert!(output.status.success(), "settings refusal fixture failed");
+            assert!(String::from_utf8_lossy(&output.stdout).contains(CHILD_OK));
+            return;
+        }
+
+        struct CaptureLogger;
+        static LOGGER: CaptureLogger = CaptureLogger;
+        static INSTALL: Once = Once::new();
+        static RECORDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        impl log::Log for CaptureLogger {
+            fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+                metadata.level() == log::Level::Error
+            }
+
+            fn log(&self, record: &log::Record<'_>) {
+                if self.enabled(record.metadata()) {
+                    RECORDS.lock().unwrap().push(record.args().to_string());
+                }
+            }
+
+            fn flush(&self) {}
+        }
+
+        INSTALL.call_once(|| {
+            let _ = log::set_logger(&LOGGER);
+            log::set_max_level(log::LevelFilter::Error);
+        });
+        let planted_key = "sk-test-planted";
+        assert!(settings_save_allowed(false));
+        assert!(RECORDS.lock().unwrap().is_empty());
+        assert!(!settings_save_allowed(true));
+        let records = RECORDS.lock().unwrap();
+        assert!(
+            !records.iter().any(|line| line.contains(planted_key)),
+            "refusal log contained fixture key text"
+        );
+        assert!(
+            records.len() == 1 && records[0] == "settings_not_saved_after_read_failure",
+            "expected exactly one fixed settings refusal record"
+        );
+        println!("{CHILD_OK}");
+    }
 
     fn default_settings_json() -> serde_json::Value {
         serde_json::to_value(get_default_settings()).unwrap()
@@ -1916,14 +2988,14 @@ mod tests {
         let map = stored.as_object_mut().unwrap();
         map.insert("paste_delay_ms".into(), serde_json::json!("sixty"));
         map.insert("sound_theme".into(), serde_json::json!(42));
-        map.insert("custom_words".into(), serde_json::json!(["handy"]));
+        map.insert("custom_words".into(), serde_json::json!(["whisper"]));
 
         assert!(serde_json::from_value::<AppSettings>(stored.clone()).is_err());
 
         let salvaged = salvage_settings(&stored);
         assert_eq!(salvaged.paste_delay_ms, default_paste_delay_ms());
         assert_eq!(salvaged.sound_theme, default_sound_theme());
-        assert_eq!(salvaged.custom_words, vec!["handy".to_string()]);
+        assert_eq!(salvaged.custom_words, vec!["whisper".to_string()]);
     }
 
     #[test]
@@ -2109,6 +3181,41 @@ mod tests {
         assert!(debug_output.contains("[REDACTED]"));
     }
 
+    #[test]
+    fn providers_have_origin_metadata_and_a_known_cloud_option_outside_china() {
+        let providers = default_post_process_providers();
+        for provider in &providers {
+            assert!(!provider.maker.trim().is_empty(), "{}", provider.id);
+            assert!(!provider.country.trim().is_empty(), "{}", provider.id);
+        }
+        assert!(providers.iter().any(|provider| {
+            provider.base_url.starts_with("https://")
+                && !matches!(provider.country.trim(), "" | "China" | "unknown")
+        }));
+    }
+
+    #[test]
+    fn older_providers_gain_metadata_without_changing_the_selected_model() {
+        let mut settings = get_default_settings();
+        settings
+            .post_process_models
+            .insert("openai".into(), "fixture".into());
+        let old = serde_json::json!({
+            "id": "openai",
+            "label": "Fixture",
+            "base_url": "https://example.invalid"
+        });
+        *settings.post_process_provider_mut("openai").unwrap() =
+            serde_json::from_value(old).unwrap();
+        assert!(ensure_post_process_defaults(&mut settings));
+        let provider = settings.post_process_provider("openai").unwrap();
+        assert_eq!(provider.maker, "OpenAI");
+        assert_eq!(provider.country, "United States");
+        assert_eq!(provider.base_url, "https://example.invalid");
+        assert_eq!(settings.post_process_models["openai"], "fixture");
+        assert!(!ensure_post_process_defaults(&mut settings));
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn local_llm_provider_is_added_to_older_stores_with_its_default_model() {
@@ -2127,6 +3234,26 @@ mod tests {
         assert_eq!(
             settings.post_process_models[LOCAL_LLM_PROVIDER_ID],
             LOCAL_LLM_DEFAULT_MODEL_ID
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn existing_qwen3_4b_user_keeps_selection_when_default_changes() {
+        const LEGACY_QWEN3_4B_ID: &str = "Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf";
+        assert_ne!(LOCAL_LLM_DEFAULT_MODEL_ID, LEGACY_QWEN3_4B_ID);
+
+        let mut settings = get_default_settings();
+        settings.post_process_models.insert(
+            LOCAL_LLM_PROVIDER_ID.to_string(),
+            LEGACY_QWEN3_4B_ID.to_string(),
+        );
+
+        let _ = ensure_post_process_defaults(&mut settings);
+
+        assert_eq!(
+            settings.post_process_models[LOCAL_LLM_PROVIDER_ID], LEGACY_QWEN3_4B_ID,
+            "existing user selection must survive the default model update"
         );
     }
 
@@ -2699,8 +3826,8 @@ mod tests {
     }
 
     #[test]
-    fn meetings_default_off_and_hidden_below_14_4() {
-        assert!(!default_meetings_enabled());
+    fn meetings_default_on_and_hidden_below_14_4() {
+        assert!(default_meetings_enabled());
         // The plugin read must not show Meetings while the setting is off.
         assert!(!meetings_visible_on_this_host(false));
 
@@ -2721,9 +3848,9 @@ mod tests {
 
         #[cfg(feature = "meetings")]
         {
-            assert!(!get_default_settings().meetings_enabled);
+            assert!(get_default_settings().meetings_enabled);
             let missing: AppSettings = serde_json::from_value(serde_json::json!({})).unwrap();
-            assert!(!missing.meetings_enabled);
+            assert!(missing.meetings_enabled);
             let enabled: AppSettings =
                 serde_json::from_value(serde_json::json!({ "meetings_enabled": true })).unwrap();
             assert!(enabled.meetings_enabled);
@@ -2738,5 +3865,351 @@ mod tests {
                 .get("meetings_enabled")
                 .is_none());
         }
+    }
+
+    /// T-mc4 (M-c3): store load path defaults `meetings_enabled` to true on fresh
+    /// and missing-key stores, while keeping explicit stored false or true values.
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn t_mc4_meetings_enabled_store_load_defaults_on_and_preserves_explicit_values() {
+        let dir = tempfile::tempdir().expect("tempdir for store load test");
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+
+        // 1. Fresh store (no settings file on disk) -> meetings_enabled == true.
+        let fresh_path = dir.path().join("fresh-settings.json");
+        let fresh = get_settings_from_store_path(app.handle(), fresh_path);
+        assert!(
+            fresh.meetings_enabled,
+            "fresh store must default meetings_enabled to true"
+        );
+
+        // 2. Stored settings object with no meetings_enabled key -> meetings_enabled == true.
+        let missing_path = dir.path().join("missing-key-settings.json");
+        std::fs::write(
+            &missing_path,
+            serde_json::to_vec(&serde_json::json!({
+                "settings": { "push_to_talk": true }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let missing = get_settings_from_store_path(app.handle(), missing_path);
+        assert!(
+            missing.meetings_enabled,
+            "stored object missing meetings_enabled must default to true"
+        );
+
+        // 3. Stored explicit false stays false (no migration, no flip).
+        let off_path = dir.path().join("explicit-false-settings.json");
+        std::fs::write(
+            &off_path,
+            serde_json::to_vec(&serde_json::json!({
+                "settings": { "meetings_enabled": false }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let off = get_settings_from_store_path(app.handle(), off_path);
+        assert!(
+            !off.meetings_enabled,
+            "explicit stored meetings_enabled=false must stay false"
+        );
+
+        // 4. Stored explicit true stays true.
+        let on_path = dir.path().join("explicit-true-settings.json");
+        std::fs::write(
+            &on_path,
+            serde_json::to_vec(&serde_json::json!({
+                "settings": { "meetings_enabled": true }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let on = get_settings_from_store_path(app.handle(), on_path);
+        assert!(
+            on.meetings_enabled,
+            "explicit stored meetings_enabled=true must stay true"
+        );
+    }
+
+    #[test]
+    fn fresh_settings_enable_cleanup_and_select_default_prompt_out_of_the_box() {
+        let defaults = get_default_settings();
+        #[cfg(target_os = "macos")]
+        assert!(defaults.post_process_enabled);
+        assert_eq!(
+            defaults.post_process_selected_prompt_id.as_deref(),
+            Some(DEFAULT_POST_PROCESS_PROMPT_ID)
+        );
+
+        let prompt = crate::cleanup_resolver::check_global_preconditions(
+            "um hello world",
+            defaults.post_process_selected_prompt_id.as_deref(),
+            |id| {
+                defaults
+                    .post_process_prompts
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map(|p| p.prompt.as_str())
+            },
+        )
+        .expect("fresh settings must pass cleanup preconditions out of the box");
+        assert!(prompt.contains(SPOKEN_SELF_CORRECTION_RULE));
+
+        let empty_parsed: AppSettings =
+            serde_json::from_value(serde_json::json!({})).expect("parse empty store");
+        assert_eq!(
+            empty_parsed.post_process_selected_prompt_id.as_deref(),
+            Some(DEFAULT_POST_PROCESS_PROMPT_ID)
+        );
+
+        let mut legacy = get_default_settings();
+        legacy.post_process_selected_prompt_id = None;
+        assert!(ensure_post_process_defaults(&mut legacy));
+        assert_eq!(
+            legacy.post_process_selected_prompt_id.as_deref(),
+            Some(DEFAULT_POST_PROCESS_PROMPT_ID)
+        );
+    }
+
+    #[test]
+    fn dictation_retention_and_privacy_settings_round_trip_and_preserve_legacy_never() {
+        let defaults = get_default_settings();
+        assert_eq!(
+            defaults.recording_retention_period,
+            RecordingRetentionPeriod::Days30
+        );
+        assert!(!defaults.never_store_history);
+        assert!(!defaults.keep_dictation_audio);
+
+        // Legacy settings with "never" ("Auto-Delete: Never") must load as Keep Forever
+        // with never_store_history = false so upgrading users do not lose history.
+        let legacy: AppSettings = serde_json::from_value(serde_json::json!({
+            "recording_retention_period": "never"
+        }))
+        .expect("parse legacy never retention");
+        assert_eq!(
+            legacy.recording_retention_period,
+            RecordingRetentionPeriod::Never
+        );
+        assert!(!legacy.never_store_history);
+        assert!(!legacy.keep_dictation_audio);
+
+        // Compact aliases (days30 / hours24 / forever) and snake_case both deserialize cleanly.
+        let compact: AppSettings = serde_json::from_value(serde_json::json!({
+            "recording_retention_period": "hours24",
+            "never_store_history": true,
+            "keep_dictation_audio": true
+        }))
+        .expect("parse compact privacy settings");
+        assert_eq!(
+            compact.recording_retention_period,
+            RecordingRetentionPeriod::Hours24
+        );
+        assert!(compact.never_store_history);
+        assert!(compact.keep_dictation_audio);
+
+        let encoded = serde_json::to_value(&compact).expect("serialize settings");
+        assert_eq!(encoded["recording_retention_period"], "hours24");
+        assert_eq!(encoded["never_store_history"], true);
+        assert_eq!(encoded["keep_dictation_audio"], true);
+
+        // Snake-case alias ("hours_24" / "days_30") also deserializes cleanly.
+        let snake_alias: AppSettings = serde_json::from_value(serde_json::json!({
+            "recording_retention_period": "days_30"
+        }))
+        .expect("parse snake_case alias");
+        assert_eq!(
+            snake_alias.recording_retention_period,
+            RecordingRetentionPeriod::Days30
+        );
+
+        let reloaded: AppSettings =
+            serde_json::from_value(encoded).expect("reload serialized settings");
+        assert_eq!(
+            reloaded.recording_retention_period,
+            RecordingRetentionPeriod::Hours24
+        );
+        assert!(reloaded.never_store_history);
+        assert!(reloaded.keep_dictation_audio);
+
+        // AC-C1: all 8 KeepDictationsChoice variants apply atomically and round-trip,
+        // and Never preserves keep_dictation_audio without overwriting it.
+        let mut s = get_default_settings();
+        s.keep_dictation_audio = true;
+        for choice in [
+            KeepDictationsChoice::Never,
+            KeepDictationsChoice::Hours24,
+            KeepDictationsChoice::Days30,
+            KeepDictationsChoice::Forever,
+            KeepDictationsChoice::KeepLatest { count: 10 },
+            KeepDictationsChoice::Days3,
+            KeepDictationsChoice::Weeks2,
+            KeepDictationsChoice::Months3,
+        ] {
+            apply_keep_dictations_choice(&mut s, &choice);
+            assert_eq!(keep_dictations_choice(&s), choice);
+            assert!(
+                s.keep_dictation_audio,
+                "choice {choice:?} must preserve keep_dictation_audio"
+            );
+            let round: AppSettings =
+                serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
+            assert_eq!(keep_dictations_choice(&round), choice);
+        }
+
+        // AC-C8: legacy settings preserve exact meaning without wiping or enabling audio.
+        let legacy_limit: AppSettings = serde_json::from_value(serde_json::json!({
+            "recording_retention_period": "preserve_limit",
+            "history_limit": 10
+        }))
+        .unwrap();
+        assert_eq!(
+            keep_dictations_choice(&legacy_limit),
+            KeepDictationsChoice::KeepLatest { count: 10 }
+        );
+        assert!(!legacy_limit.never_store_history);
+        assert!(!legacy_limit.keep_dictation_audio);
+
+        for (raw, expected) in [
+            ("days3", KeepDictationsChoice::Days3),
+            ("weeks2", KeepDictationsChoice::Weeks2),
+            ("months3", KeepDictationsChoice::Months3),
+        ] {
+            let parsed: AppSettings = serde_json::from_value(serde_json::json!({
+                "recording_retention_period": raw
+            }))
+            .unwrap();
+            assert_eq!(keep_dictations_choice(&parsed), expected);
+            assert!(!parsed.never_store_history);
+            assert!(!parsed.keep_dictation_audio);
+        }
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn agent_access_defaults_match_mcp_policy_and_preserve_stored_live_false() {
+        let d = get_default_settings();
+        assert!(!d.agent_access_enabled);
+        assert!(d.agent_access_live);
+        assert!(d.agent_access_past);
+        assert!(!d.agent_access_todos);
+
+        // Stored live = false must stay false on deserialize.
+        let parsed: AppSettings = serde_json::from_str(
+            r#"{"agent_access_enabled":true,"agent_access_live":false,"agent_access_past":true,"agent_access_todos":true}"#,
+        )
+        .unwrap();
+        assert!(parsed.agent_access_enabled);
+        assert!(!parsed.agent_access_live);
+        assert!(parsed.agent_access_past);
+        assert!(parsed.agent_access_todos);
+    }
+
+    #[test]
+    fn voice_pages_f9_migration_merges_legacy_then_seeds_once_and_syncs_agent_ask() {
+        let mut s = get_default_settings();
+        s.agent_ask_enabled = true;
+        s.agents_can_ask_enabled = false;
+        s.never_dictate_apps = vec!["com.example.secret".to_string()];
+        let raw = serde_json::to_value(&s).unwrap();
+        assert!(apply_settings_migrations(&mut s, &raw));
+        assert!(s.agents_can_ask_enabled);
+        assert!(s.never_dictate_apps.is_empty());
+        assert!(s.blocked_apps.iter().any(|b| b == "com.example.secret"));
+
+        assert!(ensure_voice_pages_seeded(&mut s));
+        assert!(s.voice_pages_seeded);
+        assert!(s.blocked_apps.iter().any(|b| b == "com.example.secret"));
+        // Subsequent call is a no-op once seeded.
+        assert!(!ensure_voice_pages_seeded(&mut s));
+    }
+
+    #[test]
+    fn d1_agents_can_ask_setter_saves_to_disk_and_off_clears_legacy_key() {
+        let dir = tempfile::tempdir().expect("tempdir for D1");
+        let store_path = dir.path().join(SETTINGS_STORE_PATH);
+
+        // Turn ON from defaults, persist to settings_store.json, read back via both
+        // AppSettings and AgentsCanAskPolicy::load (used by --mcp-ask-user).
+        let mut s = get_default_settings();
+        assert!(!s.agents_can_ask_enabled);
+        let eff_on = apply_agents_can_ask_setting(&mut s, true);
+        assert!(eff_on);
+        assert!(s.agents_can_ask_enabled);
+
+        let doc_on = serde_json::json!({ "settings": &s });
+        std::fs::write(&store_path, serde_json::to_vec_pretty(&doc_on).unwrap()).unwrap();
+        let disk_on: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
+        let loaded_on: AppSettings = serde_json::from_value(disk_on["settings"].clone()).unwrap();
+        assert!(loaded_on.agents_can_ask_enabled);
+        assert!(crate::agent_ask::AgentsCanAskPolicy::load(dir.path()).enabled);
+
+        // Turn OFF when legacy `agent_ask_enabled` is true: both keys must become false.
+        s.agent_ask_enabled = true;
+        let eff_off = apply_agents_can_ask_setting(&mut s, false);
+        assert!(!eff_off);
+        assert!(!s.agents_can_ask_enabled);
+        assert!(!s.agent_ask_enabled);
+
+        let doc_off = serde_json::json!({ "settings": &s });
+        std::fs::write(&store_path, serde_json::to_vec_pretty(&doc_off).unwrap()).unwrap();
+        let disk_off: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
+        let loaded_off: AppSettings = serde_json::from_value(disk_off["settings"].clone()).unwrap();
+        assert!(!loaded_off.agents_can_ask_enabled);
+        assert!(!loaded_off.agent_ask_enabled);
+        assert!(!crate::agent_ask::AgentsCanAskPolicy::load(dir.path()).enabled);
+    }
+
+    #[test]
+    fn d2_agents_can_ask_survives_fresh_settings_reload_with_migrations() {
+        let dir = tempfile::tempdir().expect("tempdir for D2");
+        let store_path = dir.path().join(SETTINGS_STORE_PATH);
+
+        // After ON -> fresh settings load (including apply_settings_migrations) gives true.
+        let mut s_on = get_default_settings();
+        assert!(apply_agents_can_ask_setting(&mut s_on, true));
+        std::fs::write(
+            &store_path,
+            serde_json::to_vec_pretty(&serde_json::json!({ "settings": &s_on })).unwrap(),
+        )
+        .unwrap();
+        let raw_on: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
+        let stored_on = raw_on["settings"].clone();
+        let mut reloaded_on: AppSettings = serde_json::from_value(stored_on.clone()).unwrap();
+        let _ = apply_settings_migrations(&mut reloaded_on, &stored_on);
+        assert!(reloaded_on.agents_can_ask_enabled);
+        assert!(crate::agent_ask_bridge::effective_agents_can_ask(
+            reloaded_on.agents_can_ask_enabled,
+            reloaded_on.agent_ask_enabled,
+        ));
+
+        // After OFF with legacy `agent_ask_enabled` previously true -> fresh load stays false.
+        let mut s_off = get_default_settings();
+        s_off.agent_ask_enabled = true;
+        s_off.agents_can_ask_enabled = true;
+        assert!(!apply_agents_can_ask_setting(&mut s_off, false));
+        std::fs::write(
+            &store_path,
+            serde_json::to_vec_pretty(&serde_json::json!({ "settings": &s_off })).unwrap(),
+        )
+        .unwrap();
+        let raw_off: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
+        let stored_off = raw_off["settings"].clone();
+        let mut reloaded_off: AppSettings = serde_json::from_value(stored_off.clone()).unwrap();
+        let _ = apply_settings_migrations(&mut reloaded_off, &stored_off);
+        assert!(!reloaded_off.agents_can_ask_enabled);
+        assert!(!reloaded_off.agent_ask_enabled);
+        assert!(!crate::agent_ask_bridge::effective_agents_can_ask(
+            reloaded_off.agents_can_ask_enabled,
+            reloaded_off.agent_ask_enabled,
+        ));
     }
 }
