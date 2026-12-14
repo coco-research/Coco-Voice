@@ -152,7 +152,7 @@ export const AskMeetingsSection: React.FC<AskMeetingsSectionProps> = ({
         <h2 className="text-[22px] leading-[28px] font-semibold tracking-[-0.02em] text-text">
           {heading}
         </h2>
-        <p className="mt-0.5 max-w-[70ch] text-[13px] text-mid-gray">
+        <p className="mt-0.5 prose-measure text-[13px] text-mid-gray">
           {subtitle}
         </p>
       </div>
@@ -225,7 +225,7 @@ export const AskMeetingsSection: React.FC<AskMeetingsSectionProps> = ({
                   <p className="text-[11.5px] font-semibold text-logo-primary">
                     {t("meetings.ask.assistantSpeaker", "Coco Voice")}
                   </p>
-                  <p className="max-w-[70ch] text-[13.5px] leading-[20px] text-text whitespace-pre-line">
+                  <p className="prose-measure text-[13.5px] leading-[20px] text-text whitespace-pre-line">
                     {turn.answer}
                   </p>
                   {validCitations.length > 0 ? (
@@ -361,7 +361,7 @@ export const AskMeetingsSection: React.FC<AskMeetingsSectionProps> = ({
         </p>
       ) : null}
 
-      <p className="max-w-[70ch] text-[12px] text-mid-gray">
+      <p className="prose-measure text-[12px] text-mid-gray">
         {t("meetings.ask.citationRule")}
       </p>
     </PageContainer>
@@ -783,7 +783,7 @@ export const MeetingTodosPanel: React.FC<{
         <h3 className="mt-1 text-[20px] font-semibold tracking-[-0.02em] text-text">
           {t("meetings.ask.todosTab")}
         </h3>
-        <p className="mt-0.5 max-w-[70ch] text-[12.5px] text-mid-gray">
+        <p className="mt-0.5 prose-measure text-[12.5px] text-mid-gray">
           {t("meetings.agent.todosSubtitle")}
         </p>
       </div>
@@ -841,7 +841,7 @@ export const MeetingTodosPanel: React.FC<{
         </p>
       )}
 
-      <p className="max-w-[70ch] text-[12px] text-mid-gray">
+      <p className="prose-measure text-[12px] text-mid-gray">
         {t("meetings.agent.todosFooter")}
       </p>
     </PageContainer>
