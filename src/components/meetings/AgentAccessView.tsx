@@ -425,7 +425,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
         </div>
       </div>
 
-      <p className="max-w-[70ch] text-[13px] leading-[19px] text-mid-gray">
+      <p className="prose-measure text-[13px] leading-[19px] text-mid-gray">
         {`${t("meetings.agent.subtitle")} ${t("meetings.agent.askIsSeparate")}`}
       </p>
 
@@ -521,13 +521,13 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
               {t("meetings.agent.audioNever")}
             </span>
           </div>
-          <p className="max-w-[70ch] px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
+          <p className="prose-measure px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
             {t("meetings.agent.liveOnlyHint", {
               past: t("meetings.agent.pastMeetingsLabel"),
               todos: t("meetings.agent.todosLabel"),
             })}
           </p>
-          <p className="max-w-[70ch] px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
+          <p className="prose-measure px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
             {t(
               "meetings.agent.disabledSwitchesHint",
               "When Agent access is off, these switches show greyed out and can't be changed.",
@@ -540,7 +540,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
             <h3 className="text-[14px] font-semibold text-text">
               {t("meetings.agent.connectHeading")}
             </h3>
-            <p className="max-w-[70ch] text-[12.5px] text-mid-gray">
+            <p className="prose-measure text-[12.5px] text-mid-gray">
               {t(
                 "meetings.agent.connectSubtitle",
                 "Add this to your agent's MCP settings:",
@@ -566,7 +566,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
             {copyFallbackHint ? (
               <p
                 data-testid="agent-copy-fallback-hint"
-                className="max-w-[70ch] text-[11.5px] leading-[16px] text-mid-gray"
+                className="prose-measure text-[11.5px] leading-[16px] text-mid-gray"
               >
                 {t(
                   "meetings.agent.copyFallbackHint",
