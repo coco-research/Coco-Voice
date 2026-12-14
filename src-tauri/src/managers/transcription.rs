@@ -3623,7 +3623,9 @@ mod tests {
         std::thread::scope(|scope| {
             let tm = &tm;
             scope.spawn(move || {
-                let transcribed = tm.transcribe_for_caller(vec![0.5; 160], true);
+                let transcribed = tm
+                    .transcribe_for_caller_timed(vec![0.5; 160], true)
+                    .map(|t| t.text);
                 let _ = sent.send(transcribed);
             });
             assert!(result.recv_timeout(Duration::from_millis(20)).is_err());
