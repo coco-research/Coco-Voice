@@ -14,6 +14,7 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { OUTLINED_BTN_SM } from "../meetings/MeetingsList";
 import type { ShellSectionId } from "../layout/shellRoutes";
 import { NeverDictateCard, type BlockedSiteEntry } from "./NeverDictateCard";
+import { PageContainer } from "../ui";
 
 export type CleanupLevelChoice = "default" | "on" | "light" | "off";
 
@@ -216,10 +217,7 @@ export const AppProfilesSection: React.FC<AppProfilesSectionProps> = ({
   };
 
   return (
-    <div
-      data-testid="per-app-profiles-section"
-      className="max-w-3xl w-full mx-auto"
-    >
+    <PageContainer data-testid="per-app-profiles-section">
       <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-logo-primary">
         {t("sidebar.voiceSection")}
       </p>
@@ -451,7 +449,7 @@ export const AppProfilesSection: React.FC<AppProfilesSectionProps> = ({
         onSaveBlockedSites={onSaveBlockedSites}
         onReadFrontApp={onReadFrontApp}
       />
-    </div>
+    </PageContainer>
   );
 };
 

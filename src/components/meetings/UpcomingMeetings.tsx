@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { commands } from "../../bindings.meetings";
 import { useSettings } from "../../hooks/useSettings";
 import type { UpcomingMeeting } from "./upcoming";
+import { PageContainer } from "../ui";
 
 interface UpcomingMeetingsListProps {
   meetings: UpcomingMeeting[];
@@ -213,10 +214,11 @@ export const UpcomingMeetingsList: React.FC<UpcomingMeetingsListProps> = ({
 
   // Standalone Coming up view (Frame 10, B2 Amendment 5 / CX-5): unscrolled, flat rows with dividers, NO per-row card
   return (
-    <section
+    <PageContainer
+      as="section"
       data-testid="frame-10-coming-up"
       aria-labelledby="coming-up-title"
-      className="max-w-3xl w-full mx-auto space-y-3"
+      className="space-y-3"
     >
       <header className="space-y-1">
         <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-logo-primary">
@@ -300,7 +302,7 @@ export const UpcomingMeetingsList: React.FC<UpcomingMeetingsListProps> = ({
           })}
         </ul>
       )}
-    </section>
+    </PageContainer>
   );
 };
 

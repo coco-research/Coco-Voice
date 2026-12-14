@@ -15,6 +15,7 @@ import {
 import { formatDownloadFailure } from "@/lib/utils/downloadFailure";
 import { formatModelSize } from "@/lib/utils/format";
 import type { ModelInfo } from "@/bindings";
+import { PageContainer } from "@/components/ui";
 
 const DOT_FILLED = "●";
 
@@ -274,19 +275,16 @@ export const ModelsSettings: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="max-w-3xl w-full mx-auto">
+      <PageContainer>
         <div className="flex items-center justify-center py-16">
           <div className="w-8 h-8 border-2 border-logo-primary border-t-transparent rounded-full animate-spin" />
         </div>
-      </div>
+      </PageContainer>
     );
   }
 
   return (
-    <div
-      data-route-domain="shared"
-      className="max-w-3xl w-full mx-auto space-y-3"
-    >
+    <PageContainer data-route-domain="shared" className="space-y-3">
       <div>
         <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-logo-primary">
           {t("sidebar.models")}
@@ -627,6 +625,6 @@ export const ModelsSettings: React.FC = () => {
           </div>
         </div>
       </section>
-    </div>
+    </PageContainer>
   );
 };

@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -47,6 +48,9 @@ pub(crate) type TranscribeFn = Arc<dyn Fn(Vec<f32>) -> Result<String, String> + 
 #[cfg(test)]
 type RemovedObserverFn = Arc<dyn Fn(MeetingSegmentsRemovedView) + Send + Sync>;
 
+#[cfg(test)]
+type TimingObserverFn = Arc<dyn Fn(String) + Send + Sync>;
+
 fn poison<T>(err: std::sync::PoisonError<T>) -> T {
     err.into_inner()
 }
@@ -64,6 +68,7 @@ pub(crate) struct Job {
     end_ms: i64,
     samples: Vec<f32>,
     overlap_ms: i64,
+    enqueued_at: Instant,
     _pending: PendingGuard,
 }
 
@@ -157,6 +162,7 @@ impl Feed {
             end_ms: chunk.end_ms,
             samples: chunk.samples,
             overlap_ms: chunk.overlap_ms,
+            enqueued_at: Instant::now(),
             _pending: PendingGuard::acquire(),
         };
         let tx = self.tx.lock().unwrap_or_else(poison);
@@ -301,7 +307,7 @@ pub(crate) fn spawn_worker(
     test_transcribe: Option<TranscribeFn>,
     app: Option<AppHandle>,
 ) -> JoinHandle<()> {
-    spawn_worker_inner(store, id, rx, test_transcribe, app, None)
+    spawn_worker_inner(store, id, rx, test_transcribe, app, None, None)
 }
 
 #[cfg(test)]
@@ -312,11 +318,25 @@ fn spawn_worker_with_removed_observer(
     test_transcribe: Option<TranscribeFn>,
     on_removed: RemovedObserverFn,
 ) -> JoinHandle<()> {
-    spawn_worker_inner(store, id, rx, test_transcribe, None, Some(on_removed))
+    spawn_worker_inner(store, id, rx, test_transcribe, None, Some(on_removed), None)
+}
+
+#[cfg(test)]
+fn spawn_worker_with_timing_observer(
+    store: MeetingsStore,
+    id: i64,
+    rx: Receiver<Job>,
+    test_transcribe: Option<TranscribeFn>,
+    on_timing: TimingObserverFn,
+) -> JoinHandle<()> {
+    spawn_worker_inner(store, id, rx, test_transcribe, None, None, Some(on_timing))
 }
 
 #[cfg(not(test))]
 type RemovedObserverFn = ();
+
+#[cfg(not(test))]
+type TimingObserverFn = ();
 
 fn spawn_worker_inner(
     store: MeetingsStore,
@@ -325,6 +345,7 @@ fn spawn_worker_inner(
     test_transcribe: Option<TranscribeFn>,
     app: Option<AppHandle>,
     on_removed: Option<RemovedObserverFn>,
+    on_timing: Option<TimingObserverFn>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
         let mut last_text: HashMap<&'static str, String> = HashMap::new();
@@ -337,11 +358,27 @@ fn spawn_worker_inner(
                 test_transcribe.as_ref(),
                 app.as_ref(),
                 on_removed.as_ref(),
+                on_timing.as_ref(),
                 &mut last_text,
                 &mut bleed_filter,
             );
         }
     })
+}
+
+pub(crate) fn format_chunk_timing_line(
+    channel: MeetingChannel,
+    audio_ms: u64,
+    transcribe_ms: u64,
+    queue_wait_ms: u64,
+) -> String {
+    let track = match channel {
+        MeetingChannel::Me => "Me",
+        MeetingChannel::Others => "Others",
+    };
+    format!(
+        "meeting chunk timing: track={track} audio_ms={audio_ms} transcribe_ms={transcribe_ms} queue_wait_ms={queue_wait_ms}"
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -352,9 +389,14 @@ fn record_chunk(
     test_transcribe: Option<&TranscribeFn>,
     app: Option<&AppHandle>,
     on_removed: Option<&RemovedObserverFn>,
+    on_timing: Option<&TimingObserverFn>,
     last_text: &mut HashMap<&'static str, String>,
     bleed_filter: &mut TranscriptBleedFilter,
 ) {
+    let queue_wait_ms = u64::try_from(job.enqueued_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let audio_ms = (job.samples.len() as u64).saturating_mul(1_000)
+        / crate::managers::meeting_capture::TRACK_RATE as u64;
+    let transcribe_started = Instant::now();
     let transcribed = if let Some(transcribe) = test_transcribe {
         transcribe(job.samples)
     } else if let Some(app) = app {
@@ -366,6 +408,20 @@ fn record_chunk(
         }
     } else {
         Err("transcription manager missing".to_string())
+    };
+    let transcribe_ms = u64::try_from(transcribe_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let timing_line = format_chunk_timing_line(job.channel, audio_ms, transcribe_ms, queue_wait_ms);
+    log::info!("{timing_line}");
+    #[cfg(test)]
+    if let Some(cb) = on_timing {
+        cb(timing_line);
+    }
+    #[cfg(not(test))]
+    let _ = on_timing;
+    let record_discarded_success = || {
+        if store.record_discarded_successful_chunk(id).is_err() {
+            log::warn!("meeting {id} chunk outcome write failed");
+        }
     };
     match transcribed {
         Ok(raw_text) => {
@@ -379,12 +435,16 @@ fn record_chunk(
                 raw_text
             };
             if job.overlap_ms > 0 && deduped.trim().is_empty() {
+                record_discarded_success();
                 return;
             }
             let text = match job.channel {
                 MeetingChannel::Me => {
                     match bleed_filter.filter_me(job.start_ms, job.end_ms, &deduped) {
-                        BleedDecision::Drop => return,
+                        BleedDecision::Drop => {
+                            record_discarded_success();
+                            return;
+                        }
                         BleedDecision::Keep(cleaned) => cleaned,
                     }
                 }
@@ -457,7 +517,8 @@ fn record_chunk(
             }
         }
         Err(err) => {
-            // The wav already has this audio. Empty text is the gap in the row.
+            // The wav has this audio. Keep the gap row and record the failed outcome.
+            // The engine error names the failure, never the transcript.
             log::warn!(
                 "meeting {id} chunk transcription failed ({} {}-{} ms): {err}",
                 job.channel.as_str(),
@@ -465,7 +526,7 @@ fn record_chunk(
                 job.end_ms
             );
             if store
-                .insert_segment(id, job.start_ms, job.end_ms, job.channel, "")
+                .insert_failed_segment(id, job.start_ms, job.end_ms, job.channel)
                 .is_err()
             {
                 log::warn!("meeting {id} gap insert failed");
@@ -542,6 +603,7 @@ mod tests {
             end_ms: 30_000,
             samples: vec![0.1; 480],
             overlap_ms: 0,
+            enqueued_at: Instant::now(),
             _pending: PendingGuard::acquire(),
         })
         .unwrap();
@@ -551,6 +613,7 @@ mod tests {
             end_ms: 36_000,
             samples: vec![0.1; 480],
             overlap_ms: OVERLAP_MS,
+            enqueued_at: Instant::now(),
             _pending: PendingGuard::acquire(),
         })
         .unwrap();
@@ -560,6 +623,7 @@ mod tests {
             end_ms: 36_000,
             samples: vec![0.1; 480],
             overlap_ms: OVERLAP_MS,
+            enqueued_at: Instant::now(),
             _pending: PendingGuard::acquire(),
         })
         .unwrap();
@@ -624,6 +688,7 @@ mod tests {
                 end_ms,
                 samples: vec![0.1; 480],
                 overlap_ms: 0,
+                enqueued_at: Instant::now(),
                 _pending: PendingGuard::acquire(),
             })
             .unwrap();
@@ -784,5 +849,79 @@ mod tests {
             gated_after_reset,
             "post-resume Me frames must not be gated against stale pre-pause far-end reference"
         );
+    }
+
+    #[test]
+    fn live_chunk_timing_line_has_track_audio_transcribe_queue_ms_and_no_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let title = "Confidential Quarterly Board Sync";
+        let id = store.start_meeting(title, "parakeet").unwrap();
+        let sentinel = "amber falcon ninety seven vault";
+        let (tx, rx) = mpsc::channel();
+        let replies = Arc::new(Mutex::new(VecDeque::from([
+            sentinel.to_string(),
+            "cobalt harbor forty two bridge".to_string(),
+        ])));
+        let transcribe: TranscribeFn = Arc::new(move |_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            Ok(replies.lock().unwrap().pop_front().unwrap_or_default())
+        });
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let cb_lines = Arc::clone(&lines);
+        let worker = spawn_worker_with_timing_observer(
+            store.clone(),
+            id,
+            rx,
+            Some(transcribe),
+            Arc::new(move |line| {
+                println!("{line}");
+                cb_lines.lock().unwrap().push(line);
+            }),
+        );
+        let mk = |channel, start_ms, end_ms, n| Job {
+            channel,
+            start_ms,
+            end_ms,
+            samples: vec![0.1; n],
+            overlap_ms: 0,
+            enqueued_at: Instant::now(),
+            _pending: PendingGuard::acquire(),
+        };
+        tx.send(mk(MeetingChannel::Me, 0, 2_000, 32_000)).unwrap();
+        tx.send(mk(MeetingChannel::Others, 2_000, 3_500, 24_000))
+            .unwrap();
+        drop(tx);
+        worker.join().unwrap();
+
+        let lines = lines.lock().unwrap();
+        assert_eq!(
+            lines.len(),
+            2,
+            "expected one timing line per chunk: {lines:?}"
+        );
+        for (line, track, audio) in [
+            (&lines[0], "track=Me", "audio_ms=2000"),
+            (&lines[1], "track=Others", "audio_ms=1500"),
+        ] {
+            assert!(
+                line.contains(track)
+                    && line.contains(audio)
+                    && line.contains("transcribe_ms=")
+                    && line.contains("queue_wait_ms="),
+                "{line}"
+            );
+            let low = line.to_lowercase();
+            for word in sentinel
+                .split_whitespace()
+                .chain(title.split_whitespace())
+                .chain(["cobalt", "harbor", "bridge", "mic.wav", "system.wav"])
+            {
+                assert!(
+                    !low.contains(&word.to_lowercase()),
+                    "leaked '{word}': {line}"
+                );
+            }
+        }
     }
 }

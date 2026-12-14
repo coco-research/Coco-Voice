@@ -25,6 +25,7 @@ import {
   type HomeHealthSnapshot,
 } from "./HomeHealthNotice";
 import { UpdateRollbackNotice } from "../whats-new/UpdateAndTraySurfaces";
+import { PageContainer } from "../ui";
 import {
   AgentAccessActiveNotice,
   useAgentAccessEnabled,
@@ -152,10 +153,7 @@ export function HomeSection({
 }: HomeSectionProps) {
   const { t, i18n } = useTranslation();
   return (
-    <section
-      data-route-domain="home"
-      className="max-w-4xl w-full mx-auto space-y-4"
-    >
+    <PageContainer as="section" data-route-domain="home" className="space-y-4">
       <h1 className="text-2xl font-semibold">{t("sidebar.home")}</h1>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {showMeetings && (
@@ -247,7 +245,7 @@ export function HomeSection({
           </button>
         </section>
       </div>
-    </section>
+    </PageContainer>
   );
 }
 
@@ -373,10 +371,7 @@ export const HomeViewSection: React.FC<HomeViewSectionProps> = ({
   });
 
   return (
-    <div
-      data-route-domain="home"
-      className="max-w-4xl w-full mx-auto space-y-3"
-    >
+    <PageContainer data-route-domain="home" className="space-y-3">
       <p className={EYEBROW}>{t("sidebar.home", "Home")}</p>
       <h2 className="text-[22px] leading-[28px] font-semibold tracking-[-0.02em] text-text">
         {t(greeting.key, greeting.defaultValue)}
@@ -498,7 +493,7 @@ export const HomeViewSection: React.FC<HomeViewSectionProps> = ({
           </button>
         </section>
       </div>
-    </div>
+    </PageContainer>
   );
 };
 
