@@ -1,15 +1,25 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import i18next from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import en from "../src/i18n/locales/en/translation.json";
-import {
-  renderShellSection,
-  SHELL_ROUTES,
-  Sidebar,
-  type ShellSectionId,
-} from "../src/components/layout/shellRoutes";
+import type { ShellSectionId } from "../src/components/layout/shellRoutes";
+
+mock.module("../src/components/whats-new/releaseNotes", () => ({
+  findReleaseNoteToShow: () => null,
+  findLatestReleaseNote: () => null,
+}));
+mock.module("../src/i18n", () => ({
+  default: i18next,
+  SUPPORTED_LANGUAGES: [{ code: "en", name: "English", nativeName: "English" }],
+  syncLanguageFromSettings: async () => {},
+  getLanguageDirection: () => "ltr",
+  isRTLLanguage: () => false,
+}));
+
+const { renderShellSection, SHELL_ROUTES, Sidebar } =
+  await import("../src/components/layout/shellRoutes");
 
 const i18n = i18next.createInstance();
 void i18n
@@ -27,7 +37,7 @@ describe("Sidebar & shell navigation (V-L1)", () => {
       ...html.matchAll(/data-nav-id="[^"]+"[^>]*><span[^>]*>([^<]+)<\/span>/g),
     ].map((m) => m[1]);
     expect(labels.join("|")).toBe(
-      "Home|Record a meeting|Meeting history|Ask your meetings|Folders and templates|Dictation history|Per-app profiles|Words and clean-up|Models|Settings|About",
+      "Home|Record a meeting|Meeting history|Ask your meetings|Folders and templates|Agent access|Dictation history|Per-app profiles|Words and clean-up|Models|Settings|About",
     );
     const pos = [
       'id="home"',

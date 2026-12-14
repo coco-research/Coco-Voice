@@ -14,7 +14,7 @@ import { useSettings } from "../../hooks/useSettings";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useUpdateStore } from "../../stores/updateStore";
 import {
-  formatDurationMinutes,
+  formatMeetingDateAndDuration,
   NOTES_READY_TONE,
   OUTLINED_BTN_SM,
   type MeetingListItem,
@@ -25,6 +25,11 @@ import {
   type HomeHealthSnapshot,
 } from "./HomeHealthNotice";
 import { UpdateRollbackNotice } from "../whats-new/UpdateAndTraySurfaces";
+import { PageContainer } from "../ui";
+import {
+  AgentAccessActiveNotice,
+  useAgentAccessEnabled,
+} from "../meetings/AgentAccessActiveNotice";
 
 const DOT_FILLED = "●";
 const DOT_OPEN = "○";
@@ -148,10 +153,7 @@ export function HomeSection({
 }: HomeSectionProps) {
   const { t, i18n } = useTranslation();
   return (
-    <section
-      data-route-domain="home"
-      className="max-w-4xl w-full mx-auto space-y-4"
-    >
+    <PageContainer as="section" data-route-domain="home" className="space-y-4">
       <h1 className="text-2xl font-semibold">{t("sidebar.home")}</h1>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {showMeetings && (
@@ -243,7 +245,7 @@ export function HomeSection({
           </button>
         </section>
       </div>
-    </section>
+    </PageContainer>
   );
 }
 
@@ -259,6 +261,7 @@ export interface HomeViewSectionProps {
   meetings: MeetingListItem[];
   dictations: HomeDictationItem[];
   showMeetings?: boolean;
+  agentAccessEnabled?: boolean;
   health?: HomeHealthSnapshot | null;
   rolledBackFromVersion?: string | null;
   currentVersion?: string;
@@ -281,6 +284,7 @@ export const HomeViewSection: React.FC<HomeViewSectionProps> = ({
   meetings,
   dictations,
   showMeetings = true,
+  agentAccessEnabled = false,
   health = null,
   rolledBackFromVersion = null,
   currentVersion = "",
@@ -303,11 +307,12 @@ export const HomeViewSection: React.FC<HomeViewSectionProps> = ({
       i18n.language,
       DATE_OPTS,
     );
-    const mins = formatDurationMinutes(m.started_at, m.ended_at);
-    const fullMeta =
-      mins !== null
-        ? t("meetings.list.dateAndDuration", { date: dStr, minutes: mins })
-        : dStr;
+    const fullMeta = formatMeetingDateAndDuration(
+      dStr,
+      m.started_at,
+      m.ended_at,
+      t,
+    );
     const suffix = fullMeta.startsWith(dStr) ? fullMeta.slice(dStr.length) : "";
     const dot = m.notes_ready ? DOT_FILLED : DOT_OPEN;
     const badge = m.notes_ready
@@ -366,10 +371,7 @@ export const HomeViewSection: React.FC<HomeViewSectionProps> = ({
   });
 
   return (
-    <div
-      data-route-domain="home"
-      className="max-w-4xl w-full mx-auto space-y-3"
-    >
+    <PageContainer data-route-domain="home" className="space-y-3">
       <p className={EYEBROW}>{t("sidebar.home", "Home")}</p>
       <h2 className="text-[22px] leading-[28px] font-semibold tracking-[-0.02em] text-text">
         {t(greeting.key, greeting.defaultValue)}
@@ -407,6 +409,7 @@ export const HomeViewSection: React.FC<HomeViewSectionProps> = ({
                 "Notes and a transcript, made on this Mac. Recording starts only when you press Start.",
               )}
             </p>
+            {agentAccessEnabled ? <AgentAccessActiveNotice /> : null}
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
               <button
                 type="button"
@@ -490,7 +493,7 @@ export const HomeViewSection: React.FC<HomeViewSectionProps> = ({
           </button>
         </section>
       </div>
-    </div>
+    </PageContainer>
   );
 };
 
@@ -621,6 +624,8 @@ export const HomeView: React.FC<{
     };
   }, [i18n.language, settings?.show_whats_new_on_update, updateChecksEnabled]);
 
+  const agentAccessEnabled = useAgentAccessEnabled(showMeetings);
+
   const effectiveHealth: HomeHealthSnapshot | null = health
     ? {
         ...health,
@@ -637,8 +642,9 @@ export const HomeView: React.FC<{
         : null;
 
   const startRecording = () => {
-    void emit("meetings-open-consent").catch(() => {});
-    onNavigate(ROUTE_MEETINGS_RECORD);
+    void invoke("open_meeting_consent", { templateId: null })
+      .catch(() => emit("meetings-open-consent").catch(() => {}))
+      .finally(() => onNavigate(ROUTE_MEETINGS_RECORD));
   };
 
   const handleTurnTypingOn = () => {
@@ -663,6 +669,7 @@ export const HomeView: React.FC<{
       meetings={meetings}
       dictations={dictations}
       showMeetings={showMeetings}
+      agentAccessEnabled={agentAccessEnabled}
       health={effectiveHealth}
       rolledBackFromVersion={rolledBackFrom}
       currentVersion={appVersion}

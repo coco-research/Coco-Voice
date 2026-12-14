@@ -82,8 +82,8 @@ pub fn maybe_remove_audio_after_notes(
     if !delete_after_notes {
         return;
     }
-    if let Err(err) = store.delete_meeting_audio(meeting_id) {
-        log::warn!("meeting {meeting_id}: post-notes audio cleanup failed: {err:#}");
+    if store.delete_meeting_audio(meeting_id).is_err() {
+        log::warn!("meeting {meeting_id}: post-notes audio cleanup failed");
     }
 }
 
@@ -129,6 +129,9 @@ pub fn delete_all_in_store(store: &MeetingsStore) -> Result<DeleteAllMeetingsRes
             }
         }
     }
+    store
+        .remove_migration_backups()
+        .map_err(|e| e.to_string())?;
     Ok(DeleteAllMeetingsResult {
         deleted_count,
         audio_left_count,
@@ -342,7 +345,7 @@ pub fn meeting_retention_state(app: AppHandle) -> MeetingRetentionState {
     state_from_settings(settings::get_settings(&app))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn change_delete_audio_after_notes_setting(
     app: AppHandle,
@@ -378,7 +381,7 @@ pub(crate) fn validate_markdown_folder_path(raw: &str) -> Result<String, String>
     Ok(trimmed.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn change_notes_markdown_folder_setting(
     app: AppHandle,
@@ -399,14 +402,14 @@ pub fn change_notes_markdown_folder_setting(
     Ok(state_from_settings(settings::get_settings(&app)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn request_delete_all_meetings(app: AppHandle) -> Result<String, String> {
     let store = MeetingsStore::open_app(&app).map_err(|e| e.to_string())?;
     request_delete_all_confirmation(&store)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn delete_all_meetings(
     app: AppHandle,
@@ -676,5 +679,26 @@ mod tests {
             assert!(err.contains("symlink") || err.contains("outside"));
             assert_eq!(fs::read_to_string(&outside).unwrap(), "do-not-overwrite");
         }
+    }
+
+    #[test]
+    fn delete_all_removes_pre_migration_backups_beside_db() {
+        let dir = tempfile::tempdir().unwrap();
+        let mdir = dir.path().join("meetings");
+        fs::create_dir_all(&mdir).unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let (mid, _, _) = seed_meeting_with_audio(&store, dir.path(), "Delete all backup check");
+        let bak8 = mdir.join("meetings.db.pre-v8.bak");
+        let bak7 = mdir.join("meetings.db.pre-v7.bak");
+        let stale_tmp = mdir.join(".meetings.db.pre-v8.1.0.bak.tmp");
+        fs::write(&bak8, b"v8-backup-bytes").unwrap();
+        fs::write(&bak7, b"v7-backup-bytes").unwrap();
+        fs::write(&stale_tmp, b"tmp-bytes").unwrap();
+
+        let tok = request_delete_all_confirmation(&store).unwrap();
+        let res = delete_all_with_token(&store, Some(&tok)).unwrap();
+        assert_eq!(res.deleted_count, 1);
+        assert!(store.meeting(mid).is_err());
+        assert!(!bak8.exists() && !bak7.exists() && !stale_tmp.exists());
     }
 }

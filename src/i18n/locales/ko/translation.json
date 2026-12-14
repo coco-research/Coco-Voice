@@ -354,7 +354,8 @@
       "rescan": {
         "label": "다시 스캔",
         "tooltip": "Coco Voice 외부에서 모델 폴더 또는 Hugging Face 캐시에 추가된 모델을 다시 스캔합니다"
-      }
+      },
+      "rescanning": "다시 스캔 중…"
     },
     "advanced": {
       "groups": {
@@ -719,7 +720,9 @@
           "title": "ggml",
           "description": "OpenAI의 Whisper 자동 음성 인식 모델의 고성능 추론",
           "details": "Coco Voice는 빠르고 로컬 음성-텍스트 처리를 위해 ggml를 사용합니다. Georgi Gerganov와 기여자들의 놀라운 작업에 감사드립니다."
-        }
+        },
+        "ccByModelDetails": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) 라이선스가 적용됩니다.",
+        "ccByModelDetails_changed": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) 라이선스가 적용됩니다. 변경 사항: {{converter}}에서 {{format}} 형식으로 변환됨."
       },
       "whatsNewUpdates": {
         "label": "새 소식 표시",
@@ -756,6 +759,7 @@
       "title": "에이전트 질문 허용",
       "label": "로컬 에이전트가 음성으로 질문하도록 허용",
       "description": "켜면 이 Mac의 로컬 에이전트가 알약 창에 짧은 질문을 띄워 음성으로 답할 수 있습니다.",
+      "descriptionWithMeetings": "켜면 이 Mac의 로컬 에이전트가 알약 창에 짧은 질문을 띄워 음성으로 답할 수 있습니다. 회의 내용도 읽을 수 있게 하려면 회의 → 에이전트 접근을 켜세요.",
       "offByDefault": "기본값 꺼짐 · 이 Mac에만 유지",
       "connectLabel": "에이전트용 로컬 stdio 명령",
       "copyCommand": "복사"
@@ -869,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "{{agent}}에게 답변을 보냈습니다",
+      "answerSentTo": "답변을 보냈습니다",
       "manyMoreWaiting": "질문 {{count}}개 더 대기 중",
       "meetingWaitingBadge": "? {{count}}개 대기 중",
       "oneMoreWaiting": "질문 1개 더 대기 중",
-      "promptLine": "{{agent}} 질문: \"{{question}}\" · {{key}} 길게 눌러 답변"
+      "promptLine": "{{agent}}의 요청 표시: \"{{question}}\" · {{key}} 길게 눌러 답변"
     },
     "meetingPill": {
       "recordingTime": "녹음 중 {{time}}",
@@ -899,6 +903,8 @@
       "appleOff": "다듬지 않음: Apple AI 꺼짐",
       "tooLong": "너무 길어 그대로 붙여넣음",
       "stoppedEarly": "그대로 붙여넣음",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "모델 로드 실패, 그대로 붙여넣음",
       "fallbackNeedsYou": "다듬지 않음",
       "fallbackThisTake": "그대로 붙여넣음"
@@ -912,6 +918,8 @@
       "appleOff": "후처리가 꺼져 있습니다: 이 Mac에서는 Apple Intelligence를 사용할 수 없습니다.",
       "tooLong": "이번에는 후처리가 실행되지 않았습니다: 텍스트가 기기 내 모델에 비해 너무 깁니다.",
       "stoppedEarly": "이번에는 후처리가 실행되지 않았습니다: 기기 내 모델이 일찍 중단되었습니다.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "이번에는 후처리가 실행되지 않았습니다: 기기 내 모델을 불러오지 못했습니다."
     },
     "announce": "{{sentence}} 그대로 붙여넣었습니다.",
@@ -932,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -959,6 +968,7 @@
       "teamsInCall": "Teams is in a call.",
       "teamsOpen": "Teams is open.",
       "meet": "Google Meet에서 통화 중입니다.",
+      "meetOpen": "Google Meet가 열려 있을 수 있습니다.",
       "notRecording": "Not recording",
       "neverOnItsOwn": "Coco Voice never records on its own.",
       "start": "Start notes",
@@ -1005,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}}분",
+      "dateAndUnderOneMin": "{{date}} · < 1분",
       "notesReady": "노트 준비됨",
       "transcriptOnly": "전사만 있음",
       "exportMarkdown": "Export Markdown",
@@ -1090,6 +1101,7 @@
       "notesSoFarPending": "몇 분 후 노트가 표시됩니다.",
       "nothingLeftOut": "빠진 내용이 없습니다.",
       "nothingWasSaid": "발언이 없어 노트가 없습니다.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "노트를 작성하는 동안 Coco Voice가 종료되었습니다.",
       "reasonNoModel": "다운로드된 다듬기 모델이 없습니다. 모델 탭에서 다운로드하세요.",
       "reasonUnavailable": "이 시스템에서는 아직 노트를 사용할 수 없습니다.",
@@ -1186,7 +1198,9 @@
       "trashEmpty": "휴지통이 비어 있습니다.",
       "selectedTag": "(선택됨)",
       "selectedCount": "{{count}}개 선택됨",
-      "importIntoFolderLabel": "폴더로 가져오기"
+      "importIntoFolderLabel": "폴더로 가져오기",
+      "deletePartFailed": "이 부분을 삭제하지 못했습니다.",
+      "restoreFailed": "회의를 복원하지 못했습니다."
     },
     "ask": {
       "singleHeading": "Ask this meeting",
@@ -1212,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "이 Mac의 AI 에이전트(Claude Code, Cursor, Codex)가 작업 중 회의를 읽을 수 있도록 허용합니다. 켜기 전까지 꺼져 있습니다. 이 기능을 켜면 연결한 AI 에이전트가 회의 전사본과 노트를 읽을 수 있습니다. 에이전트는 해당 서비스 약관에 따라 자체 클라우드 서비스로 전송할 수 있습니다. Coco Voice 자체는 아무것도 전송하지 않습니다. 에이전트가 음성으로 질문할 수 있게 하는 스위치는 설정 → 추가 설정에 따로 있습니다.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1224,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "현재 진행 중인 회의만 공유하려면 ‘{{past}}’ 및 ‘{{todos}}’를 끄세요.",
+      "disabledSwitchesHint": "에이전트 접근이 꺼져 있으면 이 스위치들이 회색으로 비활성화되어 변경할 수 없습니다.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "복사됨",
@@ -1238,7 +1253,15 @@
       "saveError": "저장하지 못했습니다. 다시 시도해 주세요.",
       "whenDate": "{{month}} {{day}} ({{weekday}}) {{time}}",
       "whenToday": "오늘 {{time}}",
-      "whenYesterday": "어제 {{time}}"
+      "whenYesterday": "어제 {{time}}",
+      "todosLabel": "결정 사항 및 할 일",
+      "todosDescription": "회의의 결정 사항 및 할 일(전사문 제외)",
+      "readAskUser": "{{agent}}이(가) 질문을 보냄 · {{when}}",
+      "readAskMeetings": "{{agent}}이(가) 회의에서 \"{{query}}\"을(를) 검색함 · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}}이(가) 회의를 검색함 · {{when}}",
+      "readTodos": "{{agent}}이(가) 할 일을 읽음 · {{when}}",
+      "readActions": "{{agent}}이(가) 내 결정 사항 및 할 일을 읽었습니다 · {{when}}",
+      "activeBeforeCaptureNotice": "에이전트 접근이 켜져 있습니다: 전사되는 동안 AI 에이전트가 이 회의를 읽을 수 있습니다."
     },
     "upcoming": {
       "title": "Coming up",
@@ -1269,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "{{count}}개 선택됨.",
-      "blockedWorkMarked": "업무용으로 표시함: 읽지 않음"
+      "blockedWorkMarked": "업무용으로 표시함: 읽지 않음",
+      "useWorkCalendarForNames": "이 업무용 캘린더를 회의 이름으로 사용",
+      "workOptInOnNote": "{{account}} · 읽기는 이 Mac에서만 이루어집니다",
+      "workOptInOffNote": "{{account}} · 켜기 전까지 기본적으로 차단됨"
     },
     "files": {
       "chooseFolder": "폴더 선택",
@@ -1281,7 +1307,8 @@
       "sameAsDefault": "기본값과 동일",
       "thisMeetingHelp": "현재 녹음에만 적용되며 녹음이 끝나면 초기화됩니다.",
       "thisMeetingSelectLabel": "이 회의",
-      "changeAria": "회의 언어 변경"
+      "changeAria": "회의 언어 변경",
+      "heading": "회의 언어"
     },
     "title": {
       "editHint": "클릭하여 이름 변경",
@@ -1290,6 +1317,7 @@
     },
     "todos": {
       "empty": "최근 14일간 할 일이 없습니다.",
+      "loadFailed": "할 일을 불러오지 못했습니다.",
       "youSaidIn": "{{title}}({{date}})에서 말씀하신 내용",
       "youSaidInNoDate": "{{title}}에서 말씀하신 내용"
     },
@@ -1495,7 +1523,21 @@
       "trayPasteLastTitle": "메뉴 막대 · 마지막 녹음 붙여넣기",
       "wherePillShowsGeneralDesc": "활성 화면의 상단 또는 하단을 선택합니다.",
       "yourShortcut": "단축키",
-      "appearance": "화면 스타일"
+      "appearance": "화면 스타일",
+      "keptOnMac": "이 Mac에 보관됨",
+      "off": "꺼짐",
+      "listeningPreview": "듣는 중",
+      "calendars": "캘린더",
+      "openButton": "열기",
+      "microphone": "마이크",
+      "language": "언어",
+      "howWordsTyped": "단어 입력 방식",
+      "keepClipboard": "클립보드에 단어 유지",
+      "clipboardOnFailOnly": "붙여넣기에 실패할 때만",
+      "calendarsSelected": "{{count}}개 선택됨",
+      "appHeading": "앱",
+      "sounds": "소리",
+      "contactsGithubAtLaunch": "실행 시 github.com에 연결"
     },
     "words": {
       "addABlockButton": "Add a block",

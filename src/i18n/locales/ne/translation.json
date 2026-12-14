@@ -331,7 +331,8 @@
         "label": "फेरि स्क्यान गर्नुहोस्",
         "tooltip": "Coco Voice बाहिरबाट मोडेल फोल्डर वा Hugging Face क्यासमा थपिएका मोडेलहरू फेरि स्क्यान गर्नुहोस्"
       },
-      "noModelsMatch": "यो फिल्टरसँग कुनै मोडेल मिल्दैन।"
+      "noModelsMatch": "यो फिल्टरसँग कुनै मोडेल मिल्दैन।",
+      "rescanning": "फेरि स्क्यान गरिँदै…"
     },
     "sound": {
       "title": "साउन्ड",
@@ -723,7 +724,9 @@
           "title": "ggml",
           "description": "अन-डिभाइस मेसिन लर्निङ अनुमानका लागि उच्च-प्रदर्शन टेन्सर लाइब्रेरी",
           "details": "Coco Voice को स्थानीय स्पिच-टु-टेक्स्ट transcribe.cpp र ggml मा आधारित छ। Georgi Gerganov र योगदानकर्ताहरूको उत्कृष्ट कामका लागि धन्यवाद।"
-        }
+        },
+        "ccByModelDetails": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) अन्तर्गत इजाजतपत्र प्राप्त।",
+        "ccByModelDetails_changed": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) अन्तर्गत इजाजतपत्र प्राप्त। परिवर्तन: {{converter}} द्वारा {{format}} मा रूपान्तरित।"
       }
     },
     "online": {
@@ -756,6 +759,7 @@
       "title": "एजेन्टहरूले सोध्न सक्छन्",
       "label": "स्थानीय एजेन्टलाई आवाजमा प्रश्न सोध्न दिनुहोस्",
       "description": "सक्रिय गर्दा यस Mac का स्थानीय एजेन्टले पिलमा छोटो प्रश्न देखाउन सक्छन् र तपाईं आवाजले उत्तर दिन सक्नुहुन्छ।",
+      "descriptionWithMeetings": "सक्रिय गर्दा यस Mac का स्थानीय एजेन्टले पिलमा छोटो प्रश्न देखाउन सक्छन् र तपाईं आवाजले उत्तर दिन सक्नुहुन्छ। तिनीहरूलाई तपाईंका बैठकहरू पनि पढ्न दिन, बैठकहरू → एजेन्ट पहुँच खोल्नुहोस्।",
       "offByDefault": "पूर्वनिर्धारित बन्द · यसै Mac मा रहन्छ",
       "connectLabel": "तपाईंको एजेन्टका लागि स्थानीय stdio आदेश",
       "copyCommand": "कपी गर्नुहोस्"
@@ -878,11 +882,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "{{agent}} लाई जवाफ पठाइयो",
+      "answerSentTo": "जवाफ पठाइयो",
       "manyMoreWaiting": "थप {{count}} प्रश्नहरू प्रतीक्षामा छन्",
       "meetingWaitingBadge": "? {{count}} प्रतीक्षामा",
       "oneMoreWaiting": "थप १ प्रश्न प्रतीक्षामा छ",
-      "promptLine": "{{agent}} सोध्छ: \"{{question}}\" · जवाफ दिन {{key}} थिचिराख्नुहोस्"
+      "promptLine": "{{agent}} ले सोधिरहेको जनाएको छ: \"{{question}}\" · जवाफ दिन {{key}} थिचिराख्नुहोस्"
     },
     "meetingPill": {
       "recordingTime": "रेकर्ड हुँदै {{time}}",
@@ -899,6 +903,8 @@
       "appleOff": "सुधार गरिएन: Apple AI बन्द छ",
       "tooLong": "धेरै लामो, जस्ताको तस्तै पेस्ट गरियो",
       "stoppedEarly": "जस्ताको तस्तै पेस्ट गरियो",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "मोडेल लोड भएन, जस्ताको तस्तै पेस्ट गरियो",
       "fallbackNeedsYou": "सुधार गरिएन",
       "fallbackThisTake": "जस्ताको तस्तै पेस्ट गरियो"
@@ -912,6 +918,8 @@
       "appleOff": "पोस्ट प्रोसेस बन्द छ: यो Mac मा Apple Intelligence उपलब्ध छैन।",
       "tooLong": "यस पटक पोस्ट प्रोसेस चलेन: पाठ यन्त्र-भित्रको मोडेलका लागि धेरै लामो थियो।",
       "stoppedEarly": "यस पटक पोस्ट प्रोसेस चलेन: यन्त्र-भित्रको मोडेल चाँडै रोकियो।",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "यस पटक पोस्ट प्रोसेस चलेन: यन्त्र-भित्रको मोडेल लोड भएन।"
     },
     "announce": "{{sentence}} जस्ताको तस्तै पेस्ट गरियो।",
@@ -932,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -959,6 +968,7 @@
       "teamsInCall": "Teams is in a call.",
       "teamsOpen": "Teams is open.",
       "meet": "Google Meet कलमा छ।",
+      "meetOpen": "Google Meet खुला हुन सक्छ।",
       "notRecording": "Not recording",
       "neverOnItsOwn": "Coco Voice never records on its own.",
       "start": "Start notes",
@@ -1005,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} मि.",
+      "dateAndUnderOneMin": "{{date}} · < 1 मि.",
       "notesReady": "नोट तयार छ",
       "transcriptOnly": "ट्रान्सक्रिप्ट मात्र",
       "exportMarkdown": "Export Markdown",
@@ -1090,6 +1101,7 @@
       "notesSoFarPending": "केही मिनेटपछि नोटहरू देखा पर्छन्।",
       "nothingLeftOut": "केही पनि छुटेको छैन।",
       "nothingWasSaid": "केही भनिएन, त्यसैले कुनै नोट छैन।",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "नोट बनाउँदै गर्दा Coco Voice बन्द भयो।",
       "reasonNoModel": "कुनै सुधार मोडेल डाउनलोड गरिएको छैन। मोडेलहरूबाट डाउनलोड गर्नुहोस्।",
       "reasonUnavailable": "यस प्रणालीमा नोटहरू अझै उपलब्ध छैनन्।",
@@ -1186,7 +1198,9 @@
       "trashEmpty": "रद्दीटोकरी खाली छ।",
       "selectedTag": "(छानिएको)",
       "selectedCount": "{{count}} छानिए",
-      "importIntoFolderLabel": "फोल्डरमा आयात गर्नुहोस्"
+      "importIntoFolderLabel": "फोल्डरमा आयात गर्नुहोस्",
+      "deletePartFailed": "यो भाग मेटाउन सकिएन।",
+      "restoreFailed": "बैठक पुनर्स्थापना गर्न सकिएन।"
     },
     "ask": {
       "singleHeading": "Ask this meeting",
@@ -1212,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "काम गर्दा यो Mac मा रहेको AI एजेन्ट (Claude Code, Cursor, Codex) लाई तपाईंका बैठकहरू पढ्न दिनुहोस्। तपाईंले अन नगरेसम्म यो बन्द रहन्छ। यो अन हुँदा, तपाईंले जोडेका AI एजेन्टहरूले तपाईंका बैठकका ट्रान्सक्रिप्ट र नोटहरू पढ्न सक्छन्। तपाईंको एजेन्टले ती डेटा उक्त सेवाको सर्तअनुसार आफ्नै क्लाउड सेवामा पठाउन सक्छ। Coco Voice आफैँले केही पनि पठाउँदैन। एजेन्टहरूले तपाईंलाई आवाजबाट प्रश्न सोध्न मिल्ने छुट्टै स्विच सेटिङहरू → थप सेटिङहरूमा छ।",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1224,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "अहिले चलिरहेको बैठक मात्र साझा गर्न ‘{{past}}’ र ‘{{todos}}’ बन्द गर्नुहोस्।",
+      "disabledSwitchesHint": "एजेन्ट पहुँच बन्द हुँदा, यी स्विचहरू मधुरो देखिन्छन् र परिवर्तन गर्न सकिँदैन।",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "प्रतिलिपि गरियो",
@@ -1238,7 +1253,15 @@
       "saveError": "बचत गर्न सकिएन। फेरि प्रयास गर्नुहोस्।",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "आज {{time}}",
-      "whenYesterday": "हिजो {{time}}"
+      "whenYesterday": "हिजो {{time}}",
+      "todosLabel": "निर्णय र गर्नुपर्ने कामहरू",
+      "todosDescription": "तपाईंका बैठकका निर्णय र गर्नुपर्ने कामहरू, प्रतिलिपि बिना",
+      "readAskUser": "{{agent}} ले तपाईंलाई प्रश्न सोध्यो · {{when}}",
+      "readAskMeetings": "{{agent}} ले तपाईंका बैठकहरूमा \"{{query}}\" खोज्यो · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} ले तपाईंका बैठकहरूमा खोज्यो · {{when}}",
+      "readTodos": "{{agent}} ले तपाईंका गर्नुपर्ने कामहरू पढ्यो · {{when}}",
+      "readActions": "{{agent}} ले तपाईंका निर्णय र गर्नुपर्ने कामहरू पढ्यो · {{when}}",
+      "activeBeforeCaptureNotice": "एजेन्ट पहुँच अन छ: ट्रान्सक्राइब हुँदाहुँदै तपाईंको AI एजेन्टले यो बैठक पढ्न सक्छ।"
     },
     "upcoming": {
       "title": "Coming up",
@@ -1269,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "{{count}} छानियो।",
-      "blockedWorkMarked": "तपाईंले यसलाई कामको रूपमा चिन्ह लगाउनुभयो: कहिल्यै पढिँदैन"
+      "blockedWorkMarked": "तपाईंले यसलाई कामको रूपमा चिन्ह लगाउनुभयो: कहिल्यै पढिँदैन",
+      "useWorkCalendarForNames": "बैठकको नामका लागि यो कार्य पात्रो प्रयोग गर्नुहोस्",
+      "workOptInOnNote": "{{account}} · पढाइ यही Mac मा रहन्छ",
+      "workOptInOffNote": "{{account}} · अन नगरेसम्म पूर्वनिर्धारित रूपमा रोकिएको"
     },
     "files": {
       "chooseFolder": "फोल्डर छान्नुहोस्",
@@ -1281,7 +1307,8 @@
       "sameAsDefault": "पूर्वनिर्धारित जस्तै",
       "thisMeetingHelp": "हालको रेकर्डिङमा मात्र लागू हुन्छ र रोकिएपछि खाली हुन्छ।",
       "thisMeetingSelectLabel": "यो बैठक",
-      "changeAria": "बैठकको भाषा बदल्नुहोस्"
+      "changeAria": "बैठकको भाषा बदल्नुहोस्",
+      "heading": "बैठक भाषा"
     },
     "title": {
       "editHint": "नाम बदल्न क्लिक गर्नुहोस्",
@@ -1290,6 +1317,7 @@
     },
     "todos": {
       "empty": "पछिल्ला १४ दिनका कुनै कार्यसूची छैनन्।",
+      "loadFailed": "कार्यसूची लोड गर्न सकिएन।",
       "youSaidIn": "तपाईंले यो {{title}}, {{date}} मा भन्नुभएको थियो",
       "youSaidInNoDate": "तपाईंले यो {{title}} मा भन्नुभएको थियो"
     },
@@ -1495,7 +1523,21 @@
       "trayPasteLastTitle": "मेनु बार · पछिल्लो टेक टाँस्नुहोस्",
       "wherePillShowsGeneralDesc": "तपाईंको सक्रिय स्क्रिनको माथि वा तल छान्नुहोस्।",
       "yourShortcut": "तपाईंको सर्टकट",
-      "appearance": "रूपरङ्ग"
+      "appearance": "रूपरङ्ग",
+      "keptOnMac": "यसै Mac मा राखिएको",
+      "off": "बन्द",
+      "listeningPreview": "सुन्दै",
+      "calendars": "क्यालेन्डरहरू",
+      "openButton": "खोल्नुहोस्",
+      "microphone": "माइक्रोफोन",
+      "language": "भाषा",
+      "howWordsTyped": "शब्द कसरी टाइप हुन्छन्",
+      "keepClipboard": "क्लिपबोर्डमा शब्द राख्नुहोस्",
+      "clipboardOnFailOnly": "टाँस्न असफल हुँदा मात्र",
+      "calendarsSelected": "{{count}} छानिए",
+      "appHeading": "एप",
+      "sounds": "ध्वनि",
+      "contactsGithubAtLaunch": "खोल्दा github.com मा सम्पर्क गर्छ"
     },
     "words": {
       "addABlockButton": "Add a block",

@@ -12,9 +12,19 @@ import {
   type MeetingStatus,
 } from "../../bindings.meetings";
 import { useSettings } from "../../hooks/useSettings";
+import { PageContainer } from "../ui";
+import {
+  AgentAccessActiveNotice,
+  useAgentAccessEnabled,
+} from "./AgentAccessActiveNotice";
 import { formatMeetingParticipantsLine } from "./channelLabels";
-import { LiveTranscriptSection } from "./LiveTranscriptSection";
-import { UpcomingMeetings } from "./UpcomingMeetings";
+import {
+  LiveTranscriptSection,
+  mergeOrderedSegments,
+  removeOrderedSegments,
+} from "./LiveTranscriptSection";
+import { UpcomingMeetings, upcomingEventKey } from "./UpcomingMeetings";
+import type { UpcomingMeeting } from "./upcoming";
 import {
   ConsentDialog,
   EditableMeetingTitle,
@@ -23,6 +33,16 @@ import {
   OfferPanel,
 } from "./MeetingEntryPanels";
 import { AddAudioControl } from "./MeetingHistoryExtras";
+import {
+  MEETING_SPLIT_GRID_CLASS,
+  MEETING_SPLIT_NOTES_SCROLL_CLASS,
+  MEETING_SPLIT_STICKY_COLUMN_CLASS,
+  MEETING_SPLIT_TRANSCRIPT_SCROLL_CLASS,
+} from "./meetingSplitLayout";
+import {
+  appendActiveMeetingAudio,
+  runMeetingNotesRetry,
+} from "./optimisticCommand";
 import {
   CatchUpCard,
   type CatchUpMinutes,
@@ -34,6 +54,7 @@ import {
   MEETING_NOTES_PROGRESS_EVENT,
   MEETING_NOTES_READY_EVENT,
   MEETING_NOTES_SO_FAR_EVENT,
+  MEETING_SEGMENTS_REMOVED_EVENT,
   MEETING_SEGMENT_EVENT,
   MEETING_SPEAKERS_READY_EVENT,
   MEETING_STATE_EVENT,
@@ -43,6 +64,7 @@ import {
   onMeetingStartRefusalHandOff,
   peekPendingMeetingStartRefusal,
   type ExtrasReadyEvent,
+  type MeetingSegmentsRemovedEvent,
   type NotesFailedEvent,
   type NotesProgressEvent,
   type NotesReadyEvent,
@@ -94,6 +116,10 @@ export function normalizeMeetingWordList(
 type ClassifiedStartRefusal =
   { kind: "permission" } | { kind: "device"; code: string } | { kind: "other" };
 
+function isActiveMeetingState(state: MeetingStatus["state"]): boolean {
+  return state === "recording" || state === "paused" || state === "stopping";
+}
+
 function formatDeviceErrorCode(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "err";
@@ -129,6 +155,7 @@ export interface RecordMeetingSectionProps {
   offer: MeetingOffer | null;
   consentOpen: boolean;
   renderInlineConsent?: boolean;
+  agentAccessEnabled?: boolean;
   status: MeetingStatus;
   segments: MeetingSegmentView[];
   meetingWords: string[];
@@ -145,6 +172,7 @@ export interface RecordMeetingSectionProps {
   onPauseMeeting?: () => void;
   onResumeMeeting?: () => void;
   onAppendAudio?: () => void;
+  actionErrorKey?: string | null;
   startRefusal?: MeetingRefusal | string | null;
   onConfirmStartMicOnly?: () => void;
   onOpenSystemSettings?: () => void;
@@ -158,11 +186,14 @@ export interface RecordMeetingSectionProps {
   notesSnapshot?: MeetingNotesSnapshot | null;
   notepadDraft?: string;
   retryingNotes?: boolean;
+  keepFinishedSession?: boolean;
   onNotepadChange?: (val: string) => void;
   onRetryNotes?: () => void;
   dictationShortcut?: string | null;
   pushToTalk?: boolean;
   comingUpOpen?: boolean;
+  startedUpcomingKey?: string | null;
+  onStartUpcoming?: (meeting: UpcomingMeeting) => void;
   onOpenComingUp?: () => void;
   onCloseComingUp?: () => void;
 }
@@ -172,6 +203,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
   offer,
   consentOpen,
   renderInlineConsent = false,
+  agentAccessEnabled = false,
   status,
   segments,
   meetingWords: _meetingWords,
@@ -188,6 +220,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
   onPauseMeeting,
   onResumeMeeting,
   onAppendAudio,
+  actionErrorKey = null,
   startRefusal = null,
   onConfirmStartMicOnly,
   onOpenSystemSettings,
@@ -201,11 +234,14 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
   notesSnapshot = null,
   notepadDraft = "",
   retryingNotes = false,
+  keepFinishedSession = false,
   onNotepadChange,
   onRetryNotes,
   dictationShortcut = null,
   pushToTalk = true,
   comingUpOpen = false,
+  startedUpcomingKey = null,
+  onStartUpcoming,
   onOpenComingUp,
   onCloseComingUp,
 }) => {
@@ -218,11 +254,18 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
   const jumpSeqRef = useRef(0);
 
   const isPaused = status.state === "paused";
+  const isStopping = status.state === "stopping";
   const isRecording = status.state === "recording" || isPaused;
   const hasSpokenSegments = segments.some((s) => s.text.trim().length > 0);
+  const notesInProgress =
+    status.state === "stopping" ||
+    notesSnapshot?.state === "running" ||
+    retryingNotes;
   const hasPostStopSession =
+    status.state !== "consent_open" &&
     status.meeting_id !== null &&
-    (segments.length > 0 || notesSnapshot !== null);
+    (notesInProgress ||
+      (keepFinishedSession && (segments.length > 0 || notesSnapshot !== null)));
   const activeSession = isRecording || hasPostStopSession;
   const sessionTitle =
     meetingTitle?.trim() || t("meetings.record.defaultTitle", "Meeting");
@@ -237,9 +280,9 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
     const hasNotesSoFar = (notesSnapshot?.lines?.length ?? 0) > 0;
     const handleRetry = onRetryNotes ?? (() => {});
     return (
-      <div
+      <PageContainer
         data-testid="page-2-record-meeting"
-        className="max-w-3xl w-full mx-auto space-y-3.5"
+        className="space-y-3.5"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-[14rem] flex-1">
@@ -279,6 +322,15 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
                   </span>
                 ) : null}
               </>
+            ) : isStopping ? (
+              <span
+                role="status"
+                className="inline-flex items-center gap-1.5 rounded-full border border-mid-gray/35 bg-background px-3 py-1 text-[12.5px] font-semibold text-mid-gray"
+              >
+                <span>
+                  {t("meetings.list.finishingNotes", "Finishing notes")}
+                </span>
+              </span>
             ) : isRecording ? (
               <>
                 <MeetingFloatingPill
@@ -303,6 +355,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
         {renderInlineConsent ? (
           <ConsentDialog
             open={consentOpen}
+            agentAccessEnabled={agentAccessEnabled}
             onConfirmStart={onConfirmStart}
             onCancel={onCancelConsent}
           />
@@ -337,104 +390,105 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
           </section>
         ) : null}
 
-        {status.state === "recording" && onRequestCatchUp ? (
-          <CatchUpCard
-            lines={catchUpLines}
-            open={catchUpOpen}
-            minutes={catchUpMinutes}
-            notEnoughSaid={catchUpNotEnoughSaid}
-            onSelectMinutes={onChangeCatchUpMinutes}
-            onRequestCatchUp={onRequestCatchUp}
-            onJumpToSegment={handleJumpToSegment}
-          />
+        {actionErrorKey !== null ? (
+          <p
+            role="alert"
+            data-testid="meeting-action-error"
+            className="text-sm text-red-600"
+          >
+            {t(actionErrorKey)}
+          </p>
         ) : null}
 
-        {(!isRecording || hasNotesSoFar) && onNotepadChange ? (
-          <MeetingNotesSection
-            recording={isRecording}
-            snapshot={notesSnapshot}
-            notepadDraft={notepadDraft}
-            retrying={retryingNotes}
-            segments={segments}
-            hasSpokenSegments={hasSpokenSegments}
-            showNotesSoFarCard={isRecording}
-            onNotepadChange={onNotepadChange}
-            onJumpToSegment={handleJumpToSegment}
-            onRetry={handleRetry}
-          />
-        ) : null}
+        <div className={MEETING_SPLIT_GRID_CLASS}>
+          <div className={`${MEETING_SPLIT_NOTES_SCROLL_CLASS} space-y-3.5`}>
+            {status.state === "recording" && onRequestCatchUp ? (
+              <CatchUpCard
+                lines={catchUpLines}
+                open={catchUpOpen}
+                minutes={catchUpMinutes}
+                notEnoughSaid={catchUpNotEnoughSaid}
+                onSelectMinutes={onChangeCatchUpMinutes}
+                onRequestCatchUp={onRequestCatchUp}
+                onJumpToSegment={handleJumpToSegment}
+              />
+            ) : null}
 
-        <LiveTranscriptSection
-          status={status}
-          segments={segments}
-          hideHeaderControls={true}
-          jumpTarget={jumpTarget}
-          dictationShortcut={dictationShortcut}
-          pushToTalk={pushToTalk}
-          onStop={onStopMeeting}
-          onPause={onPauseMeeting}
-          onResume={onResumeMeeting}
-          searchQuery={searchQuery}
-          searchPlaceholder={
-            segments.length > 3
-              ? t(
-                  "meetings.storage.searchTranscriptPlaceholder",
-                  "Search this transcript",
-                )
-              : undefined
-          }
-          onSearchChange={segments.length > 3 ? setSearchQuery : undefined}
-        />
+            {onNotepadChange && (!isRecording || hasNotesSoFar || !isPaused) ? (
+              <MeetingNotesSection
+                recording={isRecording}
+                stopping={isStopping}
+                snapshot={notesSnapshot}
+                notepadDraft={notepadDraft}
+                retrying={retryingNotes}
+                segments={segments}
+                hasSpokenSegments={hasSpokenSegments}
+                showNotesSoFarCard={isRecording}
+                onNotepadChange={onNotepadChange}
+                onJumpToSegment={handleJumpToSegment}
+                onRetry={handleRetry}
+              />
+            ) : null}
 
-        {isPaused && onAppendAudio ? (
-          <AddAudioControl onConfirmAppendAudio={onAppendAudio} />
-        ) : null}
+            {isPaused && onAppendAudio ? (
+              <AddAudioControl onConfirmAppendAudio={onAppendAudio} />
+            ) : null}
+          </div>
 
-        {isRecording && !hasNotesSoFar && !isPaused && onNotepadChange ? (
-          <MeetingNotesSection
-            recording={true}
-            snapshot={notesSnapshot}
-            notepadDraft={notepadDraft}
-            retrying={retryingNotes}
-            segments={segments}
-            hasSpokenSegments={hasSpokenSegments}
-            showNotesSoFarCard={true}
-            onNotepadChange={onNotepadChange}
-            onJumpToSegment={handleJumpToSegment}
-            onRetry={handleRetry}
-          />
-        ) : null}
-      </div>
+          <div className={MEETING_SPLIT_STICKY_COLUMN_CLASS}>
+            <LiveTranscriptSection
+              status={status}
+              segments={segments}
+              hideHeaderControls={true}
+              jumpTarget={jumpTarget}
+              dictationShortcut={dictationShortcut}
+              pushToTalk={pushToTalk}
+              onStop={onStopMeeting}
+              onPause={onPauseMeeting}
+              onResume={onResumeMeeting}
+              searchQuery={searchQuery}
+              searchPlaceholder={
+                segments.length > 3
+                  ? t(
+                      "meetings.storage.searchTranscriptPlaceholder",
+                      "Search this transcript",
+                    )
+                  : undefined
+              }
+              onSearchChange={segments.length > 3 ? setSearchQuery : undefined}
+              transcriptScrollClassName={MEETING_SPLIT_TRANSCRIPT_SCROLL_CLASS}
+            />
+          </div>
+        </div>
+      </PageContainer>
     );
   }
 
-  if (!consentOpen && comingUpOpen) {
+  if (!consentOpen && comingUpOpen && !startRefusal) {
     return (
-      <div
-        data-testid="page-2-coming-up-view"
-        className="max-w-3xl w-full mx-auto space-y-3"
-      >
+      <PageContainer data-testid="page-2-coming-up-view" className="space-y-3">
         {renderInlineConsent ? (
           <ConsentDialog
             open={consentOpen}
+            agentAccessEnabled={agentAccessEnabled}
             onConfirmStart={onConfirmStart}
             onCancel={onCancelConsent}
           />
         ) : null}
         <UpcomingMeetings
           mode="page"
+          startedKey={startedUpcomingKey}
+          closeOnUnmount={false}
           onOpenConsent={onOpenConsent}
+          onStartNotes={onStartUpcoming}
           onBack={onCloseComingUp}
         />
-      </div>
+      </PageContainer>
     );
   }
 
   return (
-    <div
-      data-testid="page-2-record-meeting"
-      className="max-w-3xl w-full mx-auto space-y-3.5"
-    >
+    <PageContainer data-testid="page-2-record-meeting" className="space-y-3.5">
       <div className="space-y-1">
         <p className={EYEBROW}>{t("meetings.sidebar")}</p>
         <h2 className="text-[22px] leading-[28px] font-semibold tracking-[-0.02em] text-text">
@@ -468,6 +522,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
       {renderInlineConsent ? (
         <ConsentDialog
           open={consentOpen}
+          agentAccessEnabled={agentAccessEnabled}
           onConfirmStart={onConfirmStart}
           onCancel={onCancelConsent}
         />
@@ -479,12 +534,13 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
             <h3 className="text-[15px] font-semibold text-text">
               {t("meetings.record.startNowHeading")}
             </h3>
-            <p className="text-[13px] leading-[19px] text-mid-gray">
+            <p className="prose-measure text-[13px] leading-[19px] text-mid-gray">
               {t(
                 "meetings.record.startNowDescription",
                 "Records you (Me) from your microphone and everyone else (Others) from the sound of the call. Transcribed on this Mac. You will be asked to tell the room first.",
               )}
             </p>
+            {agentAccessEnabled ? <AgentAccessActiveNotice /> : null}
             <button
               type="button"
               onClick={onOpenConsent}
@@ -512,7 +568,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
                   "Your Mac's sound isn't being recorded",
                 )}
               </h3>
-              <p className="text-[13px] leading-[19px] text-mid-gray">
+              <p className="prose-measure text-[13px] leading-[19px] text-mid-gray">
                 {startProblem.kind === "permission"
                   ? t(
                       "meetings.startProblem.permissionBody",
@@ -599,7 +655,10 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
 
           <UpcomingMeetings
             mode="card"
+            startedKey={startedUpcomingKey}
+            closeOnUnmount={false}
             onOpenConsent={onOpenConsent}
+            onStartNotes={onStartUpcoming}
             onOpenView={onOpenComingUp}
           />
 
@@ -608,13 +667,16 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
           </p>
         </>
       ) : null}
-    </div>
+    </PageContainer>
   );
 };
 
 export const RecordMeetingPage: React.FC = () => {
   const { settings } = useSettings();
   const [comingUpOpen, setComingUpOpen] = useState(false);
+  const [startedUpcomingKey, setStartedUpcomingKey] = useState<string | null>(
+    null,
+  );
   const [offerEnabled, setOfferEnabled] = useState(true);
   const [offer, setOffer] = useState<MeetingOffer | null>(null);
   const [consentOpen, setConsentOpen] = useState(false);
@@ -639,8 +701,12 @@ export const RecordMeetingPage: React.FC = () => {
     useState<MeetingNotesSnapshot | null>(null);
   const [notepadDraft, setNotepadDraft] = useState("");
   const [retryingNotes, setRetryingNotes] = useState(false);
+  const [actionErrorKey, setActionErrorKey] = useState<string | null>(null);
+  const [keepFinishedSession, setKeepFinishedSession] = useState(false);
 
   const activeMeetingIdRef = useRef<number | null>(null);
+  const pendingUpcomingRef = useRef<UpcomingMeeting | null>(null);
+  const upcomingConsentRef = useRef(false);
   const notepadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingNotepadRef = useRef<{ meetingId: number; text: string } | null>(
     null,
@@ -658,6 +724,14 @@ export const RecordMeetingPage: React.FC = () => {
     }
   }, []);
 
+  const resetFinishedSessionState = useCallback(() => {
+    setKeepFinishedSession(false);
+    setSegments([]);
+    setNotesSnapshot(null);
+    setMeetingTitle("");
+    setActionErrorKey(null);
+  }, []);
+
   const refreshMeetingData = useCallback(async (meetingId: number) => {
     try {
       const rows =
@@ -672,6 +746,9 @@ export const RecordMeetingPage: React.FC = () => {
     const snapRes = await commands.meetingNotesSnapshot(meetingId);
     if (snapRes.status === "ok") {
       setNotesSnapshot(snapRes.data);
+      if (snapRes.data.state === "running") {
+        setKeepFinishedSession(true);
+      }
       setNotepadDraft((prev) =>
         pendingNotepadRef.current ? prev : (snapRes.data.notepad_text ?? ""),
       );
@@ -713,6 +790,9 @@ export const RecordMeetingPage: React.FC = () => {
         setStatus(current);
         activeMeetingIdRef.current = current.meeting_id;
         if (current.title) setMeetingTitle(current.title);
+        if (isActiveMeetingState(current.state)) {
+          setKeepFinishedSession(true);
+        }
       }
       if (current.meeting_id !== null) {
         const segRes = await commands.meetingSegments(current.meeting_id);
@@ -735,9 +815,12 @@ export const RecordMeetingPage: React.FC = () => {
       setStatus(ev.payload);
       if (ev.payload.state !== "consent_open") {
         setConsentOpen(false);
+      } else {
+        resetFinishedSessionState();
       }
-      if (ev.payload.state === "recording" || ev.payload.state === "paused") {
+      if (isActiveMeetingState(ev.payload.state)) {
         setStartRefusal(null);
+        setKeepFinishedSession(true);
       }
       if (ev.payload.title) {
         setMeetingTitle(ev.payload.title);
@@ -747,7 +830,9 @@ export const RecordMeetingPage: React.FC = () => {
         setNotesSnapshot(null);
         setMeetingTitle(ev.payload.title ?? "");
         void commands.meetingSegments(ev.payload.meeting_id).then((res) => {
-          if (!cancelled && res.status === "ok") setSegments(res.data);
+          if (!cancelled && res.status === "ok") {
+            setSegments((prev) => mergeOrderedSegments(prev, res.data));
+          }
         });
         void refreshMeetingData(ev.payload.meeting_id);
       }
@@ -761,9 +846,30 @@ export const RecordMeetingPage: React.FC = () => {
         activeMeetingIdRef.current === null ||
         ev.payload.meeting_id === activeMeetingIdRef.current
       ) {
-        setSegments((prev) => [...prev, ev.payload]);
+        setSegments((prev) => mergeOrderedSegments(prev, [ev.payload]));
       }
     })
+      .then((u) => unlisteners.push(u))
+      .catch(() => {});
+
+    void listen<MeetingSegmentsRemovedEvent>(
+      MEETING_SEGMENTS_REMOVED_EVENT,
+      (ev) => {
+        if (cancelled || !ev.payload) return;
+        if (
+          activeMeetingIdRef.current === null ||
+          ev.payload.meeting_id === activeMeetingIdRef.current
+        ) {
+          setSegments((prev) =>
+            removeOrderedSegments(
+              prev,
+              ev.payload.meeting_id,
+              ev.payload.segments,
+            ),
+          );
+        }
+      },
+    )
       .then((u) => unlisteners.push(u))
       .catch(() => {});
 
@@ -775,6 +881,12 @@ export const RecordMeetingPage: React.FC = () => {
 
     void listen(MEETINGS_OPEN_CONSENT_EVENT, () => {
       if (!cancelled) {
+        if (upcomingConsentRef.current) {
+          upcomingConsentRef.current = false;
+        } else {
+          pendingUpcomingRef.current = null;
+        }
+        resetFinishedSessionState();
         setStartRefusal(null);
         setConsentOpen(true);
       }
@@ -786,6 +898,7 @@ export const RecordMeetingPage: React.FC = () => {
       if (cancelled || !ev.payload) return;
       if (activeMeetingIdRef.current !== ev.payload.meeting_id) return;
       setRetryingNotes(false);
+      setKeepFinishedSession(true);
       setNotesSnapshot((prev) => ({
         meeting_id: ev.payload.meeting_id,
         state: "running",
@@ -878,9 +991,10 @@ export const RecordMeetingPage: React.FC = () => {
     return () => {
       cancelled = true;
       flushNotepad();
+      void commands.closeUpcomingMeetings();
       for (const u of unlisteners) u();
     };
-  }, [flushNotepad, refreshMeetingData]);
+  }, [flushNotepad, refreshMeetingData, resetFinishedSessionState]);
 
   const persistWords = (next: string[]) => {
     setMeetingWords(next);
@@ -902,27 +1016,23 @@ export const RecordMeetingPage: React.FC = () => {
   const handleRetryNotes = () => {
     if (status.meeting_id === null) return;
     const mid = status.meeting_id;
-    setRetryingNotes(true);
-    setNotesSnapshot((prev) => ({
-      meeting_id: mid,
-      state: "running",
-      progress_label: prev?.progress_label ?? null,
-      progress_step: 1,
-      progress_total: 1,
-      elapsed_secs: 0,
-      estimate_secs: null,
-      time_to_notes_secs: null,
-      failure_reason: null,
-      notepad_text: notepadDraft,
-      lines: prev?.lines ?? [],
-      oversized_count: prev?.oversized_count ?? 0,
-    }));
-    void commands.retryMeetingNotes(mid).then((res) => {
-      setRetryingNotes(false);
-      if (res.status === "ok") {
-        setNotesSnapshot(res.data);
-      }
-    });
+    setActionErrorKey(null);
+    void runMeetingNotesRetry(
+      mid,
+      notesSnapshot,
+      notepadDraft,
+      setNotesSnapshot,
+      commands.retryMeetingNotes,
+      {
+        onStart: () => setRetryingNotes(true),
+        onError: () => {
+          if (activeMeetingIdRef.current === mid) {
+            setActionErrorKey("meetings.notes.failed");
+          }
+        },
+        onFinally: () => setRetryingNotes(false),
+      },
+    );
   };
 
   const handleRenameTitle = async (nextTitle: string) => {
@@ -940,6 +1050,35 @@ export const RecordMeetingPage: React.FC = () => {
   );
   const pushToTalk = settings?.push_to_talk ?? true;
 
+  const commitPendingUpcoming = () => {
+    const pending = pendingUpcomingRef.current;
+    upcomingConsentRef.current = false;
+    pendingUpcomingRef.current = null;
+    if (!pending) return;
+    setStartedUpcomingKey(upcomingEventKey(pending));
+    if (pending.title.trim()) {
+      setMeetingTitle(pending.title.trim());
+    }
+    void commands
+      .keepUpcomingForNotes(pending.start, pending.title, pending.calendar_name)
+      .then((kept) => {
+        if (
+          kept.status === "ok" &&
+          kept.data &&
+          typeof commands.applyStartedCalendarToActiveMeeting === "function"
+        ) {
+          void commands.applyStartedCalendarToActiveMeeting().then((res) => {
+            if (res.status === "ok" && res.data) {
+              setStatus(res.data);
+              if (res.data.title) setMeetingTitle(res.data.title);
+            }
+          });
+        }
+      });
+  };
+
+  const agentAccessEnabled = useAgentAccessEnabled(true, consentOpen);
+
   return (
     <RecordMeetingSection
       offerEnabled={offerEnabled}
@@ -949,6 +1088,7 @@ export const RecordMeetingPage: React.FC = () => {
         startRefusal === null
       }
       renderInlineConsent={true}
+      agentAccessEnabled={agentAccessEnabled}
       status={status}
       segments={segments}
       meetingWords={meetingWords}
@@ -956,6 +1096,26 @@ export const RecordMeetingPage: React.FC = () => {
       dictationShortcut={dictationShortcut}
       pushToTalk={pushToTalk}
       comingUpOpen={comingUpOpen}
+      startedUpcomingKey={startedUpcomingKey}
+      onStartUpcoming={(meeting) => {
+        pendingUpcomingRef.current = meeting;
+        upcomingConsentRef.current = true;
+        resetFinishedSessionState();
+        setStartRefusal(null);
+        setConsentOpen(true);
+        void commands
+          .openMeetingConsent()
+          .then((res) => {
+            if (res.status !== "ok" || res.data?.state !== "consent_open") {
+              upcomingConsentRef.current = false;
+              pendingUpcomingRef.current = null;
+            }
+          })
+          .catch(() => {
+            upcomingConsentRef.current = false;
+            pendingUpcomingRef.current = null;
+          });
+      }}
       onOpenComingUp={() => setComingUpOpen(true)}
       onCloseComingUp={() => setComingUpOpen(false)}
       onRenameTitle={handleRenameTitle}
@@ -964,6 +1124,9 @@ export const RecordMeetingPage: React.FC = () => {
         void commands.changeMeetingsEnabledSetting(enabled);
       }}
       onOpenConsent={() => {
+        upcomingConsentRef.current = false;
+        pendingUpcomingRef.current = null;
+        resetFinishedSessionState();
         setStartRefusal(null);
         setConsentOpen(true);
         void commands.openMeetingConsent();
@@ -973,7 +1136,10 @@ export const RecordMeetingPage: React.FC = () => {
         setStartRefusal(null);
         void commands.confirmMeetingStart().then((res) => {
           if (res.status === "ok") {
+            if (res.data.title) setMeetingTitle(res.data.title);
+            commitPendingUpcoming();
             setStartRefusal(null);
+            setKeepFinishedSession(true);
             setStatus(res.data);
           } else {
             setStartRefusal(res.error ?? "system_audio_unavailable");
@@ -985,7 +1151,10 @@ export const RecordMeetingPage: React.FC = () => {
         setConsentOpen(false);
         void commands.confirmMeetingStartMicOnly().then((res) => {
           if (res.status === "ok") {
+            if (res.data.title) setMeetingTitle(res.data.title);
+            commitPendingUpcoming();
             setStartRefusal(null);
+            setKeepFinishedSession(true);
             setStatus(res.data);
           } else {
             setStartRefusal(res.error ?? "system_audio_unavailable");
@@ -996,10 +1165,14 @@ export const RecordMeetingPage: React.FC = () => {
         void commands.openSystemAudioPrivacySettings();
       }}
       onDismissStartRefusal={() => {
+        upcomingConsentRef.current = false;
+        pendingUpcomingRef.current = null;
         setStartRefusal(null);
         void commands.cancelMeetingConsent();
       }}
       onCancelConsent={() => {
+        upcomingConsentRef.current = false;
+        pendingUpcomingRef.current = null;
         setConsentOpen(false);
         setStartRefusal(null);
         void commands.cancelMeetingConsent();
@@ -1010,6 +1183,7 @@ export const RecordMeetingPage: React.FC = () => {
       }}
       onStopMeeting={() => {
         flushNotepad();
+        setKeepFinishedSession(true);
         void commands.stopMeeting().then((res) => {
           if (res.status === "ok") setStatus(res.data);
         });
@@ -1024,12 +1198,25 @@ export const RecordMeetingPage: React.FC = () => {
           if (res.status === "ok") setStatus(res.data);
         });
       }}
+      actionErrorKey={actionErrorKey}
       onAppendAudio={() => {
-        if (status.meeting_id !== null) {
-          void commands.appendMeetingAudio(status.meeting_id).then((res) => {
-            if (res.status === "ok") setStatus(res.data);
-          });
-        }
+        if (status.meeting_id === null) return;
+        const mid = status.meeting_id;
+        setActionErrorKey(null);
+        void appendActiveMeetingAudio(
+          mid,
+          commands.appendMeetingAudio,
+          (nextStatus) => {
+            if (activeMeetingIdRef.current === mid) {
+              setStatus(nextStatus);
+            }
+          },
+          () => {
+            if (activeMeetingIdRef.current === mid) {
+              setActionErrorKey("meetings.consent.cannotStart");
+            }
+          },
+        );
       }}
       catchUpLines={catchUpLines}
       catchUpOpen={catchUpOpen}
@@ -1063,6 +1250,7 @@ export const RecordMeetingPage: React.FC = () => {
       notesSnapshot={notesSnapshot}
       notepadDraft={notepadDraft}
       retryingNotes={retryingNotes}
+      keepFinishedSession={keepFinishedSession}
       onNotepadChange={handleNotepadChange}
       onRetryNotes={handleRetryNotes}
       onAddMeetingWord={(w) => {

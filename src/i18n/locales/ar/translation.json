@@ -698,7 +698,9 @@
           "title": "ggml",
           "description": "استنتاج عالي الأداء لنموذج التعرف التلقائي على الكلام Whisper من OpenAI",
           "details": ".يستخدم Coco Voice برنامج ggml لمعالجة سريعة ومحلية لتحويل الكلام إلى نص. شكراً للعمل الرائع الذي قام به Georgi Gerganov والمساهمون"
-        }
+        },
+        "ccByModelDetails": "مرخّص بموجب CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).",
+        "ccByModelDetails_changed": "مرخّص بموجب CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). تم التعديل: حُوّل إلى {{format}} بواسطة {{converter}}."
       },
       "whatsNewUpdates": {
         "label": "إظهار الجديد",
@@ -724,7 +726,8 @@
       "rescan": {
         "label": "إعادة الفحص",
         "tooltip": "إعادة الفحص بحثًا عن النماذج المضافة إلى مجلد النماذج أو ذاكرة Hugging Face التخزينية المؤقتة خارج Coco Voice"
-      }
+      },
+      "rescanning": "جارٍ إعادة الفحص…"
     },
     "online": {
       "eyebrow": "الإعدادات",
@@ -756,6 +759,7 @@
       "title": "يمكن للوكلاء سؤالك",
       "label": "السماح للوكلاء المحليين بسؤالك بالصوت",
       "description": "عند التفعيل، يمكن لوكلاء البرمجة المحليين على هذا Mac عرض سؤال قصير في الشريط لتجيب بالصوت.",
+      "descriptionWithMeetings": "عند التفعيل، يمكن لوكلاء البرمجة المحليين على هذا Mac عرض سؤال قصير في الشريط لتجيب بالصوت. لتتيح لهم قراءة اجتماعاتك أيضاً، فعّل الاجتماعات ← وصول الوكيل.",
       "offByDefault": "متوقف افتراضيًا · يبقى على هذا Mac",
       "connectLabel": "أمر stdio المحلي لوكيلك",
       "copyCommand": "نسخ"
@@ -869,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "أُرسلت الإجابة إلى {{agent}}",
+      "answerSentTo": "تم إرسال الإجابة",
       "manyMoreWaiting": "{{count}} أسئلة أخرى بانتظار الإجابة",
       "meetingWaitingBadge": "? {{count}} بانتظار الرد",
       "oneMoreWaiting": "سؤال واحد آخر بانتظار الإجابة",
-      "promptLine": "يسأل {{agent}}: \"{{question}}\" · اضغط مطولاً على {{key}} للإجابة"
+      "promptLine": "يقول {{agent}} إنه يسأل: \"{{question}}\" · اضغط مطولاً على {{key}} للإجابة"
     },
     "meetingPill": {
       "recordingTime": "جارٍ التسجيل {{time}}",
@@ -899,6 +903,8 @@
       "appleOff": "لم يتم التحسين: Apple AI غير متاح",
       "tooLong": "النص طويل جدًا، تم اللصق كما هو",
       "stoppedEarly": "تم اللصق كما هو",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "تعذر تحميل النموذج، تم اللصق كما هو",
       "fallbackNeedsYou": "لم يتم التحسين",
       "fallbackThisTake": "تم اللصق كما هو"
@@ -912,6 +918,8 @@
       "appleOff": "المعالجة اللاحقة متوقفة: Apple Intelligence غير متاح على هذا الجهاز.",
       "tooLong": "لم تعمل المعالجة اللاحقة هذه المرة: النص طويل جدًا بالنسبة للنموذج المحلي.",
       "stoppedEarly": "لم تعمل المعالجة اللاحقة هذه المرة: توقف النموذج المحلي مبكرًا.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "لم تعمل المعالجة اللاحقة هذه المرة: تعذر تحميل النموذج المحلي."
     },
     "announce": "{{sentence}} تم اللصق كما هو.",
@@ -932,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -959,6 +968,7 @@
       "teamsInCall": "Teams is in a call.",
       "teamsOpen": "Teams is open.",
       "meet": "Google Meet في مكالمة حالياً.",
+      "meetOpen": "قد يكون Google Meet مفتوحاً.",
       "notRecording": "Not recording",
       "neverOnItsOwn": "Coco Voice never records on its own.",
       "start": "Start notes",
@@ -1005,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} د",
+      "dateAndUnderOneMin": "{{date}} · < 1 د",
       "notesReady": "الملاحظات جاهزة",
       "transcriptOnly": "النص فقط",
       "exportMarkdown": "Export Markdown",
@@ -1090,6 +1101,7 @@
       "notesSoFarPending": "تظهر الملاحظات بعد بضع دقائق.",
       "nothingLeftOut": "لم يُغفل شيء.",
       "nothingWasSaid": "لم يُقل شيء، لذا لا توجد ملاحظات.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "أُغلق Coco Voice أثناء إنشاء الملاحظات.",
       "reasonNoModel": "لم يتم تنزيل أي نموذج تنقيح. نزّل واحداً من النماذج.",
       "reasonUnavailable": "الملاحظات غير متاحة على هذا النظام بعد.",
@@ -1186,7 +1198,9 @@
       "trashEmpty": "سلة المهملات فارغة.",
       "selectedTag": "(محدد)",
       "selectedCount": "تم تحديد {{count}}",
-      "importIntoFolderLabel": "استيراد إلى مجلد"
+      "importIntoFolderLabel": "استيراد إلى مجلد",
+      "deletePartFailed": "تعذر حذف هذا الجزء.",
+      "restoreFailed": "تعذر استعادة الاجتماع."
     },
     "ask": {
       "singleHeading": "Ask this meeting",
@@ -1212,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "اسمح لوكيل ذكاء اصطناعي على هذا Mac (Claude Code أو Cursor أو Codex) بقراءة اجتماعاتك أثناء عملك. متوقف حتى تشغّله. عند تشغيل هذا الخيار، يمكن لوكلاء الذكاء الاصطناعي الذين تربطهم قراءة نصوص اجتماعاتك وملاحظاتها. قد يرسل وكيلك هذه البيانات إلى خدمته السحابية وفق شروط تلك الخدمة. لا يرسل Coco Voice نفسه أي شيء. السماح للوكلاء بطرح سؤال عليك بالصوت له مفتاح منفصل في الإعدادات → مزيد من الإعدادات.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1224,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "لمشاركة الاجتماع الجاري الآن فقط، أوقف «{{past}}» و«{{todos}}».",
+      "disabledSwitchesHint": "عندما يكون وصول الوكيل متوقفاً، تظهر هذه المفاتيح بلون باهت ولا يمكن تغييرها.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "تم النسخ",
@@ -1238,7 +1253,15 @@
       "saveError": "تعذّر الحفظ. حاول مجدداً.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "اليوم {{time}}",
-      "whenYesterday": "أمس {{time}}"
+      "whenYesterday": "أمس {{time}}",
+      "todosLabel": "القرارات والمهام",
+      "todosDescription": "القرارات والمهام من اجتماعاتك، بدون نص التفريغ",
+      "readAskUser": "طرح {{agent}} عليك سؤالاً · {{when}}",
+      "readAskMeetings": "بحث {{agent}} في اجتماعاتك عن \"{{query}}\" · {{when}}",
+      "readAskMeetingsNoQuery": "بحث {{agent}} في اجتماعاتك · {{when}}",
+      "readTodos": "قرأ {{agent}} مهامك · {{when}}",
+      "readActions": "قرأ {{agent}} قراراتك ومهامك · {{when}}",
+      "activeBeforeCaptureNotice": "وصول الوكيل قيد التشغيل: يمكن لوكيل الذكاء الاصطناعي قراءة هذا الاجتماع أثناء تفريغه نصياً."
     },
     "upcoming": {
       "title": "Coming up",
@@ -1269,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "تم اختيار {{count}}.",
-      "blockedWorkMarked": "لقد حدّدت هذا كتقويم عمل: لا يُقرأ أبدًا"
+      "blockedWorkMarked": "لقد حدّدت هذا كتقويم عمل: لا يُقرأ أبدًا",
+      "useWorkCalendarForNames": "استخدام تقويم العمل هذا لأسماء الاجتماعات",
+      "workOptInOnNote": "{{account}} · تبقى القراءة على جهاز Mac هذا",
+      "workOptInOffNote": "{{account}} · محظور افتراضيًا حتى يتم تشغيله"
     },
     "files": {
       "chooseFolder": "اختيار مجلد",
@@ -1281,7 +1307,8 @@
       "sameAsDefault": "نفس اللغة الافتراضية",
       "thisMeetingHelp": "ينطبق على التسجيل الحالي فقط ويُمسح عند إيقافه.",
       "thisMeetingSelectLabel": "هذا الاجتماع",
-      "changeAria": "تغيير لغة الاجتماع"
+      "changeAria": "تغيير لغة الاجتماع",
+      "heading": "لغة الاجتماع"
     },
     "title": {
       "editHint": "انقر لإعادة التسمية",
@@ -1290,6 +1317,7 @@
     },
     "todos": {
       "empty": "لا توجد مهام من آخر 14 يوماً.",
+      "loadFailed": "تعذر تحميل المهام.",
       "youSaidIn": "قلت ذلك في {{title}}، {{date}}",
       "youSaidInNoDate": "قلت ذلك في {{title}}"
     },
@@ -1495,7 +1523,21 @@
       "trayPasteLastTitle": "شريط القوائم · لصق آخر تسجيل",
       "wherePillShowsGeneralDesc": "اختر أعلى الشاشة النشطة أو أسفلها.",
       "yourShortcut": "اختصارك",
-      "appearance": "المظهر"
+      "appearance": "المظهر",
+      "keptOnMac": "محفوظ على جهاز Mac هذا",
+      "off": "متوقف",
+      "listeningPreview": "جارٍ الاستماع",
+      "calendars": "التقويمات",
+      "openButton": "فتح",
+      "microphone": "الميكروفون",
+      "language": "اللغة",
+      "howWordsTyped": "طريقة كتابة الكلمات",
+      "keepClipboard": "الاحتفاظ بالكلمات في الحافظة",
+      "clipboardOnFailOnly": "فقط إذا فشل اللصق",
+      "calendarsSelected": "تم تحديد {{count}}",
+      "appHeading": "التطبيق",
+      "sounds": "الأصوات",
+      "contactsGithubAtLaunch": "يتصل بـ github.com عند التشغيل"
     },
     "words": {
       "addABlockButton": "Add a block",

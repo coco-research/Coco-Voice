@@ -13,7 +13,7 @@ import {
 import { useOsType } from "@/hooks/useOsType";
 import { useSettings } from "@/hooks/useSettings";
 import { OUTLINED_BTN_SM } from "../../meetings/MeetingsList";
-import { Row, Segmented } from "../../ui";
+import { PageContainer, Row, Segmented } from "../../ui";
 
 const PAGE_SIZE = 30;
 const QUOTE = '"';
@@ -389,10 +389,7 @@ export const HistorySettings: React.FC<HistoryProps> = (props) => {
   }
 
   return (
-    <div
-      data-testid="dictation-history-section"
-      className="max-w-3xl w-full mx-auto"
-    >
+    <PageContainer data-testid="dictation-history-section">
       <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-logo-primary">
         {t("sidebar.voiceSection")}
       </p>
@@ -556,7 +553,7 @@ export const HistorySettings: React.FC<HistoryProps> = (props) => {
         />
       </label>
       {content}
-    </div>
+    </PageContainer>
   );
 };
 

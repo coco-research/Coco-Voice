@@ -68,6 +68,9 @@ jobs:
       - name: Run ESLint
         run: bun run lint
 
+      - name: Type check
+        run: bunx tsc --noEmit
+
       - name: Run prettier
         run: bun run format:check
 

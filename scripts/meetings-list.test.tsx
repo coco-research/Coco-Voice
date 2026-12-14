@@ -111,5 +111,33 @@ describe("MeetingsList (Frame 7)", () => {
     expect(defaultMarkdownFilename("   ")).toBe("meeting.md");
     expect(formatDurationMinutes(1_000, 2_800)).toBe(30);
     expect(formatDurationMinutes(1_000, null)).toBeNull();
+    expect(formatDurationMinutes(1_000, 1_000)).toBe(0);
+    expect(formatDurationMinutes(1_000, 1_045)).toBe(0);
+    expect(formatDurationMinutes(1_000, 1_059)).toBe(0);
+    expect(formatDurationMinutes(1_000, 1_060)).toBe(1);
+    expect(formatDurationMinutes(1_000, 1_089)).toBe(1);
+    expect(formatDurationMinutes(1_000, 1_090)).toBe(2);
+
+    const shortHtml = renderList({
+      items: [
+        {
+          id: 9,
+          title: "Quick Teams check-in",
+          started_at: 1_761_580_800,
+          ended_at: 1_761_580_842,
+          notes_ready: false,
+        },
+        {
+          id: 10,
+          title: "Exact minute sync",
+          started_at: 1_761_580_800,
+          ended_at: 1_761_580_860,
+          notes_ready: true,
+        },
+      ],
+    });
+    expect(shortHtml).toContain("Quick Teams check-in");
+    expect(shortHtml).toContain("&lt; 1 min");
+    expect(shortHtml).toContain("1 min");
   });
 });

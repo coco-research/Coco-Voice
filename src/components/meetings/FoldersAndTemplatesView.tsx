@@ -6,6 +6,11 @@ import {
   type MeetingTemplateView,
 } from "../../bindings.meetings";
 import { formatShortDateDddDDMon } from "./UpcomingMeetings";
+import {
+  formatDurationMinutes,
+  formatMeetingDateAndDuration,
+} from "./MeetingsList";
+import { PageContainer } from "../ui";
 
 const DOT_FILLED = "●";
 const DOT_OPEN = "○";
@@ -61,22 +66,28 @@ export function buildTemplateBodyFromSections(sections: string[]): string {
     .join("\n");
 }
 
-function formatFolderMeetingDate(
+export function formatFolderMeetingDate(
   startedAt: number,
   endedAt: number | null,
   locale = "en",
+  t?: (key: string, options?: Record<string, unknown>) => string,
 ): string {
   const dateStr = formatShortDateDddDDMon(startedAt, locale);
-  if (endedAt !== null && endedAt >= startedAt) {
-    const mins = Math.max(1, Math.round((endedAt - startedAt) / 60));
-    return `${dateStr}${MID_SEP}${mins} min`;
+  if (t) {
+    return formatMeetingDateAndDuration(dateStr, startedAt, endedAt, t);
   }
-  return dateStr;
+  const mins = formatDurationMinutes(startedAt, endedAt);
+  if (mins === null) return dateStr;
+  return mins === 0
+    ? `${dateStr}${MID_SEP}< 1 min`
+    : `${dateStr}${MID_SEP}${mins} min`;
 }
 
 function toLocalFolder(
   row: MeetingFolderView,
   openId: string | null,
+  locale = "en",
+  t?: (key: string, options?: Record<string, unknown>) => string,
 ): LocalMeetingFolder {
   const idStr = String(row.id);
   return {
@@ -89,7 +100,7 @@ function toLocalFolder(
     meetings: row.meetings.map((m) => ({
       id: m.id,
       title: m.title,
-      dateLabel: formatFolderMeetingDate(m.started_at, m.ended_at),
+      dateLabel: formatFolderMeetingDate(m.started_at, m.ended_at, locale, t),
       notesReady: m.notes_ready,
     })),
   };
@@ -180,9 +191,9 @@ export const FoldersAndTemplatesSection: React.FC<
   };
 
   return (
-    <div
+    <PageContainer
       data-testid="frame-11-folders-templates"
-      className="max-w-3xl w-full mx-auto space-y-4"
+      className="space-y-4"
     >
       <div>
         <p className={EYEBROW}>{t("meetings.sidebar")}</p>
@@ -544,11 +555,12 @@ export const FoldersAndTemplatesSection: React.FC<
           </section>
         </div>
       ) : null}
-    </div>
+    </PageContainer>
   );
 };
 
 export const FoldersAndTemplatesView: React.FC = () => {
+  const { t, i18n } = useTranslation();
   const [folders, setFolders] = useState<LocalMeetingFolder[]>([]);
   const [templates, setTemplates] = useState<MeetingNoteTemplate[]>([]);
   const [openFolderId, setOpenFolderId] = useState<string | null>(null);
@@ -573,7 +585,7 @@ export const FoldersAndTemplatesView: React.FC = () => {
           (folderRes.data[0] ? String(folderRes.data[0].id) : null);
         setOpenFolderId(targetOpen);
         const mappedFolders = folderRes.data.map((row) =>
-          toLocalFolder(row, targetOpen),
+          toLocalFolder(row, targetOpen, i18n.language, t),
         );
         setFolders(mappedFolders);
         const active = mappedFolders.find((f) => f.id === targetOpen);
@@ -582,7 +594,7 @@ export const FoldersAndTemplatesView: React.FC = () => {
         }
       }
     },
-    [openFolderId],
+    [i18n.language, openFolderId, t],
   );
 
   useEffect(() => {
@@ -644,10 +656,12 @@ export const FoldersAndTemplatesView: React.FC = () => {
         const active = folders.find((f) => f.open);
         const fid = active?.numericId;
         const tid = Number(tplId);
-        if (fid !== undefined && Number.isFinite(tid)) {
-          void commands.setFolderLastTemplate(fid, tid);
+        const validTid =
+          tplId.trim() !== "" && Number.isFinite(tid) && tid > 0 ? tid : null;
+        if (fid !== undefined && validTid !== null) {
+          void commands.setFolderLastTemplate(fid, validTid);
         }
-        void commands.openMeetingConsent();
+        void commands.openMeetingConsent(validTid);
       }}
       onCreateTemplate={(name, sections) => {
         const body = buildTemplateBodyFromSections(sections);

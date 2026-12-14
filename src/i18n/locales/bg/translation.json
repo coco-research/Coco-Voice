@@ -331,7 +331,8 @@
       "rescan": {
         "label": "Сканиране отново",
         "tooltip": "Сканиране отново за модели, добавени в папката с модели или кеша на Hugging Face извън Coco Voice"
-      }
+      },
+      "rescanning": "Повторно сканиране…"
     },
     "sound": {
       "title": "Звук",
@@ -719,7 +720,9 @@
           "title": "ggml",
           "description": "Високопроизводително изпълнение на автоматичния модел за разпознаване на реч Whisper на OpenAI",
           "details": "Coco Voice използва ggml за бързо локално реч-към-текст. Благодарности на Georgi Gerganov и сътрудниците за отличната работа."
-        }
+        },
+        "ccByModelDetails": "Лицензиран под CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).",
+        "ccByModelDetails_changed": "Лицензиран под CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Променен: преобразуван в {{format}} от {{converter}}."
       },
       "whatsNewUpdates": {
         "label": "Показвай новостите",
@@ -756,6 +759,7 @@
       "title": "Агентите могат да те питат",
       "label": "Позволи на локални агенти да те питат с глас",
       "description": "Когато е включено, локалните кодинг агенти на този Mac могат да покажат кратък въпрос в лентата, за да отговорите с глас.",
+      "descriptionWithMeetings": "Когато е включено, локалните кодинг агенти на този Mac могат да покажат кратък въпрос в лентата, за да отговорите с глас. За да им позволите да четат и срещите ви, включете Срещи → Достъп за агенти.",
       "offByDefault": "Изключено по подразбиране · Остава на този Mac",
       "connectLabel": "Локална stdio команда за вашия агент",
       "copyCommand": "Копирай"
@@ -869,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Отговорът е изпратен до {{agent}}",
+      "answerSentTo": "Отговорът е изпратен",
       "manyMoreWaiting": "Още {{count}} въпроса чакат",
       "meetingWaitingBadge": "? {{count}} чакат",
       "oneMoreWaiting": "Още 1 въпрос чака",
-      "promptLine": "{{agent}} пита: „{{question}}“ · задръжте {{key}} за отговор"
+      "promptLine": "{{agent}} казва, че пита: „{{question}}“ · задръжте {{key}} за отговор"
     },
     "meetingPill": {
       "recordingTime": "Запис {{time}}",
@@ -899,6 +903,8 @@
       "appleOff": "Без постобработка: Apple AI е изключен",
       "tooLong": "Твърде дълго, поставено както е",
       "stoppedEarly": "Поставено както е",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Моделът не се зареди, поставено както е",
       "fallbackNeedsYou": "Без постобработка",
       "fallbackThisTake": "Поставено както е"
@@ -912,6 +918,8 @@
       "appleOff": "Постобработката е изключена: Apple Intelligence не е налична на този Mac.",
       "tooLong": "Постобработката не се изпълни този път: текстът е твърде дълъг за локалния модел.",
       "stoppedEarly": "Постобработката не се изпълни този път: локалният модел спря рано.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Постобработката не се изпълни този път: локалният модел не се зареди."
     },
     "announce": "{{sentence}} Текстът е поставен както е.",
@@ -932,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -959,6 +968,7 @@
       "teamsInCall": "Teams is in a call.",
       "teamsOpen": "Teams is open.",
       "meet": "Google Meet е в разговор.",
+      "meetOpen": "Google Meet може да е отворен.",
       "notRecording": "Not recording",
       "neverOnItsOwn": "Coco Voice never records on its own.",
       "start": "Start notes",
@@ -1005,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} мин",
+      "dateAndUnderOneMin": "{{date}} · < 1 мин",
       "notesReady": "Бележките са готови",
       "transcriptOnly": "Само транскрипт",
       "exportMarkdown": "Export Markdown",
@@ -1090,6 +1101,7 @@
       "notesSoFarPending": "Бележките се появяват след няколко минути.",
       "nothingLeftOut": "Нищо не е пропуснато.",
       "nothingWasSaid": "Нищо не беше казано, затова няма бележки.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice се затвори по време на изготвянето на бележките.",
       "reasonNoModel": "Няма изтеглен модел за изчистване. Изтеглете един в Модели.",
       "reasonUnavailable": "Бележките все още не са налични на тази система.",
@@ -1186,7 +1198,9 @@
       "trashEmpty": "Кошчето е празно.",
       "selectedTag": "(избрано)",
       "selectedCount": "{{count}} избрани",
-      "importIntoFolderLabel": "Импортирай в папка"
+      "importIntoFolderLabel": "Импортирай в папка",
+      "deletePartFailed": "Неуспешно изтриване на тази част.",
+      "restoreFailed": "Неуспешно възстановяване на срещата."
     },
     "ask": {
       "singleHeading": "Ask this meeting",
@@ -1212,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "Позволете на AI агент на този Mac (Claude Code, Cursor, Codex) да чете срещите ви, докато работите. Изключено, докато не го включите. Когато е включено, свързаните от вас AI агенти могат да четат транскриптите и бележките от срещите ви. Агентът ви може да ги изпрати към собствената си облачна услуга съгласно нейните условия. Самият Coco Voice не изпраща нищо. Въпросите от агенти чрез глас се включват с отделен превключвател в Настройки → Още настройки.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1224,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "За да споделите само текущата среща, изключете „{{past}}“ и „{{todos}}“.",
+      "disabledSwitchesHint": "Когато Достъп за агенти е изключен, тези превключватели са неактивни и не могат да се променят.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Копирано",
@@ -1238,7 +1253,15 @@
       "saveError": "Неуспешно запазване. Опитайте отново.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Днес {{time}}",
-      "whenYesterday": "Вчера {{time}}"
+      "whenYesterday": "Вчера {{time}}",
+      "todosLabel": "Решения и задачи",
+      "todosDescription": "Решения и задачи от срещите ви, без транскрипцията",
+      "readAskUser": "{{agent}} ви зададе въпрос · {{when}}",
+      "readAskMeetings": "{{agent}} потърси в срещите ви за „{{query}}“ · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} потърси в срещите ви · {{when}}",
+      "readTodos": "{{agent}} прочете задачите ви · {{when}}",
+      "readActions": "{{agent}} прочете решенията и задачите ви · {{when}}",
+      "activeBeforeCaptureNotice": "Достъпът за агенти е включен: вашият AI агент може да чете тази среща, докато се транскрибира."
     },
     "upcoming": {
       "title": "Coming up",
@@ -1269,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "{{count}} избрани.",
-      "blockedWorkMarked": "Отбелязахте това като служебен: никога не се чете"
+      "blockedWorkMarked": "Отбелязахте това като служебен: никога не се чете",
+      "useWorkCalendarForNames": "Използвай този служебен календар за имена на срещи",
+      "workOptInOnNote": "{{account}} · Четенето остава на този Mac",
+      "workOptInOffNote": "{{account}} · Блокиран по подразбиране, докато не бъде включен"
     },
     "files": {
       "chooseFolder": "Избор на папка",
@@ -1281,7 +1307,8 @@
       "sameAsDefault": "Както по подразбиране",
       "thisMeetingHelp": "Важи само за текущия запис и се изчиства при спирането му.",
       "thisMeetingSelectLabel": "Тази среща",
-      "changeAria": "Промяна на езика на срещата"
+      "changeAria": "Промяна на езика на срещата",
+      "heading": "Език за срещи"
     },
     "title": {
       "editHint": "Щракнете за преименуване",
@@ -1290,6 +1317,7 @@
     },
     "todos": {
       "empty": "Няма задачи от последните 14 дни.",
+      "loadFailed": "Неуспешно зареждане на задачите.",
       "youSaidIn": "Казахте го в {{title}}, {{date}}",
       "youSaidInNoDate": "Казахте го в {{title}}"
     },
@@ -1495,7 +1523,21 @@
       "trayPasteLastTitle": "Лента с менюта · Постави последния запис",
       "wherePillShowsGeneralDesc": "Изберете горе или долу на активния екран.",
       "yourShortcut": "вашата клавишна комбинация",
-      "appearance": "Облик"
+      "appearance": "Облик",
+      "keptOnMac": "Запазва се на този Mac",
+      "off": "Изкл.",
+      "listeningPreview": "Слуша",
+      "calendars": "Календари",
+      "openButton": "Отвори",
+      "microphone": "Микрофон",
+      "language": "Език",
+      "howWordsTyped": "Как се въвеждат думите",
+      "keepClipboard": "Запазвай думите в клипборда",
+      "clipboardOnFailOnly": "Само ако поставянето не успее",
+      "calendarsSelected": "{{count}} избрани",
+      "appHeading": "Приложение",
+      "sounds": "Звуци",
+      "contactsGithubAtLaunch": "Свързва се с github.com при стартиране"
     },
     "words": {
       "addABlockButton": "Add a block",

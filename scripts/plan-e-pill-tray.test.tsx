@@ -80,9 +80,15 @@ describe("Plan E Pill States, Meeting Pill, Hands-Free, Agent Ask & Security Gua
       <MeetingPillView elapsedSecs={768} onStop={() => {}} />,
     );
     expect(activeHtml).toContain('role="status"');
+    expect(activeHtml).toContain("●");
     expect(activeHtml).toContain("Recording 12:48");
     expect(activeHtml).toContain(">Stop<");
     expect(activeHtml).not.toContain('disabled=""');
+
+    const hourHtml = wrap(
+      <MeetingPillView elapsedSecs={3909} onStop={() => {}} />,
+    );
+    expect(hourHtml).toContain("Recording 1:05:09");
 
     const stoppingHtml = wrap(
       <MeetingPillView
@@ -92,7 +98,8 @@ describe("Plan E Pill States, Meeting Pill, Hands-Free, Agent Ask & Security Gua
         onStop={() => {}}
       />,
     );
-    expect(stoppingHtml).toContain("Recording 1:05:09");
+    expect(stoppingHtml).toContain("Finishing notes");
+    expect(stoppingHtml).not.toContain("●");
     expect(stoppingHtml).toContain("? 2 waiting");
     expect(stoppingHtml).toContain('disabled=""');
   });
@@ -111,7 +118,7 @@ describe("Plan E Pill States, Meeting Pill, Hands-Free, Agent Ask & Security Gua
       />,
     ).replaceAll("&quot;", '"');
     expect(html34a).toContain(
-      'Claude Code asks: "Which branch?" · hold fn to answer',
+      'Claude Code says it is asking: "Which branch?" · hold fn to answer',
     );
     expect(html34a).not.toContain("more question");
 
@@ -122,7 +129,8 @@ describe("Plan E Pill States, Meeting Pill, Hands-Free, Agent Ask & Security Gua
         answerSentTo="Claude Code"
       />,
     );
-    expect(html34b).toContain("Answer sent to Claude Code");
+    expect(html34b).toContain("Answer sent");
+    expect(html34b).not.toContain("Answer sent to Claude Code");
 
     const html34cOne = wrap(
       <AgentAskPillView

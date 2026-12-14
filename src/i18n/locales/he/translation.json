@@ -331,7 +331,8 @@
       "rescan": {
         "label": "סריקה מחדש",
         "tooltip": "סריקה מחדש לאיתור מודלים שנוספו לתיקיית המודלים או למטמון של Hugging Face מחוץ ל-Coco Voice"
-      }
+      },
+      "rescanning": "סורק מחדש…"
     },
     "sound": {
       "title": "שמע",
@@ -719,7 +720,9 @@
           "title": "ggml",
           "description": "הסקה מהירה לביצועים גבוהים עבור מודל זיהוי הדיבור Whisper של OpenAI",
           "details": "Coco Voice משתמש ב-ggml לתמלול מהיר ומקומי. תודה לעבודה המדהימה של Georgi Gerganov וכל התורמים."
-        }
+        },
+        "ccByModelDetails": "ברישיון CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).",
+        "ccByModelDetails_changed": "ברישיון CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). שונה: הומר ל-{{format}} על ידי {{converter}}."
       },
       "whatsNewUpdates": {
         "label": "הצג מה חדש",
@@ -756,6 +759,7 @@
       "title": "סוכנים יכולים לשאול אותך",
       "label": "אפשר לסוכנים מקומיים לשאול אותך בקול",
       "description": "כשהאפשרות פעילה, סוכנים מקומיים ב-Mac זה יכולים להציג שאלה קצרה בכמוסה כדי שתענה בקול.",
+      "descriptionWithMeetings": "כשהאפשרות פעילה, סוכנים מקומיים ב-Mac זה יכולים להציג שאלה קצרה בכמוסה כדי שתענה בקול. כדי לאפשר להם לקרוא גם את הפגישות שלך, הפעל פגישות ← גישת סוכן.",
       "offByDefault": "כבוי כברירת מחדל · נשאר ב-Mac זה",
       "connectLabel": "פקודת stdio מקומית לסוכן שלך",
       "copyCommand": "העתק"
@@ -869,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "התשובה נשלחה אל {{agent}}",
+      "answerSentTo": "התשובה נשלחה",
       "manyMoreWaiting": "עוד {{count}} שאלות ממתינות",
       "meetingWaitingBadge": "? {{count}} ממתינות",
       "oneMoreWaiting": "שאלה אחת נוספת ממתינה",
-      "promptLine": "{{agent}} שואל: \"{{question}}\" · החזק {{key}} כדי לענות"
+      "promptLine": "{{agent}} מציין שהוא שואל: \"{{question}}\" · החזק {{key}} כדי לענות"
     },
     "meetingPill": {
       "recordingTime": "מקליט {{time}}",
@@ -899,6 +903,8 @@
       "appleOff": "ללא עריכה: Apple AI כבוי",
       "tooLong": "ארוך מדי, הודבק כפי שהוא",
       "stoppedEarly": "הודבק כפי שהוא",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "המודל לא נטען, הודבק כפי שהוא",
       "fallbackNeedsYou": "ללא עריכה",
       "fallbackThisTake": "הודבק כפי שהוא"
@@ -912,6 +918,8 @@
       "appleOff": "העיבוד המשלים כבוי: Apple Intelligence אינו זמין ב-Mac הזה.",
       "tooLong": "העיבוד המשלים לא רץ הפעם: הטקסט היה ארוך מדי עבור המודל המקומי.",
       "stoppedEarly": "העיבוד המשלים לא רץ הפעם: המודל המקומי נעצר מוקדם.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "העיבוד המשלים לא רץ הפעם: המודל המקומי לא נטען."
     },
     "announce": "{{sentence}} הטקסט הודבק כפי שהוא.",
@@ -932,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -959,6 +968,7 @@
       "teamsInCall": "Teams is in a call.",
       "teamsOpen": "Teams is open.",
       "meet": "Google Meet נמצא בשיחה.",
+      "meetOpen": "ייתכן ש-Google Meet פתוח.",
       "notRecording": "Not recording",
       "neverOnItsOwn": "Coco Voice never records on its own.",
       "start": "Start notes",
@@ -1005,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} דק׳",
+      "dateAndUnderOneMin": "{{date}} · < 1 דק׳",
       "notesReady": "הסיכום מוכן",
       "transcriptOnly": "תמלול בלבד",
       "exportMarkdown": "Export Markdown",
@@ -1090,6 +1101,7 @@
       "notesSoFarPending": "הערות מופיעות אחרי כמה דקות.",
       "nothingLeftOut": "שום דבר לא נשמט.",
       "nothingWasSaid": "לא נאמר דבר, ולכן אין הערות.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice נסגר בזמן יצירת ההערות.",
       "reasonNoModel": "לא הורד מודל ניקוי. הורד אחד במודלים.",
       "reasonUnavailable": "הערות עדיין אינן זמינות במערכת זו.",
@@ -1186,7 +1198,9 @@
       "trashEmpty": "האשפה ריקה.",
       "selectedTag": "(נבחר)",
       "selectedCount": "{{count}} נבחרו",
-      "importIntoFolderLabel": "ייבוא לתיקייה"
+      "importIntoFolderLabel": "ייבוא לתיקייה",
+      "deletePartFailed": "לא ניתן למחוק חלק זה.",
+      "restoreFailed": "לא ניתן לשחזר את הפגישה."
     },
     "ask": {
       "singleHeading": "Ask this meeting",
@@ -1212,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "אפשר לסוכן AI ב-Mac הזה (Claude Code, Cursor, Codex) לקרוא את הפגישות שלך בזמן העבודה. כבוי עד שתפעיל. כשהאפשרות מופעלת, סוכני AI שתחבר יוכלו לקרוא את התמלולים וההערות של הפגישות שלך. הסוכן שלך עשוי לשלוח אותם לשירות הענן שלו, בכפוף לתנאי אותו שירות. Coco Voice עצמו אינו שולח דבר. כדי לאפשר לסוכנים לשאול אתכם שאלה בקול, יש מתג נפרד בהגדרות → הגדרות נוספות.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1224,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "כדי לשתף רק את הפגישה שמתקיימת עכשיו, כבו את ״{{past}}״ ואת ״{{todos}}״.",
+      "disabledSwitchesHint": "כשגישת סוכן כבויה, המתגים האלה מופיעים מעומעמים ואי אפשר לשנות אותם.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "הועתק",
@@ -1238,7 +1253,15 @@
       "saveError": "לא ניתן היה לשמור. נסה שוב.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "היום {{time}}",
-      "whenYesterday": "אתמול {{time}}"
+      "whenYesterday": "אתמול {{time}}",
+      "todosLabel": "החלטות ומשימות",
+      "todosDescription": "החלטות ומשימות מהפגישות שלך, ללא התמלול",
+      "readAskUser": "{{agent}} שאל אותך שאלה · {{when}}",
+      "readAskMeetings": "{{agent}} חיפש בפגישות שלך \"{{query}}\" · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} חיפש בפגישות שלך · {{when}}",
+      "readTodos": "{{agent}} קרא את המשימות שלך · {{when}}",
+      "readActions": "{{agent}} קרא את ההחלטות והמשימות שלך · {{when}}",
+      "activeBeforeCaptureNotice": "גישת סוכן מופעלת: סוכן ה-AI שלך יכול לקרוא את הפגישה הזו בזמן שהיא מתומללת."
     },
     "upcoming": {
       "title": "Coming up",
@@ -1269,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "נבחרו {{count}}.",
-      "blockedWorkMarked": "סימנת זאת כעבודה: לעולם לא נקרא"
+      "blockedWorkMarked": "סימנת זאת כעבודה: לעולם לא נקרא",
+      "useWorkCalendarForNames": "השתמש ביומן עבודה זה לשמות פגישות",
+      "workOptInOnNote": "{{account}} · הקריאה נשארת ב-Mac זה",
+      "workOptInOffNote": "{{account}} · חסום כברירת מחדל עד להפעלה"
     },
     "files": {
       "chooseFolder": "בחירת תיקייה",
@@ -1281,7 +1307,8 @@
       "sameAsDefault": "כמו ברירת המחדל",
       "thisMeetingHelp": "חל רק על ההקלטה הנוכחית ומתאפס כשהיא נעצרת.",
       "thisMeetingSelectLabel": "פגישה זו",
-      "changeAria": "שינוי שפת הפגישה"
+      "changeAria": "שינוי שפת הפגישה",
+      "heading": "שפת פגישות"
     },
     "title": {
       "editHint": "לחץ לשינוי שם",
@@ -1290,6 +1317,7 @@
     },
     "todos": {
       "empty": "אין משימות מ-14 הימים האחרונים.",
+      "loadFailed": "לא ניתן לטעון את המשימות.",
       "youSaidIn": "אמרת את זה ב-{{title}}, {{date}}",
       "youSaidInNoDate": "אמרת את זה ב-{{title}}"
     },
@@ -1495,7 +1523,21 @@
       "trayPasteLastTitle": "שורת התפריטים · הדבק את ההקלטה האחרונה",
       "wherePillShowsGeneralDesc": "בחר את החלק העליון או התחתון של המסך הפעיל.",
       "yourShortcut": "קיצור הדרך שלך",
-      "appearance": "מראה"
+      "appearance": "מראה",
+      "keptOnMac": "נשמר ב-Mac הזה",
+      "off": "כבוי",
+      "listeningPreview": "מאזין",
+      "calendars": "יומנים",
+      "openButton": "פתח",
+      "microphone": "מיקרופון",
+      "language": "שפה",
+      "howWordsTyped": "איך המילים מוקלדות",
+      "keepClipboard": "שמור מילים בלוח",
+      "clipboardOnFailOnly": "רק אם ההדבקה נכשלת",
+      "calendarsSelected": "{{count}} נבחרו",
+      "appHeading": "אפליקציה",
+      "sounds": "צלילים",
+      "contactsGithubAtLaunch": "מתחבר ל-github.com בהפעלה"
     },
     "words": {
       "addABlockButton": "Add a block",

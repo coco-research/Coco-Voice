@@ -8,12 +8,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 
 use tauri::{AppHandle, Manager};
 
 use crate::audio_toolkit::audio::AppendWav;
+use crate::managers::meeting_bleed::AudioBleedGate;
 use crate::managers::meeting_capture::MeetingMic;
 use crate::managers::meeting_chunker::{
     plan_meeting_model, MeetingStartRefusal, CHANNEL_ME, CHANNEL_OTHERS,
@@ -24,8 +25,6 @@ use crate::managers::transcription::TranscriptionManager;
 use crate::meeting_controller::{
     MeetingEnd, MeetingRecorders, MeetingRefusal, MeetingWarning, SessionPoll, StartedMeeting,
 };
-#[cfg(test)]
-use crate::meeting_feed::write_optional;
 use crate::meeting_feed::{chunker, push_warning, spawn_worker, Feed, TranscribeFn};
 
 const SILENT_AFTER_SECS: u64 = 10;
@@ -39,16 +38,37 @@ fn refuse_io(err: impl std::fmt::Display) -> MeetingRefusal {
     MeetingRefusal::SystemAudioUnavailable
 }
 
+trait SessionMic: Send + Sync {
+    fn set_user_paused(&self, paused: bool);
+    fn write_failed(&self) -> bool;
+    fn stop(&self);
+}
+
+impl SessionMic for MeetingMic {
+    fn set_user_paused(&self, paused: bool) {
+        MeetingMic::set_user_paused(self, paused);
+    }
+
+    fn write_failed(&self) -> bool {
+        MeetingMic::write_failed(self)
+    }
+
+    fn stop(&self) {
+        MeetingMic::stop(self);
+    }
+}
+
 struct Active {
     id: i64,
     feed: Arc<Feed>,
     worker: Option<JoinHandle<()>>,
-    mic: Option<MeetingMic>,
+    mic: Option<Arc<dyn SessionMic>>,
     #[cfg(target_os = "macos")]
     tap: Option<crate::meetings_tap::SystemAudioSession>,
     mic_only: bool,
     fake: bool,
     store: MeetingsStore,
+    paused: bool,
 }
 
 impl Drop for Active {
@@ -88,6 +108,8 @@ pub struct MeetingSession {
         Option<Arc<dyn Fn() -> Result<(), crate::meetings_tap::TapError> + Send + Sync>>,
     #[cfg(test)]
     test_mic_armed: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    #[cfg(test)]
+    test_mic: Option<Arc<dyn SessionMic>>,
 }
 
 impl MeetingSession {
@@ -105,6 +127,8 @@ impl MeetingSession {
             test_tap_start: None,
             #[cfg(test)]
             test_mic_armed: None,
+            #[cfg(test)]
+            test_mic: None,
         }
     }
 
@@ -129,6 +153,7 @@ impl MeetingSession {
             #[cfg(target_os = "macos")]
             test_tap_start: None,
             test_mic_armed: None,
+            test_mic: None,
         }
     }
 
@@ -153,6 +178,12 @@ impl MeetingSession {
         self
     }
 
+    #[cfg(test)]
+    fn with_test_mic(mut self, mic: Arc<dyn SessionMic>) -> Self {
+        self.test_mic = Some(mic);
+        self
+    }
+
     /// `tap_ok` false is a denied System Audio Recording permission: no row, no file.
     #[cfg(test)]
     pub fn start_for_test(&self, tap_ok: bool) -> Result<i64, MeetingRefusal> {
@@ -162,10 +193,7 @@ impl MeetingSession {
     #[cfg(test)]
     pub fn push_me(&self, samples: &[f32]) {
         if let Some(active) = self.active.lock().unwrap_or_else(poison).as_ref() {
-            if !write_optional(&active.feed.me_wav, &active.feed.write_failed, samples) {
-                return;
-            }
-            active.feed.push_chunker(&active.feed.me, samples);
+            active.feed.push_me(samples);
         }
     }
 
@@ -386,6 +414,45 @@ impl MeetingSession {
             write_failed,
         }
     }
+    fn pause_id(&self, id: i64) {
+        let handles = {
+            let mut slot = self.active.lock().unwrap_or_else(poison);
+            slot.as_mut()
+                .filter(|active| active.id == id && !active.paused)
+                .map(|active| {
+                    active.paused = true;
+                    (Arc::clone(&active.feed), active.mic.clone())
+                })
+        };
+        if let Some((feed, mic)) = handles {
+            feed.set_paused(true);
+            if let Some(mic) = mic {
+                mic.set_user_paused(true);
+            }
+            feed.finish_chunkers();
+        }
+    }
+
+    fn resume_id(&self, id: i64) {
+        let handles = {
+            let mut slot = self.active.lock().unwrap_or_else(poison);
+            slot.as_mut()
+                .filter(|active| active.id == id)
+                .map(|active| {
+                    active.paused = false;
+                    (Arc::clone(&active.feed), active.mic.clone())
+                })
+        };
+        if let Some((feed, mic)) = handles {
+            // Reset VAD/chunker state without advancing sample counters: mic.wav and
+            // system.wav drop paused frames, so segment ms must stay aligned with WAV offsets.
+            feed.reset_chunkers_after_pause();
+            if let Some(mic) = mic {
+                mic.set_user_paused(false);
+            }
+            feed.set_paused(false);
+        }
+    }
 }
 
 impl MeetingRecorders for MeetingSession {
@@ -404,19 +471,33 @@ impl MeetingRecorders for MeetingSession {
     fn poll(&self, meeting_id: i64, elapsed_secs: u64) -> SessionPoll {
         self.poll_id(meeting_id, elapsed_secs)
     }
+
+    fn pause(&self, meeting_id: i64) {
+        self.pause_id(meeting_id);
+    }
+
+    fn resume(&self, meeting_id: i64) {
+        self.resume_id(meeting_id);
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl TapBuf {
+    /// Attach the live feed and drop pre-arm tap samples captured while DB/WAV/mic were
+    /// still opening so `Others` (`system.wav`) and `Me` (`mic.wav`) share one `t = 0` clock.
+    fn arm_aligned(&mut self, feed: &Arc<Feed>) -> usize {
+        self.feed = Some(Arc::clone(feed));
+        let dropped = self.pending.len();
+        self.pending.clear();
+        dropped
+    }
 }
 
 #[cfg(target_os = "macos")]
 impl TapHold {
     fn arm(&self, feed: &Arc<Feed>) {
-        let pending = {
-            let mut buf = self.gate.lock().unwrap_or_else(poison);
-            buf.feed = Some(Arc::clone(feed));
-            std::mem::take(&mut buf.pending)
-        };
-        if !pending.is_empty() {
-            feed.push_others(&pending);
-        }
+        let mut buf = self.gate.lock().unwrap_or_else(poison);
+        let _ = buf.arm_aligned(feed);
     }
 }
 
@@ -517,15 +598,20 @@ fn flush_one(wav: &Mutex<AppendWav>, failed: &AtomicBool) {
     }
 }
 
-fn arm_mic(app: &AppHandle, meeting_id: i64, feed: Arc<Feed>) -> anyhow::Result<MeetingMic> {
+fn arm_mic(
+    app: &AppHandle,
+    meeting_id: i64,
+    feed: Arc<Feed>,
+    session_origin: std::time::Instant,
+) -> anyhow::Result<MeetingMic> {
     let dir = crate::portable::app_data_dir(app)?
         .join("meetings")
         .join(meeting_id.to_string());
     let selected = crate::settings::get_settings(app).selected_microphone;
-    let mic = MeetingMic::from_wav(dir.join("mic.wav"), selected, std::time::Instant::now())?;
+    let mic = MeetingMic::from_wav(dir.join("mic.wav"), selected, session_origin)?;
     let hooked = Arc::clone(&feed);
     mic.set_on_samples(Arc::new(move |samples| {
-        hooked.push_chunker(&hooked.me, samples)
+        hooked.push_me_chunker(samples);
     }));
     mic.arm();
     Ok(mic)
@@ -678,28 +764,27 @@ impl MeetingSession {
             me_wav: Mutex::new(me_wav),
             me: Mutex::new(me_chunker),
             others: Mutex::new(others_chunker),
+            bleed_gate: Mutex::new(AudioBleedGate::new()),
             tx: Mutex::new(Some(tx)),
             write_failed: AtomicBool::new(false),
             heard: AtomicBool::new(false),
+            pause_gate: RwLock::new(false),
             warnings: Mutex::new(Vec::new()),
             mic_name: Mutex::new(None),
         });
-        #[cfg(target_os = "macos")]
-        if let Some(hold) = hold.as_ref() {
-            hold.arm(&feed);
-        }
-        let mic = if live {
+        let session_origin = std::time::Instant::now();
+        let mic: Option<Arc<dyn SessionMic>> = if live {
             match self
                 .app
                 .as_ref()
-                .map(|app| arm_mic(app, id, Arc::clone(&feed)))
+                .map(|app| arm_mic(app, id, Arc::clone(&feed), session_origin))
             {
                 Some(Ok(mic)) => {
                     if mic.fell_back() {
                         push_warning(&feed, MeetingWarning::MicFellBackToDefault);
                     }
                     *feed.mic_name.lock().unwrap_or_else(poison) = mic.mic_name();
-                    Some(mic)
+                    Some(Arc::new(mic))
                 }
                 Some(Err(err)) => {
                     rollback(&store, id, &dir);
@@ -713,8 +798,21 @@ impl MeetingSession {
             if let Some(counter) = &self.test_mic_armed {
                 counter.fetch_add(1, Ordering::SeqCst);
             }
-            None
+            #[cfg(test)]
+            {
+                self.test_mic.clone()
+            }
+            #[cfg(not(test))]
+            {
+                None
+            }
         };
+        // Arm the tap onto the shared feed right after the mic opens, discarding pre-arm
+        // tap samples so both tracks share `session_origin` (`t = 0`).
+        #[cfg(target_os = "macos")]
+        if let Some(hold) = hold.as_ref() {
+            hold.arm(&feed);
+        }
         // Tracks, row, WAVs, and mic are all open; nothing past this point can refuse (M-c1, F1).
         self.load_meeting_model(id, model);
         let worker = spawn_worker(
@@ -740,6 +838,7 @@ impl MeetingSession {
             mic_only,
             fake: !live,
             store,
+            paused: false,
         });
         Ok(started)
     }
@@ -863,6 +962,8 @@ mod tests {
         let system_bytes = std::fs::read(&system_path).unwrap();
         harness.session.abandon();
         let store = MeetingsStore::open(harness.dir.path()).unwrap();
+        assert_eq!(store.meeting(id2).unwrap().status, "recording");
+        assert_eq!(store.recover_unfinished().unwrap(), 1);
         let recovered = store.meeting(id2).unwrap();
         assert_eq!(recovered.status, "transcript_ready");
         assert!(recovered.ended_at.is_some());
@@ -1573,5 +1674,595 @@ mod tests {
     #[ignore = "live: needs macOS say/afconvert and cached Parakeet Ultra Q8_0 GGUF"]
     fn live_meeting_cold_start_parakeet_q8() {
         run_live_meeting_cold_start(LIVE_PARAKEET_Q8_ID);
+    }
+
+    #[test]
+    fn pause_gates_mic_and_system_tap_and_resume_continues_same_meeting() {
+        let _lock = test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let tm = Arc::new(TranscriptionManager::new_for_test(app.handle().clone()));
+        tm.install_fake_engine(PARAKEET);
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_ref = Arc::clone(&calls);
+        let pin_tm = Arc::clone(&tm);
+        let clear_tm = Arc::clone(&tm);
+        let session = Arc::new(MeetingSession::for_test(
+            dir.path().to_path_buf(),
+            PARAKEET,
+            vec![PARAKEET.to_string()],
+            Arc::new(move |_audio| {
+                let n = calls_ref.fetch_add(1, Ordering::SeqCst) + 1;
+                Ok(format!("seg-{n}"))
+            }),
+            Arc::new(move |model| pin_tm.pin_meeting_model(model)),
+            Arc::new(move || clear_tm.clear_meeting_pin()),
+        ));
+
+        struct PauseRecorders(Arc<MeetingSession>);
+        impl MeetingRecorders for PauseRecorders {
+            fn start(&self) -> Result<StartedMeeting, MeetingRefusal> {
+                self.0.start()
+            }
+            fn stop(&self, id: i64, reason: MeetingEnd) -> Vec<MeetingWarning> {
+                self.0.stop(id, reason)
+            }
+            fn poll(&self, id: i64, elapsed: u64) -> SessionPoll {
+                self.0.poll(id, elapsed)
+            }
+            fn pause(&self, id: i64) {
+                self.0.pause(id);
+            }
+            fn resume(&self, id: i64) {
+                self.0.resume(id);
+            }
+        }
+
+        let controller = crate::meeting_controller::MeetingController::new(Box::new(
+            PauseRecorders(Arc::clone(&session)),
+        ));
+        controller.open_consent();
+        let started = controller.confirm_start().unwrap();
+        let id = started.meeting_id.expect("meeting id");
+
+        let mut speech = vec![0.25_f32; 480 * 16];
+        speech.extend(std::iter::repeat_n(0.0_f32, 480 * 20));
+
+        // Pause immediately and push speech + silence on BOTH mic and system tap.
+        let paused = controller.pause();
+        assert_eq!(
+            paused.state,
+            crate::meeting_controller::MeetingState::Paused
+        );
+        session.push_me(&speech);
+        session.push_others(&speech);
+        // Give the worker thread a moment to process anything that mistakenly queued.
+        std::thread::sleep(std::time::Duration::from_millis(80));
+
+        let mic_path = track(dir.path(), id, "mic.wav");
+        let sys_path = track(dir.path(), id, "system.wav");
+        let me_paused_frames = read_wav_samples(&mic_path).unwrap().len();
+        let sys_paused_frames = read_wav_samples(&sys_path).unwrap().len();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let segs_while_paused = store.segments(id).unwrap().len();
+        let transcribe_calls_while_paused = calls.load(Ordering::SeqCst);
+
+        assert_eq!(
+            me_paused_frames, 0,
+            "mic.wav received {me_paused_frames} frames while paused"
+        );
+        assert_eq!(
+            sys_paused_frames, 0,
+            "system.wav received {sys_paused_frames} frames while paused"
+        );
+        assert_eq!(
+            segs_while_paused, 0,
+            "meetings.db received {segs_while_paused} segments while paused"
+        );
+        assert_eq!(
+            transcribe_calls_while_paused, 0,
+            "transcriber ran {transcribe_calls_while_paused} time(s) while paused"
+        );
+
+        // Resume and push speech + silence on both tracks: same meeting_id, one file per source.
+        let resumed = controller.resume();
+        assert_eq!(
+            resumed.state,
+            crate::meeting_controller::MeetingState::Recording
+        );
+        assert_eq!(resumed.meeting_id, Some(id));
+        session.push_me(&speech);
+        session.push_others(&speech);
+
+        let stopped = controller.stop();
+        assert_eq!(stopped.state, crate::meeting_controller::MeetingState::Idle);
+        assert_eq!(stopped.meeting_id, Some(id));
+
+        let all_meetings = store.list_meetings().unwrap();
+        assert_eq!(all_meetings.len(), 1);
+        assert_eq!(all_meetings[0].id, id);
+
+        let mut files: Vec<String> =
+            std::fs::read_dir(dir.path().join("meetings").join(id.to_string()))
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect();
+        files.sort();
+        assert_eq!(files, vec!["mic.wav".to_string(), "system.wav".to_string()]);
+
+        assert_eq!(read_wav_samples(&mic_path).unwrap().len(), speech.len());
+        assert_eq!(read_wav_samples(&sys_path).unwrap().len(), speech.len());
+        assert_eq!(store.segments(id).unwrap().len(), 2);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn pause_drains_in_flight_push_so_no_samples_land_after_pause_returns() {
+        let _lock = test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let tm = Arc::new(TranscriptionManager::new_for_test(app.handle().clone()));
+        tm.install_fake_engine(PARAKEET);
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_ref = Arc::clone(&calls);
+        let pin_tm = Arc::clone(&tm);
+        let clear_tm = Arc::clone(&tm);
+        let session = Arc::new(MeetingSession::for_test(
+            dir.path().to_path_buf(),
+            PARAKEET,
+            vec![PARAKEET.to_string()],
+            Arc::new(move |_audio| {
+                let n = calls_ref.fetch_add(1, Ordering::SeqCst) + 1;
+                Ok(format!("seg-{n}"))
+            }),
+            Arc::new(move |model| pin_tm.pin_meeting_model(model)),
+            Arc::new(move || clear_tm.clear_meeting_pin()),
+        ));
+
+        let id = session.start_for_test(true).unwrap();
+        let feed = Arc::clone(&session.active.lock().unwrap().as_ref().unwrap().feed);
+
+        let mut speech = vec![0.25_f32; 480 * 16];
+        speech.extend(std::iter::repeat_n(0.0_f32, 480 * 20));
+        let sys_path = track(dir.path(), id, "system.wav");
+
+        // Block an in-flight push between the pause check and the WAV write by holding
+        // `system_wav`. In `push_others`, `feed.heard` flips true right after the pause
+        // check and right before locking `system_wav`.
+        let wav_guard = feed.system_wav.lock().unwrap();
+        let push_feed = Arc::clone(&feed);
+        let push_speech = speech.clone();
+        let push_handle = std::thread::spawn(move || {
+            push_feed.push_others(&push_speech);
+        });
+
+        let wait_start = std::time::Instant::now();
+        while !feed.heard.load(Ordering::Acquire) {
+            assert!(
+                wait_start.elapsed() < std::time::Duration::from_secs(2),
+                "push_others never reached the write lock"
+            );
+            std::thread::yield_now();
+        }
+
+        // Run Pause on another thread while the push is blocked between check and write.
+        let (paused_tx, paused_rx) = mpsc::channel();
+        let pause_session = Arc::clone(&session);
+        let pause_handle = std::thread::spawn(move || {
+            pause_session.pause_id(id);
+            let _ = paused_tx.send(());
+        });
+
+        let pause_returned_early = paused_rx
+            .recv_timeout(std::time::Duration::from_millis(120))
+            .is_ok();
+        let wav_samples_when_pause_returned_early = if pause_returned_early {
+            read_wav_samples(&sys_path).unwrap().len()
+        } else {
+            0
+        };
+
+        drop(wav_guard);
+        push_handle.join().unwrap();
+        if !pause_returned_early {
+            paused_rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .expect("pause_id did not complete after in-flight push finished");
+        }
+        pause_handle.join().unwrap();
+
+        {
+            feed.system_wav.lock().unwrap().flush().unwrap();
+        }
+        let samples_after_pause = read_wav_samples(&sys_path).unwrap().len();
+        assert!(
+            !pause_returned_early,
+            "pause_id returned while an in-flight push was still blocked before writing \
+             (WAV had {wav_samples_when_pause_returned_early} samples at pause return and \
+             {samples_after_pause} samples after the in-flight push wrote)"
+        );
+
+        // Once pause_id has returned, no subsequent audio may reach WAV or chunker.
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let calls_at_pause = calls.load(Ordering::SeqCst);
+        let wav_at_pause = read_wav_samples(&sys_path).unwrap().len();
+
+        session.push_others(&speech);
+        session.push_me(&speech);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        {
+            feed.system_wav.lock().unwrap().flush().unwrap();
+            if let Some(wav) = feed.me_wav.lock().unwrap().as_mut() {
+                wav.flush().unwrap();
+            }
+        }
+        assert_eq!(
+            read_wav_samples(&sys_path).unwrap().len(),
+            wav_at_pause,
+            "system.wav grew after pause_id returned"
+        );
+        assert_eq!(
+            read_wav_samples(&track(dir.path(), id, "mic.wav"))
+                .unwrap()
+                .len(),
+            0,
+            "mic.wav received samples after pause_id returned"
+        );
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            calls_at_pause,
+            "chunker/transcriber ran after pause_id returned"
+        );
+
+        session.end(MeetingEnd::Stopped);
+    }
+
+    #[test]
+    fn pause_and_resume_call_set_user_paused_outside_active_lock() {
+        let _lock = test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let tm = Arc::new(TranscriptionManager::new_for_test(app.handle().clone()));
+        tm.install_fake_engine(PARAKEET);
+        let pin_tm = Arc::clone(&tm);
+        let clear_tm = Arc::clone(&tm);
+
+        struct ReentrantMicStub {
+            session: Mutex<Option<Arc<MeetingSession>>>,
+            events: Arc<Mutex<Vec<(bool, bool, bool)>>>,
+        }
+
+        impl SessionMic for ReentrantMicStub {
+            fn set_user_paused(&self, paused: bool) {
+                let session = self
+                    .session
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .expect("session wired before pause");
+                let (acquired, feed_paused) = match session.active.try_lock() {
+                    Ok(guard) => {
+                        drop(guard);
+                        // Now take a real blocking lock to prove no deadlock occurs.
+                        let active = session.active.lock().unwrap();
+                        let feed_paused =
+                            active.as_ref().map(|a| a.feed.is_paused()).unwrap_or(false);
+                        drop(active);
+                        (true, feed_paused)
+                    }
+                    Err(std::sync::TryLockError::WouldBlock) => (false, false),
+                    Err(std::sync::TryLockError::Poisoned(err)) => {
+                        drop(err.into_inner());
+                        (true, false)
+                    }
+                };
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push((paused, acquired, feed_paused));
+            }
+
+            fn write_failed(&self) -> bool {
+                false
+            }
+
+            fn stop(&self) {}
+        }
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let stub = Arc::new(ReentrantMicStub {
+            session: Mutex::new(None),
+            events: Arc::clone(&events),
+        });
+        let session = Arc::new(
+            MeetingSession::for_test(
+                dir.path().to_path_buf(),
+                PARAKEET,
+                vec![PARAKEET.to_string()],
+                Arc::new(|_| Ok("ok".into())),
+                Arc::new(move |model| pin_tm.pin_meeting_model(model)),
+                Arc::new(move || clear_tm.clear_meeting_pin()),
+            )
+            .with_test_mic(Arc::clone(&stub) as Arc<dyn SessionMic>),
+        );
+        *stub.session.lock().unwrap() = Some(Arc::clone(&session));
+
+        let id = session.start_for_test(true).unwrap();
+
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker_session = Arc::clone(&session);
+        let handle = std::thread::spawn(move || {
+            worker_session.pause_id(id);
+            worker_session.resume_id(id);
+            let _ = done_tx.send(());
+        });
+
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("pause_id/resume_id deadlocked when set_user_paused took active lock");
+        handle.join().unwrap();
+
+        let recorded = events.lock().unwrap().clone();
+        assert_eq!(
+            recorded.len(),
+            2,
+            "expected pause then resume calls: {recorded:?}"
+        );
+        assert!(
+            recorded[0].1,
+            "pause_id called set_user_paused(true) while holding active lock (would deadlock)"
+        );
+        assert!(
+            recorded[0].2,
+            "pause_id must pause feed before calling mic.set_user_paused(true)"
+        );
+        assert!(
+            recorded[1].1,
+            "resume_id called set_user_paused(false) while holding active lock (would deadlock)"
+        );
+        assert!(
+            recorded[1].2,
+            "resume_id must call mic.set_user_paused(false) before unpausing feed"
+        );
+        let feed_paused_after_resume = session
+            .active
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .feed
+            .is_paused();
+        assert!(
+            !feed_paused_after_resume,
+            "feed must be unpaused once resume_id returns"
+        );
+
+        session.end(MeetingEnd::Stopped);
+    }
+
+    #[test]
+    fn pause_flushes_open_chunk_and_resume_keeps_wav_alignment_for_delete() {
+        let _lock = test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let tm = Arc::new(TranscriptionManager::new_for_test(app.handle().clone()));
+        let pin_tm = Arc::clone(&tm);
+        let clear_tm = Arc::clone(&tm);
+        let call_n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let call_n_cb = Arc::clone(&call_n);
+        let session = MeetingSession::for_test(
+            dir.path().to_path_buf(),
+            PARAKEET,
+            vec![PARAKEET.to_string()],
+            Arc::new(move |_| {
+                let n = call_n_cb.fetch_add(1, Ordering::SeqCst) + 1;
+                Ok(format!("utterance {n}"))
+            }),
+            Arc::new(move |model| pin_tm.pin_meeting_model(model)),
+            Arc::new(move || clear_tm.clear_meeting_pin()),
+        );
+
+        let id = session.start_for_test(true).unwrap();
+        let speech = vec![0.5_f32; 8_000]; // 500 ms continuous speech, no trailing silence -> open chunk
+        session.push_me(&speech);
+
+        // Pause must flush the open chunk immediately rather than leaving it to stitch on resume.
+        session.pause_id(id);
+        std::thread::sleep(std::time::Duration::from_millis(120));
+
+        // While paused, samples are dropped (not written to mic.wav); resume resets chunkers
+        // without advancing past the WAV length.
+        session.push_me(&speech);
+        session.resume_id(id);
+        session.push_me(&speech);
+        session.end(MeetingEnd::Stopped);
+
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let segs = store.segments(id).unwrap();
+        assert_eq!(
+            segs.len(),
+            2,
+            "pause must flush open utterance so pre-pause and post-resume stay separate: {segs:?}"
+        );
+        assert_eq!(segs[0].text, "utterance 1");
+        assert_eq!(segs[1].text, "utterance 2");
+
+        let mic_wav = dir
+            .path()
+            .join("meetings")
+            .join(id.to_string())
+            .join("mic.wav");
+        let before_delete = read_wav_samples(&mic_wav).unwrap();
+        let mic_wav_ms = (before_delete.len() as i64 * 1000) / 16_000;
+        assert_eq!(
+            mic_wav_ms, 1_000,
+            "mic.wav must contain only the two 500 ms active spans (paused samples dropped)"
+        );
+        for seg in &segs {
+            assert!(
+                seg.end_ms <= mic_wav_ms,
+                "segment {}..{} ms must not exceed mic.wav length ({} ms)",
+                seg.start_ms,
+                seg.end_ms,
+                mic_wav_ms
+            );
+        }
+        assert!(
+            segs[1].start_ms >= segs[0].end_ms,
+            "post-resume segment must not overlap pre-pause segment: seg0={}..{}, seg1={}..{}",
+            segs[0].start_ms,
+            segs[0].end_ms,
+            segs[1].start_ms,
+            segs[1].end_ms
+        );
+
+        // Deleting the post-pause segment must wipe its real samples in mic.wav while keeping
+        // the pre-pause utterance untouched.
+        let outcome = crate::meeting_history_ops::delete_transcript_segments_by_ids(
+            &store,
+            id,
+            &[segs[1].id],
+        )
+        .unwrap();
+        assert_eq!(outcome.removed_segments, 1);
+        assert!(outcome.wiped_audio_files >= 1);
+
+        let after_delete = read_wav_samples(&mic_wav).unwrap();
+        assert_eq!(after_delete.len(), before_delete.len());
+        let pre_pause_peak = after_delete[..8_000]
+            .iter()
+            .fold(0.0_f32, |acc, s| acc.max(s.abs()));
+        let post_pause_peak = after_delete[8_000..16_000]
+            .iter()
+            .fold(0.0_f32, |acc, s| acc.max(s.abs()));
+        assert!(
+            pre_pause_peak > 0.4,
+            "pre-pause audio should stay intact after deleting post-pause segment, got peak={pre_pause_peak}"
+        );
+        assert!(
+            post_pause_peak == 0.0,
+            "post-pause audio span in mic.wav must be wiped to zero, got peak={post_pause_peak}"
+        );
+    }
+
+    #[test]
+    fn bleed_gate_keeps_raw_mic_wav_untouched_while_suppressing_echo_segments() {
+        let _lock = test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let session = MeetingSession::for_test(
+            dir.path().to_path_buf(),
+            PARAKEET,
+            vec![PARAKEET.to_string()],
+            Arc::new(|_| Ok("remote speaker sentence".to_string())),
+            Arc::new(|_| {}),
+            Arc::new(|| {}),
+        );
+        let id = session.start_for_test(true).unwrap();
+
+        // Synthesize 2 s of broadband speech on Others and a 35 ms / -12 dB echo on Me.
+        let mut state: u64 = 0x1234_5678_9ABC_DEF0;
+        let mut prev = 0.0_f32;
+        let total = 32_000usize;
+        let mut far = Vec::with_capacity(total);
+        for _ in 0..total {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let white = ((state >> 33) as f32 / (u32::MAX as f32 / 2.0)) - 1.0;
+            prev = 0.72 * prev + 0.28 * white;
+            far.push((prev * 0.45).clamp(-0.98, 0.98));
+        }
+        let delay = 560usize; // 35 ms
+        let gain = 0.2512_f32;
+        let mut bleed = vec![0.0_f32; total];
+        for i in delay..total {
+            bleed[i] = far[i - delay] * gain;
+        }
+        let silence = vec![0.0_f32; 16_000];
+
+        for (f, m) in far.chunks(480).zip(bleed.chunks(480)) {
+            session.push_others(f);
+            session.push_me(m);
+        }
+        for s in silence.chunks(480) {
+            session.push_others(s);
+            session.push_me(s);
+        }
+        session.end(MeetingEnd::Stopped);
+
+        // 1. Raw mic.wav must still contain the un-gated bleed audio (never modified).
+        let mic_wav = dir
+            .path()
+            .join("meetings")
+            .join(id.to_string())
+            .join("mic.wav");
+        let saved_mic = read_wav_samples(&mic_wav).unwrap();
+        let saved_peak = saved_mic[1_600..total]
+            .iter()
+            .fold(0.0_f32, |acc, s| acc.max(s.abs()));
+        assert!(
+            saved_peak > 0.03,
+            "raw mic.wav must remain untouched by bleed gating, got peak={saved_peak}"
+        );
+
+        // 2. Stored transcript must have Others only and zero false Me echo segments.
+        let segs = store.segments(id).unwrap();
+        assert!(
+            segs.iter().any(|s| s.channel == "others"),
+            "expected Others segment in {segs:?}"
+        );
+        assert!(
+            segs.iter().all(|s| s.channel != "me"),
+            "pure bleed must produce zero Me segments, got {segs:?}"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn tap_buf_arm_aligned_discards_pre_arm_pending_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let system = AppendWav::create(&dir.path().join("system.wav")).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let feed = Arc::new(Feed {
+            system_wav: Mutex::new(system),
+            me_wav: Mutex::new(None),
+            me: Mutex::new(crate::managers::meeting_chunker::ChannelChunker::energy(
+                CHANNEL_ME,
+            )),
+            others: Mutex::new(crate::managers::meeting_chunker::ChannelChunker::energy(
+                CHANNEL_OTHERS,
+            )),
+            bleed_gate: Mutex::new(AudioBleedGate::new()),
+            tx: Mutex::new(Some(tx)),
+            write_failed: AtomicBool::new(false),
+            heard: AtomicBool::new(false),
+            pause_gate: RwLock::new(false),
+            warnings: Mutex::new(Vec::new()),
+            mic_name: Mutex::new(None),
+        });
+        let mut buf = TapBuf {
+            pending: vec![0.4_f32; 4_800], // 300 ms buffered before mic armed
+            feed: None,
+        };
+        let dropped = buf.arm_aligned(&feed);
+        assert_eq!(dropped, 4_800);
+        assert!(buf.pending.is_empty());
+        assert!(buf.feed.is_some());
+        // Nothing from pre-arm buffer should have been written to system.wav or marked heard.
+        assert!(!feed.heard.load(Ordering::Relaxed));
     }
 }

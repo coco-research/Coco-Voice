@@ -14,10 +14,19 @@ import type {
   MeetingWarning,
 } from "../../bindings.meetings";
 import { Button } from "../ui/Button";
+import { PageContainer } from "../ui";
 import {
   formatMeetingParticipantsLine,
   segmentChannelLabel,
 } from "./channelLabels";
+import {
+  mergeOrderedSegments,
+  removeOrderedSegments,
+} from "./LiveTranscriptSection";
+import {
+  MEETING_SEGMENTS_REMOVED_EVENT,
+  type MeetingSegmentsRemovedEvent,
+} from "./meetingEvents";
 
 // Same slack the overlay uses: within ~a line of the bottom counts as pinned.
 const PIN_SLACK_PX = 16;
@@ -29,29 +38,13 @@ function formatOffset(ms: number): string {
   return `${minutes}:${seconds}`;
 }
 
-function sameSegment(a: MeetingSegmentView, b: MeetingSegmentView): boolean {
-  return (
-    a.meeting_id === b.meeting_id &&
-    a.channel === b.channel &&
-    a.start_ms === b.start_ms &&
-    a.end_ms === b.end_ms
-  );
-}
-
-// Oldest first, no duplicates. A segment can arrive on the event before the
-// stored list is read, so the two sources are merged.
-// ponytail: linear scan per segment; a meeting has one row per chunk, so small.
+// Oldest first by (start_ms, channel), no duplicates. A segment can arrive on the
+// event before the stored list is read, so the two sources are merged.
 function mergeSegments(
   current: MeetingSegmentView[],
   incoming: MeetingSegmentView[],
 ): MeetingSegmentView[] {
-  const next = [...current];
-  for (const segment of incoming) {
-    if (!next.some((existing) => sameSegment(existing, segment))) {
-      next.push(segment);
-    }
-  }
-  return next.sort((a, b) => a.start_ms - b.start_ms);
+  return mergeOrderedSegments(current, incoming);
 }
 
 function warningKey(warning: MeetingWarning): string {
@@ -116,6 +109,7 @@ export function MeetingsView() {
     // anything that arrives in between waits here and is merged afterwards.
     let ready = false;
     const queued: MeetingSegmentView[] = [];
+    const queuedRemovals: MeetingSegmentsRemovedEvent[] = [];
 
     const read = async () => {
       const registrations = await Promise.all([
@@ -128,6 +122,24 @@ export function MeetingsView() {
           if (event.payload.meeting_id !== meetingIdRef.current) return;
           setSegments((current) => mergeSegments(current, [event.payload]));
         }),
+        listen<MeetingSegmentsRemovedEvent>(
+          MEETING_SEGMENTS_REMOVED_EVENT,
+          (event) => {
+            if (disposed || !event.payload) return;
+            if (!ready) {
+              queuedRemovals.push(event.payload);
+              return;
+            }
+            if (event.payload.meeting_id !== meetingIdRef.current) return;
+            setSegments((current) =>
+              removeOrderedSegments(
+                current,
+                event.payload.meeting_id,
+                event.payload.segments,
+              ),
+            );
+          },
+        ),
         listen<MeetingStatus>("meeting-state-changed", (event) => {
           if (!disposed) applyStatus(event.payload);
         }),
@@ -157,12 +169,28 @@ export function MeetingsView() {
       } finally {
         ready = true;
         setLoading(false);
-        if (!disposed && queued.length > 0) {
+        if (!disposed && (queued.length > 0 || queuedRemovals.length > 0)) {
           const meetingId = meetingIdRef.current;
           const buffered = queued.filter(
             (segment) => segment.meeting_id === meetingId,
           );
-          setSegments((previous) => mergeSegments(previous, buffered));
+          const bufferedRemovals = queuedRemovals.filter(
+            (removal) => removal.meeting_id === meetingId,
+          );
+          setSegments((previous) => {
+            let next =
+              buffered.length > 0
+                ? mergeSegments(previous, buffered)
+                : previous;
+            for (const removal of bufferedRemovals) {
+              next = removeOrderedSegments(
+                next,
+                removal.meeting_id,
+                removal.segments,
+              );
+            }
+            return next;
+          });
         }
       }
     };
@@ -214,16 +242,16 @@ export function MeetingsView() {
   };
 
   if (loading && status === null) {
-    return <div className="max-w-3xl w-full mx-auto" />;
+    return <PageContainer />;
   }
 
   if (status === null || status.meeting_id === null || startedAt === null) {
     return (
-      <div className="max-w-3xl w-full mx-auto">
+      <PageContainer>
         <p className="text-sm text-mid-gray">
           {t(errorKey ?? "meetings.view.noMeeting")}
         </p>
-      </div>
+      </PageContainer>
     );
   }
 
@@ -247,7 +275,7 @@ export function MeetingsView() {
     : "h-2 w-2 rounded-full bg-mid-gray";
 
   return (
-    <div className="max-w-3xl w-full mx-auto">
+    <PageContainer>
       <header className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="truncate text-lg font-semibold text-text">
@@ -342,6 +370,6 @@ export function MeetingsView() {
         <p>{t("meetings.view.hints.headphones")}</p>
         <p>{t("meetings.view.hints.dictation")}</p>
       </footer>
-    </div>
+    </PageContainer>
   );
 }

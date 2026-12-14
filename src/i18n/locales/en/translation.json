@@ -331,7 +331,8 @@
         "label": "Rescan",
         "tooltip": "Rescan for models added to the models folder or Hugging Face cache outside Coco Voice"
       },
-      "noModelsMatch": "No models match this filter."
+      "noModelsMatch": "No models match this filter.",
+      "rescanning": "Rescanning…"
     },
     "sound": {
       "title": "Sound",
@@ -723,7 +724,9 @@
           "title": "ggml",
           "description": "High-performance tensor library for on-device machine learning inference",
           "details": "Coco Voice's local speech-to-text is built on transcribe.cpp and ggml. Thanks to the amazing work by Georgi Gerganov and contributors."
-        }
+        },
+        "ccByModelDetails": "Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).",
+        "ccByModelDetails_changed": "Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: converted to {{format}} by {{converter}}."
       }
     },
     "online": {
@@ -756,6 +759,7 @@
       "title": "Agents can ask you",
       "label": "Let local agents ask you a question by voice",
       "description": "When enabled, local coding agents on this Mac can show a short question in the pill so you can answer by voice.",
+      "descriptionWithMeetings": "When enabled, local coding agents on this Mac can show a short question in the pill so you can answer by voice. To let them read your meetings too, turn on Meetings → Agent access.",
       "offByDefault": "Off by default · Stays on this Mac",
       "connectLabel": "Local stdio command for your agent",
       "copyCommand": "Copy"
@@ -878,11 +882,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Answer sent to {{agent}}",
+      "answerSentTo": "Answer sent",
       "manyMoreWaiting": "{{count}} more questions waiting",
       "meetingWaitingBadge": "? {{count}} waiting",
       "oneMoreWaiting": "1 more question waiting",
-      "promptLine": "{{agent}} asks: \"{{question}}\" · hold {{key}} to answer"
+      "promptLine": "{{agent}} says it is asking: \"{{question}}\" · hold {{key}} to answer"
     },
     "meetingPill": {
       "recordingTime": "Recording {{time}}",
@@ -899,6 +903,8 @@
       "appleOff": "Not cleaned: Apple AI off",
       "tooLong": "Too long, pasted as said",
       "stoppedEarly": "Pasted as said",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Model didn't load, pasted as said",
       "fallbackNeedsYou": "Not cleaned",
       "fallbackThisTake": "Pasted as said"
@@ -912,6 +918,8 @@
       "appleOff": "Cleanup is off: Apple Intelligence isn't available on this Mac.",
       "tooLong": "Cleanup didn't run this time: the text was too long for the on-device model.",
       "stoppedEarly": "Cleanup didn't run this time: the on-device model stopped early.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Cleanup didn't run this time: the on-device model didn't load."
     },
     "announce": "{{sentence}} Pasted as said.",
@@ -932,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -959,6 +968,7 @@
       "teamsInCall": "Teams is in a call.",
       "teamsOpen": "Teams is open.",
       "meet": "Google Meet is in a call.",
+      "meetOpen": "Google Meet may be open.",
       "notRecording": "Not recording",
       "neverOnItsOwn": "Coco Voice never records on its own.",
       "start": "Start notes",
@@ -1005,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} min",
+      "dateAndUnderOneMin": "{{date}} · < 1 min",
       "notesReady": "Notes ready",
       "transcriptOnly": "Transcript only",
       "exportMarkdown": "Export Markdown",
@@ -1090,6 +1101,7 @@
       "notesSoFarPending": "Notes appear after a few minutes.",
       "nothingLeftOut": "Nothing was left out.",
       "nothingWasSaid": "Nothing was said, so there are no notes.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice closed while making notes.",
       "reasonNoModel": "No clean-up model is downloaded. Get one in Models.",
       "reasonUnavailable": "Notes aren't available on this system yet.",
@@ -1186,7 +1198,9 @@
       "trashEmpty": "Trash is empty.",
       "selectedTag": "(selected)",
       "selectedCount": "{{count}} selected",
-      "importIntoFolderLabel": "Import into folder"
+      "importIntoFolderLabel": "Import into folder",
+      "deletePartFailed": "Could not delete this part.",
+      "restoreFailed": "Could not restore the meeting."
     },
     "ask": {
       "singleHeading": "Ask this meeting",
@@ -1212,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. When this is on, AI agents you connect can read your meeting transcripts and notes. Your agent may send them to its own cloud service, under that service's terms. Coco Voice itself sends nothing. Agents asking you a question by voice is a separate switch, in Settings → More settings.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1224,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "To share only the meeting happening now, turn off {{past}} and {{todos}}.",
+      "disabledSwitchesHint": "When Agent access is off, these switches show greyed out and can't be changed.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Copied",
@@ -1238,7 +1253,15 @@
       "saveError": "Couldn't save. Try again.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Today {{time}}",
-      "whenYesterday": "Yesterday {{time}}"
+      "whenYesterday": "Yesterday {{time}}",
+      "todosLabel": "Decisions and to-dos",
+      "todosDescription": "Decisions and to-dos from your meetings, without the transcript",
+      "readAskUser": "{{agent}} asked you a question · {{when}}",
+      "readAskMeetings": "{{agent}} searched your meetings for \"{{query}}\" · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} searched your meetings · {{when}}",
+      "readTodos": "{{agent}} read your to-dos · {{when}}",
+      "readActions": "{{agent}} read your decisions and to-dos · {{when}}",
+      "activeBeforeCaptureNotice": "Agent access is on: your AI agent can read this meeting as it's transcribed."
     },
     "upcoming": {
       "title": "Coming up",
@@ -1269,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "{{count}} chosen.",
-      "blockedWorkMarked": "You marked this as work: never read"
+      "blockedWorkMarked": "You marked this as work: never read",
+      "useWorkCalendarForNames": "Use this work calendar for meeting names",
+      "workOptInOnNote": "{{account}} · Reading stays on this Mac",
+      "workOptInOffNote": "{{account}} · Blocked by default until turned on"
     },
     "files": {
       "chooseFolder": "Choose folder",
@@ -1281,7 +1307,8 @@
       "sameAsDefault": "Same as default",
       "thisMeetingHelp": "Applies only to the current recording and clears when it stops.",
       "thisMeetingSelectLabel": "This meeting",
-      "changeAria": "Change Meeting language"
+      "changeAria": "Change Meeting language",
+      "heading": "Meeting language"
     },
     "title": {
       "editHint": "Click to rename",
@@ -1290,6 +1317,7 @@
     },
     "todos": {
       "empty": "No to-dos from the last 14 days.",
+      "loadFailed": "Could not load to-dos.",
       "youSaidIn": "You said it in {{title}}, {{date}}",
       "youSaidInNoDate": "You said it in {{title}}"
     },
@@ -1495,7 +1523,21 @@
       "trayPasteLastTitle": "Menu bar · Paste last take",
       "wherePillShowsGeneralDesc": "Choose top or bottom of your active screen.",
       "yourShortcut": "your shortcut",
-      "appearance": "Appearance"
+      "appearance": "Appearance",
+      "keptOnMac": "Kept on this Mac",
+      "off": "Off",
+      "listeningPreview": "Listening",
+      "calendars": "Calendars",
+      "openButton": "Open",
+      "microphone": "Microphone",
+      "language": "Language",
+      "howWordsTyped": "How words are typed",
+      "keepClipboard": "Keep words on the clipboard",
+      "clipboardOnFailOnly": "Only if pasting fails",
+      "calendarsSelected": "{{count}} selected",
+      "appHeading": "App",
+      "sounds": "Sounds",
+      "contactsGithubAtLaunch": "Contacts github.com at launch"
     },
     "words": {
       "addABlockButton": "Add a block",

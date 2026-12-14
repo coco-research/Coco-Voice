@@ -10,6 +10,10 @@ const QWEN_UNMODIFIED = [
   "There is no handy-computer conversion and no NOTICE for this model.",
 ].join("");
 const NO_COPYRIGHT = "None supplied upstream";
+const PUBLISHER_GGUF_REPOS = new Set([
+  "Qwen/Qwen3-4B-GGUF",
+  "openbmb/MiniCPM5-2B-GGUF",
+]);
 const LICENCE: Record<string, readonly [string, string]> = {
   mit: ["MIT", "https://opensource.org/license/mit"],
   "apache-2.0": ["Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0"],
@@ -19,6 +23,7 @@ const PUBLISHER: Record<string, string> = {
   nvidia: "NVIDIA",
   openai: "OpenAI",
   Qwen: "Qwen",
+  openbmb: "OpenBMB",
   "ibm-granite": "IBM",
   mistralai: "Mistral",
   "MediaTek-Research": "MediaTek",
@@ -49,7 +54,7 @@ export function renderMirrorDocs(
 }
 
 export function needsNotice(entry: MirrorEntry): boolean {
-  return !isQwen(entry);
+  return !isPublisherGguf(entry) && !isUnsloth(entry);
 }
 
 export function licencePin(id: string, licencesText: string): string {
@@ -120,16 +125,18 @@ function cardVars(
   notice: NoticeFacts,
 ): Record<string, string> {
   const qwen = isQwen(entry);
+  const unsloth = isUnsloth(entry);
+  const direct = isPublisherGguf(entry);
   const upstream =
     row?.base_model?.trim() ||
-    (qwen ? entry.sourceRepo : "{UNKNOWN: upstream repository}");
+    (direct ? entry.sourceRepo : "{UNKNOWN: upstream repository}");
   const model =
     tail(row?.base_model) || row?.slug?.trim() || tail(entry.sourceRepo);
   const org = upstream.split("/")[0] ?? "";
   const publisher = upstream.startsWith("{UNKNOWN:")
     ? "{UNKNOWN: publisher plain name}"
     : (PUBLISHER[org] ?? "{UNKNOWN: publisher plain name}");
-  const commit = notice.commit || (qwen ? entry.revision : "");
+  const commit = notice.commit || (direct || unsloth ? entry.revision : "");
   if (!commit) {
     throw new Error(`refusing ${entry.id}: upstream commit is missing`);
   }
@@ -142,7 +149,9 @@ function cardVars(
     ? "Copyright (c) 2022 OpenAI"
     : qwen
       ? "Copyright 2025 Alibaba Cloud"
-      : NO_COPYRIGHT;
+      : unsloth && org === "Qwen"
+        ? "Copyright 2024 Alibaba Cloud"
+        : NO_COPYRIGHT;
   const [licenceName, licenceUrl] = LICENCE[entry.licence] ?? [
     entry.licence,
     "{UNKNOWN: licence url}",
@@ -170,15 +179,27 @@ function renderReadme(
   vars: Record<string, string>,
 ): string {
   let text = fill(template.split("\n## Variant:")[0]?.trim() ?? "", vars);
-  if (!isQwen(entry)) return `${text}\n`;
-  text = text.replace(/^Unofficial mirror of .+$/m, QWEN_SENTENCE);
-  text = dropLines(text, "- Converter:");
-  text = text.replace(
-    "`NOTICE` records the conversion and states that the weights " +
-      "were not retrained or fine-tuned. ",
-    "",
-  );
-  return `${swapQwen(text).trim()}\n`;
+  if (isUnsloth(entry)) {
+    text = stripNoticeConversion(
+      text
+        .replaceAll("by handy-computer", "by Unsloth")
+        .replaceAll("handy-computer", "Unsloth"),
+    );
+    return `${text.trim()}\n`;
+  }
+  if (!isPublisherGguf(entry)) return `${text}\n`;
+  if (isQwen(entry)) {
+    text = text.replace(/^Unofficial mirror of .+$/m, QWEN_SENTENCE);
+    text = stripNoticeConversion(dropLines(text, "- Converter:"));
+    return `${swapQwen(text).trim()}\n`;
+  }
+  const pub = publisherName(vars);
+  const sentence =
+    `Unofficial mirror of ${vars.model} by ${pub}, as published by ${pub}. ` +
+    `Not affiliated with or endorsed by ${pub}.`;
+  text = text.replace(/^Unofficial mirror of .+$/m, sentence);
+  text = stripNoticeConversion(dropLines(text, "- Converter:"));
+  return `${swapPublisher(text, pub).trim()}\n`;
 }
 function renderAttribution(
   template: string,
@@ -189,6 +210,24 @@ function renderAttribution(
   if (isQwen(entry)) {
     copy = dropLines(copy, "- Converter:");
     copy = copy.replace(/^"Unmodified" here means .+$/m, QWEN_UNMODIFIED);
+  } else if (isUnsloth(entry)) {
+    copy = copy
+      .replaceAll("handy-computer", "Unsloth")
+      .replace(
+        "`NOTICE` is copied from Unsloth's repository and is not rewritten.",
+        "There is no NOTICE for this model.",
+      );
+  } else if (isPublisherGguf(entry)) {
+    const pub = publisherName(vars);
+    copy = dropLines(copy, "- Converter:");
+    copy = copy.replace(
+      /^"Unmodified" here means .+$/m,
+      [
+        '"Unmodified" here means the GGUF bytes are identity-checked against ',
+        `${pub}'s file: same sha256, no re-quantizing, no metadata edits. `,
+        "There is no handy-computer conversion and no NOTICE for this model.",
+      ].join(""),
+    );
   }
   const heading =
     entry.licence === "mit"
@@ -203,6 +242,22 @@ function renderAttribution(
       "There is no NOTICE for this model.",
     );
     licenceBody += "\n\nCopyright: Copyright 2025 Alibaba Cloud";
+  } else if (isUnsloth(entry)) {
+    licenceBody = licenceBody
+      .replaceAll("handy-computer", "Unsloth")
+      .replace(
+        "`NOTICE` is Unsloth's file.",
+        "There is no NOTICE for this model.",
+      );
+    if (vars.copyright_notice && vars.copyright_notice !== NO_COPYRIGHT) {
+      licenceBody += `\n\nCopyright: ${vars.copyright_notice}`;
+    }
+  } else if (isPublisherGguf(entry)) {
+    const pub = publisherName(vars);
+    licenceBody = swapPublisher(licenceBody, pub).replace(
+      "`NOTICE` is handy-computer's file.",
+      "There is no NOTICE for this model.",
+    );
   }
   const parts = [copy, `## ${heading.slice(4)}`, licenceBody];
   if (isWhisper(entry, vars.model ?? "")) {
@@ -211,15 +266,21 @@ function renderAttribution(
   }
   return `${parts.join("\n\n").trim()}\n`;
 }
-function swapQwen(text: string): string {
+function swapPublisher(text: string, publisher: string): string {
   return text
-    .replaceAll("handy-computer's repository", "Qwen's repository")
-    .replaceAll("the file handy-computer published", "the file Qwen published")
+    .replaceAll("handy-computer's repository", `${publisher}'s repository`)
+    .replaceAll(
+      "the file handy-computer published",
+      `the file ${publisher} published`,
+    )
     .replaceAll(
       "The other quants handy-computer publishes",
-      "The other quants Qwen publishes",
+      `The other quants ${publisher} publishes`,
     )
     .replaceAll("the model this file was converted from.", "the model.");
+}
+function swapQwen(text: string): string {
+  return swapPublisher(text, "Qwen");
 }
 function between(template: string, start: string, end: string): string {
   const from = template.indexOf(start);
@@ -264,6 +325,27 @@ function isQwen(entry: { id: string; sourceRepo: string }): boolean {
   return (
     entry.id === "Qwen/Qwen3-4B-GGUF" ||
     entry.sourceRepo === "Qwen/Qwen3-4B-GGUF"
+  );
+}
+function publisherName(vars: Record<string, string>): string {
+  return vars.publisher ?? "the publisher";
+}
+function stripNoticeConversion(text: string): string {
+  return text.replace(
+    "`NOTICE` records the conversion and states that the weights " +
+      "were not retrained or fine-tuned. ",
+    "",
+  );
+}
+function isUnsloth(entry: { id: string; sourceRepo: string }): boolean {
+  return (
+    entry.id.startsWith("unsloth/") || entry.sourceRepo.startsWith("unsloth/")
+  );
+}
+function isPublisherGguf(entry: { id: string; sourceRepo: string }): boolean {
+  return (
+    PUBLISHER_GGUF_REPOS.has(entry.id) ||
+    PUBLISHER_GGUF_REPOS.has(entry.sourceRepo)
   );
 }
 function isWhisper(entry: MirrorEntry, model: string): boolean {
