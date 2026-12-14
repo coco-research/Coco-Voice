@@ -4,8 +4,10 @@
 #[cfg(not(target_os = "macos"))]
 use crate::calendar_upcoming::RawEvent;
 use crate::calendar_upcoming::{
-    calendar_choices_with_work, sanitize_selection_with_work, CalendarChoice, CalendarInfo,
-    CalendarSource, FixtureCalendarSource, UpcomingEvent, UpcomingStore, MAX_UPCOMING_ROWS,
+    calendar_choices_with_opt_in, find_active_event_with_opt_in, is_allowed_test_calendar,
+    is_work_calendar, sanitize_selection_with_opt_in, CalendarChoice, CalendarInfo, CalendarSource,
+    FixtureCalendarSource, UpcomingEvent, UpcomingStore, ACTIVE_EVENT_WINDOW_SECS,
+    MAX_UPCOMING_ROWS,
 };
 use crate::settings;
 use chrono::{Local, TimeZone};
@@ -101,11 +103,16 @@ impl CalendarState {
         }
     }
 
-    fn choices(&self, user_work_ids: &[String]) -> Result<Vec<CalendarChoice>, String> {
+    fn choices(
+        &self,
+        user_work_ids: &[String],
+        allowed_work_ids: &[String],
+    ) -> Result<Vec<CalendarChoice>, String> {
         let calendars: Vec<CalendarInfo> = self.source.calendars()?;
-        Ok(calendar_choices_with_work(
+        Ok(calendar_choices_with_opt_in(
             &calendars,
             user_work_ids,
+            allowed_work_ids,
             self.test_only,
         ))
     }
@@ -114,11 +121,13 @@ impl CalendarState {
         &self,
         ids: &[String],
         user_work_ids: &[String],
+        allowed_work_ids: &[String],
     ) -> Result<Vec<String>, String> {
-        Ok(sanitize_selection_with_work(
+        Ok(sanitize_selection_with_opt_in(
             ids,
             &self.source.calendars()?,
             user_work_ids,
+            allowed_work_ids,
             self.test_only,
         ))
     }
@@ -127,22 +136,87 @@ impl CalendarState {
         &self,
         selected: &[String],
         user_work_ids: &[String],
+        allowed_work_ids: &[String],
     ) -> Result<Vec<UpcomingEvent>, String> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let horizon = horizon_until_end_of_tomorrow_secs(now);
-        let mut rows = self.store.refresh_with_policy(
+        let mut rows = self.store.refresh_with_opt_in(
             self.source.as_ref(),
             selected,
             user_work_ids,
+            allowed_work_ids,
             self.test_only,
             now,
             horizon,
         )?;
         rows.truncate(MAX_UPCOMING_ROWS);
         Ok(rows)
+    }
+
+    pub fn active_event(
+        &self,
+        selected: &[String],
+        user_work_ids: &[String],
+        allowed_work_ids: &[String],
+        now: i64,
+    ) -> Result<Option<UpcomingEvent>, String> {
+        find_active_event_with_opt_in(
+            self.source.as_ref(),
+            selected,
+            user_work_ids,
+            allowed_work_ids,
+            self.test_only,
+            now,
+            ACTIVE_EVENT_WINDOW_SECS,
+        )
+    }
+
+    fn set_work_opt_in(
+        &self,
+        id: &str,
+        enabled: bool,
+        user_work_ids: &[String],
+        current_selected: &[String],
+        current_allowed_work: &[String],
+    ) -> Result<(Vec<String>, Vec<String>, Vec<CalendarChoice>), String> {
+        let calendars = self.source.calendars()?;
+        let mut next_allowed = current_allowed_work.to_vec();
+        let mut next_selected = current_selected.to_vec();
+        let trimmed = id.trim();
+        let is_eligible_work = !trimmed.is_empty()
+            && calendars.iter().any(|c| {
+                c.id == trimmed
+                    && (!self.test_only || is_allowed_test_calendar(c))
+                    && is_work_calendar(c, user_work_ids)
+            });
+
+        if enabled {
+            if is_eligible_work {
+                if !next_allowed.iter().any(|x| x == trimmed) {
+                    next_allowed.push(trimmed.to_string());
+                }
+                if !next_selected.iter().any(|x| x == trimmed) {
+                    next_selected.push(trimmed.to_string());
+                }
+            }
+        } else {
+            next_allowed.retain(|x| x != trimmed);
+            next_selected.retain(|x| x != trimmed);
+        }
+
+        let sanitized_selected = sanitize_selection_with_opt_in(
+            &next_selected,
+            &calendars,
+            user_work_ids,
+            &next_allowed,
+            self.test_only,
+        );
+        let choices =
+            calendar_choices_with_opt_in(&calendars, user_work_ids, &next_allowed, self.test_only);
+        Ok((sanitized_selected, next_allowed, choices))
     }
 }
 
@@ -152,8 +226,8 @@ pub async fn list_calendar_choices(
     app: AppHandle,
     state: State<'_, CalendarState>,
 ) -> Result<Vec<CalendarChoice>, String> {
-    let work_ids = settings::get_settings(&app).blocked_work_calendars;
-    state.choices(&work_ids)
+    let cfg = settings::get_settings(&app);
+    state.choices(&cfg.blocked_work_calendars, &cfg.allowed_work_calendars)
 }
 
 #[tauri::command]
@@ -163,8 +237,12 @@ pub async fn change_selected_calendars_setting(
     state: State<'_, CalendarState>,
     ids: Vec<String>,
 ) -> Result<Vec<String>, String> {
-    let work_ids = settings::get_settings(&app).blocked_work_calendars;
-    let kept = state.keep_only_allowed(&ids, &work_ids)?;
+    let cfg = settings::get_settings(&app);
+    let kept = state.keep_only_allowed(
+        &ids,
+        &cfg.blocked_work_calendars,
+        &cfg.allowed_work_calendars,
+    )?;
     let saved = kept.clone();
     settings::update_settings(&app, move |s| s.selected_calendars = saved);
     Ok(kept)
@@ -184,9 +262,33 @@ pub async fn mark_calendar_as_work_setting(
     let drop_id = id;
     settings::update_settings(&app, move |s| {
         s.blocked_work_calendars = next;
+        s.allowed_work_calendars.retain(|x| x != &drop_id);
         s.selected_calendars.retain(|x| x != &drop_id);
     });
     Ok(current)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_work_calendar_opt_in_setting(
+    app: AppHandle,
+    state: State<'_, CalendarState>,
+    id: String,
+    enabled: bool,
+) -> Result<Vec<CalendarChoice>, String> {
+    let cfg = settings::get_settings(&app);
+    let (next_selected, next_allowed, choices) = state.set_work_opt_in(
+        &id,
+        enabled,
+        &cfg.blocked_work_calendars,
+        &cfg.selected_calendars,
+        &cfg.allowed_work_calendars,
+    )?;
+    settings::update_settings(&app, move |s| {
+        s.selected_calendars = next_selected;
+        s.allowed_work_calendars = next_allowed;
+    });
+    Ok(choices)
 }
 
 #[tauri::command]
@@ -196,7 +298,11 @@ pub async fn list_upcoming_meetings(
     state: State<'_, CalendarState>,
 ) -> Result<Vec<UpcomingEvent>, String> {
     let cfg = settings::get_settings(&app);
-    state.upcoming(&cfg.selected_calendars, &cfg.blocked_work_calendars)
+    state.upcoming(
+        &cfg.selected_calendars,
+        &cfg.blocked_work_calendars,
+        &cfg.allowed_work_calendars,
+    )
 }
 
 #[tauri::command]
@@ -253,17 +359,108 @@ mod tests {
 
     #[test]
     fn test_only_state_surfaces_only_test_calendars_and_starts_unselected() {
-        let rows = test_only_state().choices(&[]).unwrap();
+        let rows = test_only_state().choices(&[], &[]).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "t1");
-        assert!(test_only_state().upcoming(&[], &[]).unwrap().is_empty());
+        assert!(test_only_state()
+            .upcoming(&[], &[], &[])
+            .unwrap()
+            .is_empty());
         let kept = test_only_state()
             .keep_only_allowed(
                 &["real".to_string(), "t1".to_string(), "w".to_string()],
                 &[],
+                &[],
             )
             .unwrap();
         assert_eq!(kept, vec!["t1".to_string()]);
+    }
+
+    #[test]
+    fn work_calendar_opt_in_toggles_selection_and_active_event_matching() {
+        let now = 1_800_000_000;
+        let state = CalendarState::with_policy(
+            Box::new(FakeCalendar::new(
+                vec![
+                    make_calendar("t1", "[Test] Team", "Local", "Local"),
+                    make_calendar("w1", "[Test] Work Exchange", "user@corp.test", "Exchange"),
+                    make_calendar("real_work", "Work", "user@corp.test", "Exchange"),
+                ],
+                vec![
+                    ev(
+                        "w1",
+                        "Client Architecture Sync",
+                        now + 180,
+                        now + 1980,
+                        &["Sam", "Alex"],
+                    ),
+                    ev(
+                        "real_work",
+                        "Real Secret Sync",
+                        now + 60,
+                        now + 1860,
+                        &["Boss"],
+                    ),
+                ],
+            )),
+            true,
+        );
+
+        // Work calendar is blocked by default; active_event returns None even if passed in selected.
+        let before_choices = state.choices(&[], &[]).unwrap();
+        assert_eq!(before_choices.len(), 2);
+        let work_row = before_choices.iter().find(|c| c.id == "w1").unwrap();
+        assert!(work_row.is_work);
+        assert!(!work_row.work_opt_in);
+        assert!(work_row.blocked.is_some());
+        assert!(state
+            .active_event(&["w1".to_string()], &[], &[], now)
+            .unwrap()
+            .is_none());
+
+        // Opting in a real (non-test) work calendar in test_only mode is ignored.
+        let (sel_real, allowed_real, _) = state
+            .set_work_opt_in("real_work", true, &[], &[], &[])
+            .unwrap();
+        assert!(sel_real.is_empty());
+        assert!(allowed_real.is_empty());
+
+        // Opting in w1 enables reading and matching active event on this Mac.
+        let (sel, allowed, after_choices) =
+            state.set_work_opt_in("w1", true, &[], &[], &[]).unwrap();
+        assert_eq!(sel, vec!["w1".to_string()]);
+        assert_eq!(allowed, vec!["w1".to_string()]);
+        let work_row_after = after_choices.iter().find(|c| c.id == "w1").unwrap();
+        assert!(work_row_after.is_work);
+        assert!(work_row_after.work_opt_in);
+        assert!(work_row_after.blocked.is_none());
+
+        let matched = state
+            .active_event(&sel, &[], &allowed, now)
+            .unwrap()
+            .expect("should match event starting in 3 min");
+        assert_eq!(matched.title, "Client Architecture Sync");
+        assert_eq!(
+            matched.attendee_display_names,
+            vec!["Sam".to_string(), "Alex".to_string()]
+        );
+
+        // Turning opt-in off removes both allowed_work and selected, immediately blocking reads.
+        let (sel_off, allowed_off, choices_off) = state
+            .set_work_opt_in("w1", false, &[], &sel, &allowed)
+            .unwrap();
+        assert!(sel_off.is_empty());
+        assert!(allowed_off.is_empty());
+        assert!(choices_off
+            .iter()
+            .find(|c| c.id == "w1")
+            .unwrap()
+            .blocked
+            .is_some());
+        assert!(state
+            .active_event(&["w1".to_string()], &[], &allowed_off, now)
+            .unwrap()
+            .is_none());
     }
 
     #[test]

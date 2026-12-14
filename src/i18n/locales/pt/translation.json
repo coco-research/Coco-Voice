@@ -331,7 +331,8 @@
       "rescan": {
         "label": "Reescanear",
         "tooltip": "Reescaneia em busca de modelos adicionados à pasta de modelos ou ao cache do Hugging Face fora do Coco Voice"
-      }
+      },
+      "rescanning": "Reescaneando…"
     },
     "sound": {
       "title": "Som",
@@ -719,7 +720,9 @@
           "title": "ggml",
           "description": "Inferência de alto desempenho do modelo de reconhecimento automático de fala Whisper da OpenAI",
           "details": "O Coco Voice usa ggml para processamento rápido e local de fala para texto. Agradecemos ao incrível trabalho de Georgi Gerganov e colaboradores."
-        }
+        },
+        "ccByModelDetails": "Licenciado sob CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).",
+        "ccByModelDetails_changed": "Licenciado sob CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Alterado: convertido para {{format}} por {{converter}}."
       },
       "whatsNewUpdates": {
         "label": "Mostrar novidades",
@@ -756,6 +759,7 @@
       "title": "Agentes podem perguntar",
       "label": "Permitir que agentes locais façam perguntas por voz",
       "description": "Quando ativado, agentes locais neste Mac podem mostrar uma pergunta curta na pílula para você responder por voz.",
+      "descriptionWithMeetings": "Quando ativado, agentes locais neste Mac podem mostrar uma pergunta curta na pílula para você responder por voz. Para que também possam ler suas reuniões, ative Reuniões → Acesso do agente.",
       "offByDefault": "Desativado por padrão · Fica neste Mac",
       "connectLabel": "Comando stdio local para o seu agente",
       "copyCommand": "Copiar"
@@ -869,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Resposta enviada para {{agent}}",
+      "answerSentTo": "Resposta enviada",
       "manyMoreWaiting": "Mais {{count}} perguntas aguardando",
       "meetingWaitingBadge": "? {{count}} aguardando",
       "oneMoreWaiting": "Mais 1 pergunta aguardando",
-      "promptLine": "{{agent}} pergunta: \"{{question}}\" · segure {{key}} para responder"
+      "promptLine": "{{agent}} diz estar perguntando: \"{{question}}\" · segure {{key}} para responder"
     },
     "meetingPill": {
       "recordingTime": "Gravando {{time}}",
@@ -899,6 +903,8 @@
       "appleOff": "Não melhorado: Apple AI desativada",
       "tooLong": "Longo demais, colado como está",
       "stoppedEarly": "Colado como está",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Modelo não carregou, colado como está",
       "fallbackNeedsYou": "Não melhorado",
       "fallbackThisTake": "Colado como está"
@@ -912,6 +918,8 @@
       "appleOff": "O pós-processamento está desativado: o Apple Intelligence não está disponível neste Mac.",
       "tooLong": "O pós-processamento não foi executado desta vez: o texto era longo demais para o modelo no dispositivo.",
       "stoppedEarly": "O pós-processamento não foi executado desta vez: o modelo no dispositivo parou cedo demais.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "O pós-processamento não foi executado desta vez: o modelo no dispositivo não carregou."
     },
     "announce": "{{sentence}} Colado como está.",
@@ -932,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -959,6 +968,7 @@
       "teamsInCall": "Teams is in a call.",
       "teamsOpen": "Teams is open.",
       "meet": "O Google Meet está em uma chamada.",
+      "meetOpen": "O Google Meet pode estar aberto.",
       "notRecording": "Not recording",
       "neverOnItsOwn": "Coco Voice never records on its own.",
       "start": "Start notes",
@@ -1005,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} min",
+      "dateAndUnderOneMin": "{{date}} · < 1 min",
       "notesReady": "Notas prontas",
       "transcriptOnly": "Só transcrição",
       "exportMarkdown": "Export Markdown",
@@ -1090,6 +1101,7 @@
       "notesSoFarPending": "As notas aparecem após alguns minutos.",
       "nothingLeftOut": "Nada foi deixado de fora.",
       "nothingWasSaid": "Nada foi dito, portanto não há notas.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "O Coco Voice foi fechado enquanto criava as notas.",
       "reasonNoModel": "Nenhum modelo de revisão baixado. Baixe um em Modelos.",
       "reasonUnavailable": "As notas ainda não estão disponíveis neste sistema.",
@@ -1186,7 +1198,9 @@
       "trashEmpty": "A lixeira está vazia.",
       "selectedTag": "(selecionado)",
       "selectedCount": "{{count}} selecionados",
-      "importIntoFolderLabel": "Importar para a pasta"
+      "importIntoFolderLabel": "Importar para a pasta",
+      "deletePartFailed": "Não foi possível excluir esta parte.",
+      "restoreFailed": "Não foi possível restaurar a reunião."
     },
     "ask": {
       "singleHeading": "Ask this meeting",
@@ -1212,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "Permita que um agente de IA neste Mac (Claude Code, Cursor, Codex) leia suas reuniões enquanto você trabalha. Desativado até você ativar. Quando isso está ativado, os agentes de IA conectados podem ler as transcrições e notas das suas reuniões. Seu agente pode enviá-las ao próprio serviço na nuvem, sob os termos desse serviço. O Coco Voice em si não envia nada. Há um botão separado para permitir que agentes façam perguntas por voz em Configurações → Mais configurações.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1224,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "Para compartilhar apenas a reunião em andamento, desative “{{past}}” e “{{todos}}”.",
+      "disabledSwitchesHint": "Quando o Acesso do agente está desativado, estas chaves ficam esmaecidas e não podem ser alteradas.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Copiado",
@@ -1238,7 +1253,15 @@
       "saveError": "Não foi possível salvar. Tente novamente.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Hoje {{time}}",
-      "whenYesterday": "Ontem {{time}}"
+      "whenYesterday": "Ontem {{time}}",
+      "todosLabel": "Decisões e tarefas",
+      "todosDescription": "Decisões e tarefas das suas reuniões, sem a transcrição",
+      "readAskUser": "{{agent}} fez uma pergunta a você · {{when}}",
+      "readAskMeetings": "{{agent}} pesquisou \"{{query}}\" nas suas reuniões · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} pesquisou nas suas reuniões · {{when}}",
+      "readTodos": "{{agent}} leu suas tarefas · {{when}}",
+      "readActions": "{{agent}} leu suas decisões e tarefas · {{when}}",
+      "activeBeforeCaptureNotice": "O acesso do agente está ativado: seu agente de IA pode ler esta reunião enquanto ela é transcrita."
     },
     "upcoming": {
       "title": "Coming up",
@@ -1269,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "{{count}} escolhidos.",
-      "blockedWorkMarked": "Você marcou como trabalho: nunca lido"
+      "blockedWorkMarked": "Você marcou como trabalho: nunca lido",
+      "useWorkCalendarForNames": "Usar este calendário de trabalho para nomes de reuniões",
+      "workOptInOnNote": "{{account}} · A leitura permanece neste Mac",
+      "workOptInOffNote": "{{account}} · Bloqueado por padrão até ser ativado"
     },
     "files": {
       "chooseFolder": "Escolher pasta",
@@ -1281,7 +1307,8 @@
       "sameAsDefault": "Igual ao padrão",
       "thisMeetingHelp": "Aplica-se apenas à gravação atual e é limpo quando ela parar.",
       "thisMeetingSelectLabel": "Esta reunião",
-      "changeAria": "Alterar idioma da reunião"
+      "changeAria": "Alterar idioma da reunião",
+      "heading": "Idioma da reunião"
     },
     "title": {
       "editHint": "Clique para renomear",
@@ -1290,6 +1317,7 @@
     },
     "todos": {
       "empty": "Nenhuma tarefa nos últimos 14 dias.",
+      "loadFailed": "Não foi possível carregar as tarefas.",
       "youSaidIn": "Você disse isso em {{title}}, {{date}}",
       "youSaidInNoDate": "Você disse isso em {{title}}"
     },
@@ -1495,7 +1523,21 @@
       "trayPasteLastTitle": "Barra de menus · Colar última gravação",
       "wherePillShowsGeneralDesc": "Escolha a parte superior ou inferior da tela ativa.",
       "yourShortcut": "seu atalho",
-      "appearance": "Aparência"
+      "appearance": "Aparência",
+      "keptOnMac": "Mantido neste Mac",
+      "off": "Desativado",
+      "listeningPreview": "Ouvindo",
+      "calendars": "Calendários",
+      "openButton": "Abrir",
+      "microphone": "Microfone",
+      "language": "Idioma",
+      "howWordsTyped": "Como as palavras são digitadas",
+      "keepClipboard": "Manter palavras na área de transferência",
+      "clipboardOnFailOnly": "Apenas se colar falhar",
+      "calendarsSelected": "{{count}} selecionados",
+      "appHeading": "Aplicativo",
+      "sounds": "Sons",
+      "contactsGithubAtLaunch": "Contata github.com ao iniciar"
     },
     "words": {
       "addABlockButton": "Add a block",

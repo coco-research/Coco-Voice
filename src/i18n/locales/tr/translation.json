@@ -286,7 +286,8 @@
       "rescan": {
         "label": "Yeniden tara",
         "tooltip": "Coco Voice dışında modeller klasörüne veya Hugging Face önbelleğine eklenen modelleri yeniden tara"
-      }
+      },
+      "rescanning": "Yeniden taranıyor…"
     },
     "general": {
       "title": "Genel",
@@ -719,7 +720,9 @@
           "title": "ggml",
           "description": "OpenAI'nin Whisper otomatik konuşma tanıma modelinin yüksek performanslı çıkarımı",
           "details": "Coco Voice, hızlı ve yerel konuşmadan metne dönüştürme için ggml kullanır. Georgi Gerganov ve katkıda bulunanların harika çalışmaları için teşekkür ederiz."
-        }
+        },
+        "ccByModelDetails": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) kapsamında lisanslanmıştır.",
+        "ccByModelDetails_changed": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) kapsamında lisanslanmıştır. Değiştirildi: {{converter}} tarafından {{format}} biçimine dönüştürüldü."
       },
       "whatsNewUpdates": {
         "label": "Yenilikleri Göster",
@@ -756,6 +759,7 @@
       "title": "Aracılar size sorabilir",
       "label": "Yerel aracıların size sesle soru sormasına izin ver",
       "description": "Etkinleştirildiğinde bu Mac'teki yerel aracılar sesle yanıtlamanız için kısa bir soru gösterebilir.",
+      "descriptionWithMeetings": "Etkinleştirildiğinde bu Mac'teki yerel aracılar sesle yanıtlamanız için kısa bir soru gösterebilir. Toplantılarınızı da okuyabilmeleri için Toplantılar → Aracı erişimi seçeneğini açın.",
       "offByDefault": "Varsayılan kapalı · Bu Mac'te kalır",
       "connectLabel": "Aracınız için yerel stdio komutu",
       "copyCommand": "Kopyala"
@@ -869,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Yanıt {{agent}} aracına gönderildi",
+      "answerSentTo": "Yanıt gönderildi",
       "manyMoreWaiting": "{{count}} soru daha bekliyor",
       "meetingWaitingBadge": "? {{count}} bekliyor",
       "oneMoreWaiting": "1 soru daha bekliyor",
-      "promptLine": "{{agent}} soruyor: \"{{question}}\" · yanıtlamak için {{key}} tuşunu basılı tutun"
+      "promptLine": "{{agent}} sorduğunu bildiriyor: \"{{question}}\" · yanıtlamak için {{key}} tuşunu basılı tutun"
     },
     "meetingPill": {
       "recordingTime": "Kaydediliyor {{time}}",
@@ -899,6 +903,8 @@
       "appleOff": "Düzenlenmedi: Apple AI kapalı",
       "tooLong": "Çok uzun, aynen yapıştırıldı",
       "stoppedEarly": "Aynen yapıştırıldı",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Model yüklenmedi, aynen yapıştırıldı",
       "fallbackNeedsYou": "Düzenlenmedi",
       "fallbackThisTake": "Aynen yapıştırıldı"
@@ -912,6 +918,8 @@
       "appleOff": "Son işlem kapalı: Apple Intelligence bu Mac'te kullanılamıyor.",
       "tooLong": "Son işlem bu kez çalışmadı: metin cihaz içi model için çok uzundu.",
       "stoppedEarly": "Son işlem bu kez çalışmadı: cihaz içi model erken durdu.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Son işlem bu kez çalışmadı: cihaz içi model yüklenmedi."
     },
     "announce": "{{sentence}} Aynen yapıştırıldı.",
@@ -932,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -959,6 +968,7 @@
       "teamsInCall": "Teams is in a call.",
       "teamsOpen": "Teams is open.",
       "meet": "Google Meet bir görüşmede.",
+      "meetOpen": "Google Meet açık olabilir.",
       "notRecording": "Not recording",
       "neverOnItsOwn": "Coco Voice never records on its own.",
       "start": "Start notes",
@@ -1005,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} dk",
+      "dateAndUnderOneMin": "{{date}} · < 1 dk",
       "notesReady": "Notlar hazır",
       "transcriptOnly": "Yalnızca döküm",
       "exportMarkdown": "Export Markdown",
@@ -1090,6 +1101,7 @@
       "notesSoFarPending": "Notlar birkaç dakika sonra görünür.",
       "nothingLeftOut": "Hiçbir şey atlanmadı.",
       "nothingWasSaid": "Hiçbir şey söylenmediği için not yok.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Notlar oluşturulurken Coco Voice kapandı.",
       "reasonNoModel": "İndirilmiş düzeltme modeli yok. Modeller bölümünden indirin.",
       "reasonUnavailable": "Notlar bu sistemde henüz kullanılamıyor.",
@@ -1186,7 +1198,9 @@
       "trashEmpty": "Çöp kutusu boş.",
       "selectedTag": "(seçili)",
       "selectedCount": "{{count}} seçildi",
-      "importIntoFolderLabel": "Klasöre aktar"
+      "importIntoFolderLabel": "Klasöre aktar",
+      "deletePartFailed": "Bu bölüm silinemedi.",
+      "restoreFailed": "Toplantı geri yüklenemedi."
     },
     "ask": {
       "singleHeading": "Ask this meeting",
@@ -1212,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "Bu Mac'teki bir yapay zekâ aracısının (Claude Code, Cursor, Codex) siz çalışırken toplantılarınızı okumasına izin verin. Siz açana kadar kapalıdır. Bu açıkken bağladığınız yapay zekâ aracıları toplantı dökümlerinizi ve notlarınızı okuyabilir. Aracınız bunları o hizmetin koşulları altında kendi bulut hizmetine gönderebilir. Coco Voice tek başına hiçbir şey göndermez. Aracıların size sesli soru sorabilmesi için Ayarlar → Diğer ayarlar bölümünde ayrı bir anahtar vardır.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1224,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "Yalnızca şu anda devam eden toplantıyı paylaşmak için “{{past}}” ve “{{todos}}” seçeneklerini kapatın.",
+      "disabledSwitchesHint": "Aracı erişimi kapalıyken bu anahtarlar soluk görünür ve değiştirilemez.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Kopyalandı",
@@ -1238,7 +1253,15 @@
       "saveError": "Kaydedilemedi. Tekrar deneyin.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Bugün {{time}}",
-      "whenYesterday": "Dün {{time}}"
+      "whenYesterday": "Dün {{time}}",
+      "todosLabel": "Kararlar ve yapılacaklar",
+      "todosDescription": "Toplantılarınızdaki kararlar ve yapılacaklar, konuşma dökümü olmadan",
+      "readAskUser": "{{agent}} size bir soru sordu · {{when}}",
+      "readAskMeetings": "{{agent}} toplantılarınızda \"{{query}}\" aramasını yaptı · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} toplantılarınızda arama yaptı · {{when}}",
+      "readTodos": "{{agent}} yapılacaklarınızı okudu · {{when}}",
+      "readActions": "{{agent}} kararlarınızı ve yapılacaklar listenizi okudu · {{when}}",
+      "activeBeforeCaptureNotice": "Aracı erişimi açık: yapay zekâ aracınız bu toplantıyı yazıya dökülürken okuyabilir."
     },
     "upcoming": {
       "title": "Coming up",
@@ -1269,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "{{count}} seçildi.",
-      "blockedWorkMarked": "İş olarak işaretlediniz: asla okunmaz"
+      "blockedWorkMarked": "İş olarak işaretlediniz: asla okunmaz",
+      "useWorkCalendarForNames": "Toplantı adları için bu iş takvimini kullan",
+      "workOptInOnNote": "{{account}} · Okuma bu Mac'te kalır",
+      "workOptInOffNote": "{{account}} · Açılana kadar varsayılan olarak engellenir"
     },
     "files": {
       "chooseFolder": "Klasör seç",
@@ -1281,7 +1307,8 @@
       "sameAsDefault": "Varsayılanla aynı",
       "thisMeetingHelp": "Yalnızca geçerli kayıt için geçerlidir ve kayıt durunca temizlenir.",
       "thisMeetingSelectLabel": "Bu toplantı",
-      "changeAria": "Toplantı dilini değiştir"
+      "changeAria": "Toplantı dilini değiştir",
+      "heading": "Toplantı dili"
     },
     "title": {
       "editHint": "Yeniden adlandırmak için tıklayın",
@@ -1290,6 +1317,7 @@
     },
     "todos": {
       "empty": "Son 14 günden yapılacak iş yok.",
+      "loadFailed": "Yapılacak işler yüklenemedi.",
       "youSaidIn": "Bunu {{title}}, {{date}} içinde söylediniz",
       "youSaidInNoDate": "Bunu {{title}} içinde söylediniz"
     },
@@ -1495,7 +1523,21 @@
       "trayPasteLastTitle": "Menü çubuğu · Son kaydı yapıştır",
       "wherePillShowsGeneralDesc": "Etkin ekranınızın üstünü veya altını seçin.",
       "yourShortcut": "kısayolunuz",
-      "appearance": "Görünüm"
+      "appearance": "Görünüm",
+      "keptOnMac": "Bu Mac’te saklanır",
+      "off": "Kapalı",
+      "listeningPreview": "Dinleniyor",
+      "calendars": "Takvimler",
+      "openButton": "Aç",
+      "microphone": "Mikrofon",
+      "language": "Dil",
+      "howWordsTyped": "Kelimeler nasıl yazılır",
+      "keepClipboard": "Kelimeleri panoda tut",
+      "clipboardOnFailOnly": "Yalnızca yapıştırma başarısız olursa",
+      "calendarsSelected": "{{count}} seçildi",
+      "appHeading": "Uygulama",
+      "sounds": "Sesler",
+      "contactsGithubAtLaunch": "Açılışta github.com ile iletişim kurar"
     },
     "words": {
       "addABlockButton": "Add a block",

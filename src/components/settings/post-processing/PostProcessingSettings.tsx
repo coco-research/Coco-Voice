@@ -11,12 +11,14 @@ import {
   type CleanupNote,
   type CleanupStrings,
 } from "@/lib/utils/cleanupStatus";
+import { formatDownloadFailure } from "@/lib/utils/downloadFailure";
 import { useModelStore } from "@/stores/modelStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 
 import { Alert } from "../../ui/Alert";
 import {
   Dropdown,
+  PageContainer,
   SettingContainer,
   SettingsGroup,
   Textarea,
@@ -88,6 +90,8 @@ const bannerAction = (
           : "download";
     case "tooLong":
     case "stoppedEarly":
+    case "timedOut":
+    case "busy":
     case "modelFailed":
       return null;
   }
@@ -102,21 +106,31 @@ const isDownloaded = async (modelId: string) => {
   }
 };
 
-const LocalLlmModelRow: React.FC<{ modelId: string }> = ({ modelId }) => {
+export const LocalLlmModelRow: React.FC<{ modelId: string }> = ({
+  modelId,
+}) => {
   const { t } = useTranslation();
-  const [info, setInfo] = useState<ModelInfo | null | undefined>(undefined);
+  const storeCleanupModel = useModelStore((s) =>
+    s.localCleanupModel?.id === modelId ? s.localCleanupModel : null,
+  );
+  const [fetchedInfo, setFetchedInfo] = useState<ModelInfo | null | undefined>(
+    undefined,
+  );
+  const info =
+    fetchedInfo !== undefined ? fetchedInfo : (storeCleanupModel ?? undefined);
   const progress = useModelStore((s) => s.downloadProgress[modelId]);
   const downloading = useModelStore((s) => modelId in s.downloadingModels);
   const verifying = useModelStore((s) => modelId in s.verifyingModels);
+  const failure = useModelStore((s) => s.downloadFailures[modelId]);
   const downloadModel = useModelStore((s) => s.downloadModel);
   const cancelDownload = useModelStore((s) => s.cancelDownload);
 
   const refresh = useCallback(async () => {
     try {
       const result = await commands.getModelInfo(modelId);
-      setInfo(result.status === "ok" ? result.data : null);
+      setFetchedInfo(result.status === "ok" ? result.data : null);
     } catch {
-      setInfo(null);
+      setFetchedInfo(null);
     }
   }, [modelId]);
 
@@ -154,6 +168,7 @@ const LocalLlmModelRow: React.FC<{ modelId: string }> = ({ modelId }) => {
 
   const busy = downloading || verifying || Boolean(info?.is_downloading);
   const ready = Boolean(info?.is_downloaded) && !busy;
+  const showFailure = Boolean(failure) && !busy && !ready;
   // Bounded for the status string. The bar clamp lives in ProgressBar.
   const percent = Math.max(
     0,
@@ -199,6 +214,22 @@ const LocalLlmModelRow: React.FC<{ modelId: string }> = ({ modelId }) => {
         {t("settings.postProcessing.api.localLlm.cancel")}
       </Button>
     );
+  } else if (showFailure) {
+    modelAction = (
+      <Button
+        type="button"
+        variant="primary"
+        size="sm"
+        data-testid="local-llm-retry-button"
+        onClick={() => {
+          void downloadModel(modelId).finally(() => {
+            void refresh();
+          });
+        }}
+      >
+        {t("v022.models.tryAgainButton", "Try again")}
+      </Button>
+    );
   } else if (info && !ready) {
     modelAction = (
       <Button
@@ -232,19 +263,32 @@ const LocalLlmModelRow: React.FC<{ modelId: string }> = ({ modelId }) => {
       title={t("settings.postProcessing.api.localLlm.title")}
       description={t("settings.postProcessing.api.localLlm.description")}
       descriptionMode="tooltip"
-      layout="horizontal"
+      layout={showFailure ? "stacked" : "horizontal"}
       grouped={true}
     >
-      <div className="flex items-center gap-2">
-        {progressBar}
-        <span className="text-sm text-text/70 whitespace-nowrap">
-          <span aria-live="polite">{livePhrase}</span>
-          {percentSuffix !== "" && (
-            <span aria-hidden="true">{percentSuffix}</span>
-          )}
-        </span>
-        {modelAction}
-      </div>
+      {showFailure && failure ? (
+        <div className="flex items-center justify-between gap-3">
+          <p
+            role="alert"
+            data-testid="local-llm-download-error"
+            className="text-xs text-red-600 dark:text-red-400"
+          >
+            {formatDownloadFailure(failure, t)}
+          </p>
+          <div className="shrink-0">{modelAction}</div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2">
+          {progressBar}
+          <span className="text-sm text-text/70 whitespace-nowrap">
+            <span aria-live="polite">{livePhrase}</span>
+            {percentSuffix !== "" && (
+              <span aria-hidden="true">{percentSuffix}</span>
+            )}
+          </span>
+          {modelAction}
+        </div>
+      )}
     </SettingContainer>
   );
 };
@@ -767,7 +811,7 @@ export const PostProcessingSettings: React.FC = () => {
     getSetting("iterative_correction_enabled") || false;
 
   return (
-    <div className="max-w-3xl w-full mx-auto space-y-6">
+    <PageContainer className="space-y-6">
       <CleanupBanner />
 
       <SettingsGroup title={t("sidebar.postProcessing")}>
@@ -804,7 +848,7 @@ export const PostProcessingSettings: React.FC = () => {
           <PostProcessingSettingsPrompts />
         </SettingsGroup>
       </div>
-    </div>
+    </PageContainer>
   );
 };
 
@@ -1073,7 +1117,7 @@ export const WordsAndCleanupV022: React.FC<{
   };
 
   return (
-    <div data-route-domain="voice" className="max-w-4xl w-full mx-auto">
+    <PageContainer data-route-domain="voice">
       {/* Scene 06 (p-words): Two-column Words and clean-up */}
       <div
         data-testid="words-and-cleanup-v022"
@@ -1539,6 +1583,6 @@ export const WordsAndCleanupV022: React.FC<{
           <PostProcessingSettings />
         </section>
       </div>
-    </div>
+    </PageContainer>
   );
 };

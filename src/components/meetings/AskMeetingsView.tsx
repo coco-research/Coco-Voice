@@ -4,6 +4,7 @@ import { Mic } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { commands, type MeetingTodoItem } from "../../bindings.meetings";
 import { formatNoteTime } from "./MeetingNotesPanel";
+import { PageContainer } from "../ui";
 
 const EYEBROW =
   "text-[11px] font-bold uppercase tracking-[0.06em] text-logo-primary";
@@ -53,6 +54,7 @@ export interface AskMeetingsSectionProps {
   scope: AskScope;
   turns: AskTurn[];
   answering?: boolean;
+  noModel?: boolean;
   voiceListening?: boolean;
   voiceError?: string | null;
   draftValue?: string;
@@ -90,6 +92,7 @@ export const AskMeetingsSection: React.FC<AskMeetingsSectionProps> = ({
   scope,
   turns,
   answering = false,
+  noModel = false,
   voiceListening = false,
   voiceError = null,
   draftValue,
@@ -139,7 +142,7 @@ export const AskMeetingsSection: React.FC<AskMeetingsSectionProps> = ({
   };
 
   return (
-    <div data-testid={testId} className="max-w-3xl w-full mx-auto space-y-3.5">
+    <PageContainer data-testid={testId} className="space-y-3.5">
       <p className={EYEBROW}>
         {singleMeetingMode && meetingTitle
           ? `${t("meetings.sidebar")}${MID_SEP}${singleHeadingText}`
@@ -149,7 +152,9 @@ export const AskMeetingsSection: React.FC<AskMeetingsSectionProps> = ({
         <h2 className="text-[22px] leading-[28px] font-semibold tracking-[-0.02em] text-text">
           {heading}
         </h2>
-        <p className="mt-0.5 text-[13px] text-mid-gray">{subtitle}</p>
+        <p className="mt-0.5 prose-measure text-[13px] text-mid-gray">
+          {subtitle}
+        </p>
       </div>
 
       {!singleMeetingMode &&
@@ -220,7 +225,7 @@ export const AskMeetingsSection: React.FC<AskMeetingsSectionProps> = ({
                   <p className="text-[11.5px] font-semibold text-logo-primary">
                     {t("meetings.ask.assistantSpeaker", "Coco Voice")}
                   </p>
-                  <p className="text-[13.5px] leading-[20px] text-text whitespace-pre-line">
+                  <p className="prose-measure text-[13.5px] leading-[20px] text-text whitespace-pre-line">
                     {turn.answer}
                   </p>
                   {validCitations.length > 0 ? (
@@ -344,10 +349,22 @@ export const AskMeetingsSection: React.FC<AskMeetingsSectionProps> = ({
         </p>
       ) : null}
 
-      <p className="text-[12px] text-mid-gray">
+      {noModel ? (
+        <p
+          data-testid="ask-no-model-notice"
+          className="text-[12px] text-mid-gray"
+        >
+          {t(
+            "meetings.notes.reasonNoModel",
+            "No clean-up model is downloaded. Get one in Models.",
+          )}
+        </p>
+      ) : null}
+
+      <p className="prose-measure text-[12px] text-mid-gray">
         {t("meetings.ask.citationRule")}
       </p>
-    </div>
+    </PageContainer>
   );
 };
 
@@ -458,6 +475,44 @@ export function createAskByVoiceController(deps: AskByVoiceControllerDeps) {
   };
 }
 
+export async function executeAskRequest(
+  question: string,
+  params: ReturnType<typeof buildAskMeetingsV2Params>,
+  opts: {
+    isSingle: boolean;
+    askFn: (
+      p: ReturnType<typeof buildAskMeetingsV2Params>,
+    ) => ReturnType<typeof commands.askMeetingsV2>;
+    setAnswering: (busy: boolean) => void;
+    setNoModel: (missing: boolean) => void;
+    onTurn: (turn: AskTurn) => void;
+  },
+): Promise<void> {
+  opts.setAnswering(true);
+  try {
+    const res = await opts.askFn(params);
+    if (res.status === "ok") {
+      opts.setNoModel(Boolean(res.data.no_model));
+      opts.onTurn({
+        id: `t-${Date.now()}`,
+        question,
+        answer: res.data.answer,
+        citations: res.data.citations.map((c) => ({
+          meetingId: c.meeting_id,
+          segmentId: c.segment_id,
+          meetingTitle: opts.isSingle ? undefined : c.meeting_title,
+          meetingDate: opts.isSingle ? undefined : c.date || undefined,
+          start_ms: c.at_ms,
+        })),
+      });
+    }
+  } catch {
+    // Keep existing turns unchanged on transport error.
+  } finally {
+    opts.setAnswering(false);
+  }
+}
+
 export const AskMeetingsView: React.FC<{
   meetingId?: number;
   initialMeetingTitle?: string;
@@ -470,6 +525,7 @@ export const AskMeetingsView: React.FC<{
   );
   const [turns, setTurns] = useState<AskTurn[]>([]);
   const [answering, setAnswering] = useState(false);
+  const [noModel, setNoModel] = useState(false);
   const [listening, setListening] = useState(false);
   const [voiceErrorKey, setVoiceErrorKey] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -519,7 +575,6 @@ export const AskMeetingsView: React.FC<{
         setDraft("");
         draftRef.current = "";
       }
-      setAnswering(true);
       const params = buildAskMeetingsV2Params(trimmed, {
         isSingle,
         scope,
@@ -528,29 +583,13 @@ export const AskMeetingsView: React.FC<{
         pickedMeetingIds,
         recentTurns: turnsRef.current,
       });
-      void commands
-        .askMeetingsV2(params)
-        .then((res) => {
-          setAnswering(false);
-          if (res.status === "ok") {
-            const nextTurn: AskTurn = {
-              id: `t-${Date.now()}`,
-              question: trimmed,
-              answer: res.data.answer,
-              citations: res.data.citations.map((c) => ({
-                meetingId: c.meeting_id,
-                segmentId: c.segment_id,
-                meetingTitle: isSingle ? undefined : c.meeting_title,
-                meetingDate: isSingle ? undefined : c.date || undefined,
-                start_ms: c.at_ms,
-              })),
-            };
-            setTurns((prev) => [...prev, nextTurn]);
-          }
-        })
-        .catch(() => {
-          setAnswering(false);
-        });
+      void executeAskRequest(trimmed, params, {
+        isSingle,
+        askFn: (p) => commands.askMeetingsV2(p),
+        setAnswering,
+        setNoModel,
+        onTurn: (nextTurn) => setTurns((prev) => [...prev, nextTurn]),
+      });
     },
     [isSingle, meetingId, scope, selectedFolder, pickedMeetingIds],
   );
@@ -613,6 +652,7 @@ export const AskMeetingsView: React.FC<{
       scope={scope}
       turns={turns}
       answering={answering}
+      noModel={noModel}
       voiceListening={listening}
       voiceError={voiceErrorKey ? t(voiceErrorKey) : null}
       draftValue={draft}
@@ -670,28 +710,59 @@ export function formatTodoSourceLine(
     : `${item.meeting_title}, ${item.meeting_date}`;
 }
 
+export type MeetingTodosLoadResult = {
+  items: MeetingTodoItem[];
+  loadFailed: boolean;
+};
+
+export async function loadMeetingTodos(
+  listTodos: () => Promise<
+    | { status: "ok"; data: MeetingTodoItem[] }
+    | { status: "error"; error: string }
+  > = () => commands.listMeetingTodos(),
+): Promise<MeetingTodosLoadResult> {
+  try {
+    const res = await listTodos();
+    if (res.status === "ok") {
+      return { items: res.data, loadFailed: false };
+    }
+    return { items: [], loadFailed: true };
+  } catch {
+    return { items: [], loadFailed: true };
+  }
+}
+
 export const MeetingTodosPanel: React.FC<{
   items?: MeetingTodoItem[];
+  loadFailed?: boolean;
   onComplete?: (id: string) => void;
   onOpenMoment?: (item: MeetingTodoItem) => void;
-}> = ({ items: propItems, onComplete, onOpenMoment }) => {
+}> = ({
+  items: propItems,
+  loadFailed: propLoadFailed,
+  onComplete,
+  onOpenMoment,
+}) => {
   const { t } = useTranslation();
   const [localItems, setLocalItems] = useState<MeetingTodoItem[]>([]);
+  const [localLoadFailed, setLocalLoadFailed] = useState(false);
 
   useEffect(() => {
-    if (propItems) return;
+    if (propItems || propLoadFailed !== undefined) return;
     let cancelled = false;
-    void commands.listMeetingTodos().then((res) => {
-      if (!cancelled && res.status === "ok") {
-        setLocalItems(res.data);
+    void loadMeetingTodos().then((result) => {
+      if (!cancelled) {
+        setLocalItems(result.items);
+        setLocalLoadFailed(result.loadFailed);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [propItems]);
+  }, [propItems, propLoadFailed]);
 
   const items = propItems ?? localItems;
+  const loadFailed = propLoadFailed ?? localLoadFailed;
   const markDone = (id: string) => {
     if (onComplete) {
       onComplete(id);
@@ -702,21 +773,30 @@ export const MeetingTodosPanel: React.FC<{
   };
 
   return (
-    <section
+    <PageContainer
+      as="section"
       data-testid="meetings-todos-panel"
-      className="max-w-3xl w-full mx-auto space-y-3"
+      className="space-y-3"
     >
       <div>
         <p className={EYEBROW}>{t("meetings.sidebar")}</p>
         <h3 className="mt-1 text-[20px] font-semibold tracking-[-0.02em] text-text">
           {t("meetings.ask.todosTab")}
         </h3>
-        <p className="mt-0.5 text-[12.5px] text-mid-gray">
+        <p className="mt-0.5 prose-measure text-[12.5px] text-mid-gray">
           {t("meetings.agent.todosSubtitle")}
         </p>
       </div>
 
-      {items.length > 0 ? (
+      {loadFailed ? (
+        <p
+          role="alert"
+          data-testid="meetings-todos-error"
+          className="text-[12px] text-red-600"
+        >
+          {t("meetings.todos.loadFailed", "Could not load to-dos.")}
+        </p>
+      ) : items.length > 0 ? (
         <ul className="divide-y divide-mid-gray/20 rounded-[14px] border border-mid-gray/25 bg-background px-4">
           {items.map((item, idx) => {
             const prevMeetingId = idx > 0 ? items[idx - 1].meeting_id : null;
@@ -761,9 +841,9 @@ export const MeetingTodosPanel: React.FC<{
         </p>
       )}
 
-      <p className="text-[12px] text-mid-gray">
+      <p className="prose-measure text-[12px] text-mid-gray">
         {t("meetings.agent.todosFooter")}
       </p>
-    </section>
+    </PageContainer>
   );
 };

@@ -874,7 +874,7 @@ dependencies = [
 
 [[package]]
 name = "coco-voice"
-version = "0.20.0"
+version = "0.27.0"
 dependencies = [
  "anyhow",
  "block2",
@@ -911,6 +911,7 @@ dependencies = [
  "rusqlite",
  "rusqlite_migration",
  "rustfft",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2",
