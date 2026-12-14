@@ -144,6 +144,12 @@ pub fn clamp_restored_state(
         width = width.min(mw).max(MIN_WIDTH);
         height = height.min(mh).max(MIN_HEIGHT);
     }
+    let (x, y) = match (x, y) {
+        (Some(sx), Some(sy)) if rect_visible_on_monitors(sx, sy, width, height, monitors) => {
+            (Some(sx), Some(sy))
+        }
+        _ => (None, None),
+    };
     MainWindowState {
         width,
         height,
@@ -370,6 +376,24 @@ mod tests {
         assert_eq!(
             clamp_restored_state(saved, &[], None),
             mk(2560.0, 1440.0, None, None, true)
+        );
+    }
+
+    #[test]
+    fn shrinking_oversized_negative_origin_discards_offscreen_position() {
+        let small = (0.0, 0.0, 1280.0, 720.0);
+        // Saved rectangle overlaps before clamp (-1500 + 2560 = 1060 >= 80),
+        // but after clamping width to 1280 its right edge is -220 (offscreen).
+        let neg_x = mk(2560.0, 1440.0, Some(-1500), Some(100), false);
+        assert_eq!(
+            clamp_restored_state(neg_x, &[small], Some(small)),
+            mk(1280.0, 720.0, None, None, false)
+        );
+        // Same along the vertical axis (-800 + 1440 = 640 >= 40, after clamp -80).
+        let neg_y = mk(1200.0, 1440.0, Some(100), Some(-800), false);
+        assert_eq!(
+            clamp_restored_state(neg_y, &[small], Some(small)),
+            mk(1200.0, 720.0, None, None, false)
         );
     }
 
