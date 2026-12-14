@@ -2,6 +2,12 @@
 
 Thank you for your interest in contributing to Coco Voice! This guide will help you get started with contributing to this open source speech-to-text application.
 
+## ⚠️ Feature Freeze
+
+**Coco Voice is currently undergoing a feature freeze.** If you are submitting a PR which is a new feature that the community has not asked for, it will be rejected. If the community has asked for it, or you have explicitly gathered support, it may still be considered.
+
+**Bug fixes are the top priority.** There are 60+ issues to fix. Please focus your contributions on fixing bugs and improving stability.
+
 ## 📖 Philosophy
 
 Coco Voice aims to be the most forkable speech-to-text app. The goal is to create both a useful tool and a foundation for others to build upon—a well-patterned, simple codebase that serves the community. We prioritize:
@@ -109,17 +115,21 @@ Use the [Bug Report template](.github/ISSUE_TEMPLATE/bug_report.md) when creatin
 
 ## 💡 Suggesting Features
 
-We track feature ideas and requests in [GitHub Issues](https://github.com/coco-research/Coco-Voice/issues).
+We use GitHub Discussions for feature requests rather than issues. This keeps issues focused on bugs and actionable tasks while allowing more open-ended conversations about features.
 
 ### Before Suggesting a Feature
 
-1. **Search existing issues** at [github.com/coco-research/Coco-Voice/issues](https://github.com/coco-research/Coco-Voice/issues) to see if someone has already proposed the same idea
+1. **Search existing discussions** at [github.com/coco-research/Coco-Voice/discussions](https://github.com/coco-research/Coco-Voice/discussions)
+2. **Check common feature requests**:
+   - [Post-processing / Editing Transcripts](https://github.com/coco-research/Coco-Voice/discussions/168)
+   - [Keyboard Shortcuts / Hotkeys](https://github.com/coco-research/Coco-Voice/discussions/211)
 
 ### Submitting a Feature Request
 
-1. Go to [GitHub Issues](https://github.com/coco-research/Coco-Voice/issues)
-2. Click "New issue"
-3. Describe your feature idea including:
+1. Go to [Discussions](https://github.com/coco-research/Coco-Voice/discussions)
+2. Click "New discussion"
+3. Choose the appropriate category (Ideas, Feature Requests, etc.)
+4. Describe your feature idea including:
    - The problem you're trying to solve
    - Your proposed solution
    - Any alternatives you've considered
