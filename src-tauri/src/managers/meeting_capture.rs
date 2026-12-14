@@ -899,9 +899,16 @@ fn watch_loop(mic: MeetingMic) {
             }
         } else if last_probe.elapsed() >= poll_interval {
             last_probe = Instant::now();
-            let gen = mic.stream_gen.load(Ordering::SeqCst);
-            let active_mic = mic.mic_name();
-            let active_rate = *mic.sample_rate.lock().unwrap_or_else(|e| e.into_inner());
+            // start_stream publishes the generation before opening the device and the
+            // name and rate afterwards. Snapshot all three under the same gate.
+            let (gen, active_mic, active_rate) = {
+                let _gate = lock_mic_gate();
+                (
+                    mic.stream_gen.load(Ordering::SeqCst),
+                    mic.mic_name(),
+                    *mic.sample_rate.lock().unwrap_or_else(|e| e.into_inner()),
+                )
+            };
             match mic
                 .ops
                 .probe_device(mic.device_name.as_deref(), active_mic.as_deref())
@@ -1303,6 +1310,7 @@ mod tests {
         fail_reopens: AtomicBool,
         state: Mutex<(u32, DeviceProbe, Vec<u32>)>,
         probe_tx: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+        probe_release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
         hooks: Mutex<(Option<MicFrameHook>, Option<MicErrorHook>)>,
         block_open: Mutex<Option<BlockGate>>,
     }
@@ -1318,6 +1326,7 @@ mod tests {
                 fail_reopens: AtomicBool::new(false),
                 state: Mutex::new((rate, probe, Vec::new())),
                 probe_tx: Mutex::new(None),
+                probe_release: Mutex::new(None),
                 hooks: Mutex::new((None, None)),
                 block_open: Mutex::new(None),
             })
@@ -1377,10 +1386,16 @@ mod tests {
         }
         fn probe_device(&self, _selected: Option<&str>, _active_mic: Option<&str>) -> DeviceProbe {
             let state = self.state.lock().unwrap();
+            let probe = state.1.clone();
+            let release = self.probe_release.lock().unwrap().take();
             if let Some(tx) = self.probe_tx.lock().unwrap().take() {
                 let _ = tx.send(());
             }
-            state.1.clone()
+            drop(state);
+            if let Some(rx) = release {
+                rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            }
+            probe
         }
     }
 
@@ -1562,14 +1577,18 @@ mod tests {
         let ops = FakeMicOps::new(48_000);
         let mic = test_mic(dir.path(), ops.clone(), 20, 25, 80);
         let (tx, rx) = std::sync::mpsc::channel();
-        let gate = lock_mic_gate();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
         {
             // Arm the signal with the result so an earlier probe cannot consume it.
             let mut state = ops.state.lock().unwrap();
             state.1 = probe;
             *ops.probe_tx.lock().unwrap() = Some(tx.clone());
+            *ops.probe_release.lock().unwrap() = Some(release_rx);
         }
         rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        // The watcher must take its snapshot before we hold the gate for the reopen.
+        let gate = lock_mic_gate();
+        release_tx.send(()).unwrap();
 
         // Replace stream 1 while the watcher still needs the gate to close it.
         mic.close_stream();
@@ -1601,6 +1620,42 @@ mod tests {
         assert_stale_probe_ignored(DeviceProbe::Present {
             sample_rate: Some(16_000),
         });
+    }
+
+    #[test]
+    fn probe_during_reopen_open_window_reads_the_new_streams_rate() {
+        let dir = tempfile::tempdir().unwrap();
+        let ops = FakeMicOps::new(48_000);
+        let mic = Arc::new(test_mic(dir.path(), ops.clone(), 20, 25, 80));
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        *ops.block_open.lock().unwrap() = Some((entered_tx, release_rx));
+
+        let reopening = Arc::clone(&mic);
+        let reopener = std::thread::spawn(move || reopening.reopen().unwrap());
+        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(ops.closes.load(Ordering::SeqCst), 1);
+        ops.set_rate(16_000);
+        // Hold the open between the generation bump and rate publication for five polls.
+        std::thread::sleep(Duration::from_millis(100));
+        release_tx.send(()).unwrap();
+        reopener.join().unwrap();
+
+        // The second signal means the watcher handled the first probe's result.
+        let (tx, rx) = std::sync::mpsc::channel();
+        for _ in 0..2 {
+            *ops.probe_tx.lock().unwrap() = Some(tx.clone());
+            rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        }
+        assert_eq!(ops.closes.load(Ordering::SeqCst), 1);
+        assert_eq!(ops.opens.load(Ordering::SeqCst), 2);
+        assert_eq!(ops.state.lock().unwrap().2.as_slice(), [48_000, 16_000]);
+        assert!(!mic.is_paused() && mic.error().is_none() && mic.gaps().is_empty());
+        let before = read_back(&mic).len();
+        let frames = tone(0.1);
+        ops.emit_frames(&frames);
+        assert_eq!(read_back(&mic).len(), before + frames.len());
+        mic.stop();
     }
 
     #[test]
