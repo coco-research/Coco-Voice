@@ -104,10 +104,15 @@ pub struct MeetingTodo {
     pub text: String,
     pub status: TodoStatus,
     pub origin: TodoMoment,
+    #[serde(default)]
+    pub said_by_me: bool,
     pub completed_meeting_id: Option<i64>,
     pub completed_segment_id: Option<i64>,
     pub completed_start_ms: Option<i64>,
 }
+
+/// Default lookback window for "Your to-dos" (14 days, AC-X37).
+pub const TODOS_LOOKBACK_DAYS: i64 = 14;
 
 pub fn format_timestamp_ms(ms: i64) -> String {
     let total_secs = (ms.max(0)) / 1000;
@@ -141,7 +146,10 @@ pub fn extract_commitments(text: &str) -> Vec<(String, String)> {
         for lead in [
             "okay,", "okay ", "alright,", "alright ", "yes,", "yeah,", "sure,", "so ",
         ] {
-            if clause.len() > lead.len() && clause[..lead.len()].eq_ignore_ascii_case(lead) {
+            if clause.len() > lead.len()
+                && clause.is_char_boundary(lead.len())
+                && clause[..lead.len()].eq_ignore_ascii_case(lead)
+            {
                 clause = clause[lead.len()..].trim_start();
             }
         }
@@ -226,6 +234,7 @@ impl MeetingTodoStore {
     fn init(&self) -> Result<()> {
         let mut conn = Connection::open(&self.todos_db_path)?;
         conn.busy_timeout(Duration::from_secs(1))?;
+        conn.execute_batch("PRAGMA secure_delete = ON;")?;
         let migrations = Migrations::new(MIGRATIONS.to_vec());
         #[cfg(debug_assertions)]
         migrations
@@ -243,7 +252,18 @@ impl MeetingTodoStore {
     fn todos_conn(&self) -> Result<Connection> {
         let conn = Connection::open(&self.todos_db_path)?;
         conn.busy_timeout(Duration::from_secs(1))?;
+        conn.execute_batch("PRAGMA secure_delete = ON;")?;
         Ok(conn)
+    }
+
+    /// Securely zero freed pages and truncate the WAL on `todos.db`.
+    pub fn compact_secure(&self) -> Result<()> {
+        let conn = self.todos_conn()?;
+        conn.execute_batch("PRAGMA secure_delete = ON;")?;
+        crate::managers::meetings::wal_checkpoint_truncate(&conn)?;
+        conn.execute_batch("VACUUM;")?;
+        crate::managers::meetings::wal_checkpoint_truncate(&conn)?;
+        Ok(())
     }
 
     fn read_segments(&self) -> Result<Vec<SegRow>> {
@@ -263,12 +283,24 @@ impl MeetingTodoStore {
         {
             return Ok(Vec::new());
         }
-        let mut st = conn.prepare(
+        let has_trash: bool = conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'meeting_trash'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        let trash_filter = if has_trash {
+            " AND NOT EXISTS (SELECT 1 FROM meeting_trash t WHERE t.meeting_id = m.id)"
+        } else {
+            ""
+        };
+        let mut st = conn.prepare(&format!(
             "SELECT m.id, m.title, m.started_at, s.id, s.start_ms, s.end_ms, s.channel, s.text
              FROM meetings m JOIN meeting_segments s ON s.meeting_id = m.id
-             WHERE m.status != 'trashed'
-             ORDER BY m.started_at ASC, m.id ASC, s.start_ms ASC, s.id ASC",
-        )?;
+             WHERE m.status != 'trashed'{trash_filter}
+             ORDER BY m.started_at ASC, m.id ASC, s.start_ms ASC, s.id ASC"
+        ))?;
         let rows = st
             .query_map([], |r| {
                 Ok((
@@ -286,21 +318,111 @@ impl MeetingTodoStore {
         Ok(rows)
     }
 
+    fn read_me_action_notes(&self) -> Result<Vec<(String, String, SegRow)>> {
+        if !self.meetings_db_path.exists() {
+            return Ok(Vec::new());
+        }
+        let conn = Connection::open(&self.meetings_db_path)?;
+        conn.busy_timeout(Duration::from_secs(1))?;
+        let has_notes: bool = conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'meeting_notes'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        if !has_notes {
+            return Ok(Vec::new());
+        }
+        let has_trash: bool = conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'meeting_trash'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        let trash_filter = if has_trash {
+            " AND NOT EXISTS (SELECT 1 FROM meeting_trash t WHERE t.meeting_id = m.id)"
+        } else {
+            ""
+        };
+        let mut st = conn.prepare(&format!(
+            "SELECT m.id, m.title, m.started_at, n.text, n.citations
+             FROM meetings m JOIN meeting_notes n ON n.meeting_id = m.id
+             WHERE m.status != 'trashed'{trash_filter}
+               AND LOWER(n.kind) IN ('action', 'actions')
+               AND LOWER(COALESCE(n.owner, '')) IN ('me', 'mic')
+             ORDER BY m.started_at ASC, m.id ASC, n.position ASC"
+        ))?;
+        let rows: Vec<(i64, String, i64, String, String)> = st
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut out = Vec::new();
+        for (mid, title, started_at, text, raw_cites) in rows {
+            let clean = text.trim();
+            if clean.is_empty() {
+                continue;
+            }
+            let cids = serde_json::from_str::<Vec<i64>>(&raw_cites).unwrap_or_default();
+            let first_cid = cids.first().copied().unwrap_or(0);
+            let seg_info: Option<(i64, i64, i64, String, String)> = if first_cid > 0 {
+                conn.query_row(
+                    "SELECT id, start_ms, end_ms, channel, text FROM meeting_segments WHERE id = ?1 AND meeting_id = ?2",
+                    params![first_cid, mid],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .optional()?
+            } else {
+                None
+            };
+            let (seg_id, start_ms, end_ms, ch, seg_text) =
+                seg_info.unwrap_or((first_cid, 0, 0, "me".to_string(), clean.to_string()));
+            let tokens = content_tokens(clean);
+            if tokens.is_empty() {
+                continue;
+            }
+            let key = tokens.join(" ");
+            out.push((
+                key,
+                clean.to_string(),
+                (
+                    mid, title, started_at, seg_id, start_ms, end_ms, ch, seg_text,
+                ),
+            ));
+        }
+        Ok(out)
+    }
+
     pub fn sync(&self) -> Result<Vec<MeetingTodo>> {
         let segments = self.read_segments()?;
+        let action_notes = self.read_me_action_notes()?;
         let (mut earliest, mut completions) = (HashMap::new(), HashMap::new());
         let mut ordered_keys: Vec<String> = Vec::new();
+        let mut meetings_with_action_notes: HashSet<i64> = HashSet::new();
+
+        for (key, display, origin_seg) in action_notes {
+            meetings_with_action_notes.insert(origin_seg.0);
+            let k_copy = key.clone();
+            earliest.entry(key).or_insert_with(|| {
+                ordered_keys.push(k_copy);
+                (display, origin_seg)
+            });
+        }
 
         for seg in &segments {
             if !is_user_channel(&seg.6) {
                 continue;
             }
-            for (key, display) in extract_commitments(&seg.7) {
-                let k_copy = key.clone();
-                earliest.entry(key).or_insert_with(|| {
-                    ordered_keys.push(k_copy);
-                    (display, seg.clone())
-                });
+            if !meetings_with_action_notes.contains(&seg.0) {
+                for (key, display) in extract_commitments(&seg.7) {
+                    let k_copy = key.clone();
+                    earliest.entry(key).or_insert_with(|| {
+                        ordered_keys.push(k_copy);
+                        (display, seg.clone())
+                    });
+                }
             }
             for comp_set in extract_completion_token_sets(&seg.7) {
                 for key in &ordered_keys {
@@ -383,6 +505,7 @@ impl MeetingTodoStore {
                             end_ms: r.get(8)?,
                             timestamp: format_timestamp_ms(start_ms),
                         },
+                        said_by_me: true,
                         completed_meeting_id: r.get(9)?,
                         completed_segment_id: r.get(10)?,
                         completed_start_ms: r.get(11)?,
@@ -391,6 +514,19 @@ impl MeetingTodoStore {
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(out)
+    }
+
+    /// List open to-dos from the last 14 days (`AC-X37`).
+    pub fn list_last_14_days(&self, now_secs: i64) -> Result<Vec<MeetingTodo>> {
+        let cutoff = now_secs.saturating_sub(TODOS_LOOKBACK_DAYS * 86_400);
+        self.list(false, Some(cutoff))
+    }
+
+    /// Sync from `meetings.db` and return open to-dos from the last 14 days,
+    /// failing closed if the sync cannot finish.
+    pub fn sync_then_list_last_14_days(&self, now_secs: i64) -> Result<Vec<MeetingTodo>> {
+        self.sync()?;
+        self.list_last_14_days(now_secs)
     }
 
     pub fn set_status(&self, todo_id: i64, status: TodoStatus) -> Result<()> {
@@ -575,5 +711,126 @@ mod tests {
         let open_only: Vec<MeetingTodo> =
             serde_json::from_str(&run_todos_json(dir.path(), false).unwrap()).unwrap();
         assert_eq!(open_only.len(), 3);
+    }
+
+    #[test]
+    fn todo_store_connection_enables_secure_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingTodoStore::open(dir.path()).unwrap();
+        let conn = store.todos_conn().unwrap();
+        let sd: i64 = conn
+            .query_row("PRAGMA secure_delete;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sd, 1, "PRAGMA secure_delete must be enabled on todos.db");
+    }
+
+    #[test]
+    fn deleted_meeting_todos_are_gone_after_sync_or_defer() {
+        let dir = tempfile::tempdir().unwrap();
+        let m1 = seed(
+            dir.path(),
+            1_700_000_000,
+            "Product sync",
+            &[(10_000, 15_000, "me", "I'll send the rollout summary.")],
+        );
+        let store = MeetingTodoStore::open(dir.path()).unwrap();
+        assert_eq!(store.sync().unwrap().len(), 1);
+
+        let mc = Connection::open(dir.path().join("meetings/meetings.db")).unwrap();
+        mc.execute(
+            "DELETE FROM meeting_segments WHERE meeting_id = ?1",
+            params![m1],
+        )
+        .unwrap();
+        mc.execute("DELETE FROM meetings WHERE id = ?1", params![m1])
+            .unwrap();
+        drop(mc);
+
+        crate::meeting_ask_index::sync_or_defer(dir.path(), true, "delete_meeting");
+        let remaining = store.list(true, None).unwrap();
+        assert!(
+            remaining.is_empty(),
+            "deleted meeting to-dos must be removed from todos.db"
+        );
+        let wal = dir.path().join("meetings/todos.db-wal");
+        let wal_len = fs::metadata(&wal).map(|m| m.len()).unwrap_or(0);
+        assert_eq!(wal_len, 0, "todos.db-wal must truncate to 0 bytes");
+    }
+
+    #[test]
+    fn sync_then_list_last_14_days_errors_while_todos_db_is_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = 1_700_100_000;
+        let _m1 = seed(
+            dir.path(),
+            now - 3_600,
+            "Product sync",
+            &[(10_000, 15_000, "me", "I'll send the rollout summary.")],
+        );
+        let store = MeetingTodoStore::open(dir.path()).unwrap();
+        assert_eq!(store.sync_then_list_last_14_days(now).unwrap().len(), 1);
+
+        let locker = Connection::open(dir.path().join("meetings/todos.db")).unwrap();
+        locker.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+        let res = store.sync_then_list_last_14_days(now);
+        assert!(
+            res.is_err(),
+            "sync_then_list_last_14_days must return Err while todos.db write lock is held"
+        );
+
+        locker.execute_batch("COMMIT;").unwrap();
+    }
+
+    #[test]
+    fn deferred_todo_clean_finishes_on_retry() {
+        let _serial = crate::meeting_ask_index::tests::test_pending_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let m1 = seed(
+            dir.path(),
+            1_700_000_000,
+            "Product sync",
+            &[(10_000, 15_000, "me", "I'll send the rollout summary.")],
+        );
+        let store = MeetingTodoStore::open(dir.path()).unwrap();
+        assert_eq!(store.sync().unwrap().len(), 1);
+
+        let mc = Connection::open(dir.path().join("meetings/meetings.db")).unwrap();
+        mc.execute(
+            "DELETE FROM meeting_segments WHERE meeting_id = ?1",
+            params![m1],
+        )
+        .unwrap();
+        mc.execute("DELETE FROM meetings WHERE id = ?1", params![m1])
+            .unwrap();
+        drop(mc);
+
+        let locker = Connection::open(dir.path().join("meetings/todos.db")).unwrap();
+        locker.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+        crate::meeting_ask_index::sync_or_defer(dir.path(), true, "delete_meeting");
+        assert!(crate::meeting_ask_index::any_ask_clean_pending());
+        let rows_before: i64 = locker
+            .query_row("SELECT COUNT(*) FROM meeting_todos", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows_before, 1);
+
+        locker.execute_batch("COMMIT;").unwrap();
+        drop(locker);
+
+        assert!(crate::meeting_ask_index::run_pending_ask_clean(dir.path()).unwrap());
+        assert!(store.list(true, None).unwrap().is_empty());
+        assert!(!crate::meeting_ask_index::run_pending_ask_clean(dir.path()).unwrap());
+        assert!(!crate::meeting_ask_index::any_ask_clean_pending());
+    }
+
+    #[test]
+    fn extract_commitments_handles_multibyte_char_at_lead_boundary() {
+        // "Alright" (7 bytes) + "—" (3 bytes at 7..10) must not panic when
+        // checking 8-byte lead prefixes like "alright ".
+        let out = extract_commitments("Alright—I'll send the rollout summary by Friday.");
+        assert!(out.is_empty() || !out[0].0.is_empty());
     }
 }

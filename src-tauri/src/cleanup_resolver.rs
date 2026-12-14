@@ -69,6 +69,8 @@ pub enum CleanupStatusReason {
     ProviderNotFound,
     TooLong,
     StoppedEarly,
+    TimedOut,
+    Busy,
     ModelLoadFailed,
 }
 
@@ -113,6 +115,18 @@ impl CleanupStatus {
             reason,
             needs_action: false,
         }
+    }
+
+    pub fn timed_out() -> Self {
+        Self::this_take_only(CleanupStatusReason::TimedOut)
+    }
+
+    #[cfg_attr(
+        not(all(target_os = "macos", target_arch = "aarch64")),
+        allow(dead_code)
+    )]
+    pub fn busy() -> Self {
+        Self::this_take_only(CleanupStatusReason::Busy)
     }
 
     // The three below are only used for the macOS-only on-device model.
@@ -197,6 +211,13 @@ pub fn resolve_cleanup(
                     }
                     Err(local_reason) => {
                         log::info!("Cleanup: on-device fallback unavailable ({})", local_reason);
+                        if selected_provider_id == crate::settings::APPLE_INTELLIGENCE_PROVIDER_ID
+                            && local_reason == SkipReason::LocalModelNotDownloaded
+                        {
+                            return CleanupDecision::Skip {
+                                reason: local_reason,
+                            };
+                        }
                     }
                 }
             }

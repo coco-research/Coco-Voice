@@ -1,7 +1,7 @@
 use std::{
     io::Error,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc, Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -69,6 +69,63 @@ impl VadConfig {
 /// Callback invoked with each 16 kHz mono frame that passes the active capture
 /// policy while recording. Used to feed a live streaming transcription as audio arrives.
 pub type AudioFrameCallback = Arc<dyn Fn(&[f32]) + Send + Sync + 'static>;
+pub type SilentMicCallback = Arc<dyn Fn() + Send + Sync + 'static>;
+
+/// Lock-free, allocation-free bitmask flags reported from the cpal error callback (#220:
+/// no heap allocation, logging, or blocking locks on the audio thread when hooked).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum StreamErrorKind {
+    DeviceNotAvailable = 1 << 0,
+    BackendSpecific = 1 << 1,
+}
+
+impl StreamErrorKind {
+    pub fn from_cpal(err: &cpal::StreamError) -> Self {
+        match err {
+            cpal::StreamError::DeviceNotAvailable => Self::DeviceNotAvailable,
+            _ => Self::BackendSpecific,
+        }
+    }
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::DeviceNotAvailable => "microphone device no longer available",
+            Self::BackendSpecific => "microphone stream backend error",
+        }
+    }
+}
+
+pub type StreamErrorCallback = Arc<dyn Fn(StreamErrorKind) + Send + Sync + 'static>;
+pub const SILENT_START_WINDOW_SAMPLES: usize = 24_000;
+pub const SILENT_RMS_FLOOR: f32 = 1e-4;
+
+#[derive(Default, Debug)]
+pub struct SilentMicDetector {
+    samples_seen: usize,
+    heard_signal: bool,
+    warned: bool,
+}
+
+impl SilentMicDetector {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn feed(&mut self, pcm_16k: &[f32]) -> bool {
+        if self.heard_signal || self.warned || pcm_16k.is_empty() {
+            return false;
+        }
+        let rms = (pcm_16k.iter().map(|s| s * s).sum::<f32>() / pcm_16k.len() as f32).sqrt();
+        if rms >= SILENT_RMS_FLOOR {
+            self.heard_signal = true;
+            return false;
+        }
+        self.samples_seen += pcm_16k.len();
+        let trigger = self.samples_seen >= SILENT_START_WINDOW_SAMPLES;
+        self.warned |= trigger;
+        trigger
+    }
+}
 
 pub struct AudioRecorder {
     device: Option<Device>,
@@ -77,6 +134,9 @@ pub struct AudioRecorder {
     vad: Option<VadConfig>,
     level_cb: Option<Arc<dyn Fn(Vec<f32>) + Send + Sync + 'static>>,
     audio_cb: Option<AudioFrameCallback>,
+    silent_cb: Option<SilentMicCallback>,
+    stream_error_cb: Option<StreamErrorCallback>,
+    sample_rate: Option<u32>,
     /// Preferred stream config cached per device name. The two HAL property
     /// queries in `get_preferred_config` cost ~40-85ms per open (worse on
     /// USB/Bluetooth), which lands on the keypress->capture path in on-demand
@@ -95,6 +155,9 @@ impl AudioRecorder {
             vad: None,
             level_cb: None,
             audio_cb: None,
+            silent_cb: None,
+            stream_error_cb: None,
+            sample_rate: None,
             config_cache: Arc::new(Mutex::new(None)),
         })
     }
@@ -136,6 +199,31 @@ impl AudioRecorder {
         self
     }
 
+    pub fn with_silent_mic_callback<F>(mut self, cb: F) -> Self
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        self.silent_cb = Some(Arc::new(cb));
+        self
+    }
+
+    /// Attach an optional stream-error hook. When unset, cpal stream errors
+    /// only log (dictation/CLI behaviour). When set, the audio thread signals
+    /// via an atomic flag (no allocation or lock) and the consumer thread
+    /// dispatches `cb` off the audio thread.
+    pub fn with_stream_error_callback<F>(mut self, cb: F) -> Self
+    where
+        F: Fn(StreamErrorKind) + Send + Sync + 'static,
+    {
+        self.stream_error_cb = Some(Arc::new(cb));
+        self
+    }
+
+    /// Input sample rate (Hz) negotiated by the last `open()`, if open.
+    pub fn sample_rate(&self) -> Option<u32> {
+        self.sample_rate
+    }
+
     pub fn open(&mut self, device: Option<Device>) -> Result<(), Box<dyn std::error::Error>> {
         if self.worker_handle.is_some() {
             return Ok(()); // already open
@@ -143,7 +231,7 @@ impl AudioRecorder {
 
         let (sample_tx, sample_rx) = mpsc::channel::<AudioChunk>();
         let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
-        let (init_tx, init_rx) = mpsc::sync_channel::<Result<(), String>>(1);
+        let (init_tx, init_rx) = mpsc::sync_channel::<Result<u32, String>>(1);
 
         let host = crate::audio_toolkit::get_cpal_host();
         let device = match device {
@@ -159,11 +247,15 @@ impl AudioRecorder {
         let level_cb = self.level_cb.clone();
         // Move the optional real-time audio frame callback into the worker thread
         let audio_cb = self.audio_cb.clone();
+        let silent_cb = self.silent_cb.clone();
+        let stream_error_cb = self.stream_error_cb.clone();
         let config_cache = Arc::clone(&self.config_cache);
 
         let worker = std::thread::spawn(move || {
             let stop_flag = Arc::new(AtomicBool::new(false));
             let stop_flag_for_stream = stop_flag.clone();
+            let error_flag = stream_error_cb.as_ref().map(|_| Arc::new(AtomicU8::new(0)));
+            let error_flag_for_stream = error_flag.clone();
             let init_result = (|| -> Result<(cpal::Stream, u32), String> {
                 let config_started = Instant::now();
                 let device_name = thread_device.name().unwrap_or_default();
@@ -200,6 +292,7 @@ impl AudioRecorder {
                         sample_tx,
                         channels,
                         stop_flag_for_stream,
+                        error_flag_for_stream,
                     )
                     .map_err(|e| format!("Failed to build input stream: {e}"))?,
                     cpal::SampleFormat::I8 => AudioRecorder::build_stream::<i8>(
@@ -208,6 +301,7 @@ impl AudioRecorder {
                         sample_tx,
                         channels,
                         stop_flag_for_stream,
+                        error_flag_for_stream,
                     )
                     .map_err(|e| format!("Failed to build input stream: {e}"))?,
                     cpal::SampleFormat::I16 => AudioRecorder::build_stream::<i16>(
@@ -216,6 +310,7 @@ impl AudioRecorder {
                         sample_tx,
                         channels,
                         stop_flag_for_stream,
+                        error_flag_for_stream,
                     )
                     .map_err(|e| format!("Failed to build input stream: {e}"))?,
                     cpal::SampleFormat::I32 => AudioRecorder::build_stream::<i32>(
@@ -224,6 +319,7 @@ impl AudioRecorder {
                         sample_tx,
                         channels,
                         stop_flag_for_stream,
+                        error_flag_for_stream,
                     )
                     .map_err(|e| format!("Failed to build input stream: {e}"))?,
                     cpal::SampleFormat::F32 => AudioRecorder::build_stream::<f32>(
@@ -232,6 +328,7 @@ impl AudioRecorder {
                         sample_tx,
                         channels,
                         stop_flag_for_stream,
+                        error_flag_for_stream,
                     )
                     .map_err(|e| format!("Failed to build input stream: {e}"))?,
                     sample_format => {
@@ -263,7 +360,7 @@ impl AudioRecorder {
 
             match init_result {
                 Ok((stream, sample_rate)) => {
-                    let _ = init_tx.send(Ok(()));
+                    let _ = init_tx.send(Ok(sample_rate));
                     // Timestamp for the play()-returned -> first-samples gap the
                     // init handshake can't see (hardware dependent).
                     let stream_running_at = Instant::now();
@@ -275,6 +372,9 @@ impl AudioRecorder {
                         cmd_rx,
                         level_cb,
                         audio_cb,
+                        silent_cb,
+                        stream_error_cb,
+                        error_flag,
                         stop_flag,
                         stream_running_at,
                     );
@@ -292,10 +392,11 @@ impl AudioRecorder {
         });
 
         match init_rx.recv() {
-            Ok(Ok(())) => {
+            Ok(Ok(sample_rate)) => {
                 self.device = Some(device);
                 self.cmd_tx = Some(cmd_tx);
                 self.worker_handle = Some(worker);
+                self.sample_rate = Some(sample_rate);
                 Ok(())
             }
             Ok(Err(error_message)) => {
@@ -339,6 +440,7 @@ impl AudioRecorder {
             let _ = h.join();
         }
         self.device = None;
+        self.sample_rate = None;
         Ok(())
     }
 
@@ -348,6 +450,7 @@ impl AudioRecorder {
         sample_tx: mpsc::Sender<AudioChunk>,
         channels: usize,
         stop_flag: Arc<AtomicBool>,
+        error_flag: Option<Arc<AtomicU8>>,
     ) -> Result<cpal::Stream, cpal::BuildStreamError>
     where
         T: Sample + SizedSample + Send + 'static,
@@ -395,7 +498,7 @@ impl AudioRecorder {
         device.build_input_stream(
             &config.clone().into(),
             stream_cb,
-            |err| log::error!("Stream error: {}", err),
+            move |err| handle_cpal_stream_error(&err, error_flag.as_deref()),
             None,
         )
     }
@@ -470,6 +573,38 @@ pub fn is_no_input_device_error(error_message: &str) -> bool {
             && normalized.contains("coreaudio"))
 }
 
+fn handle_cpal_stream_error(err: &cpal::StreamError, error_flag: Option<&AtomicU8>) {
+    if let Some(flag) = error_flag {
+        // Runs on the cpal audio thread (#220): lock-free, allocation-free bitmask signal only.
+        // Do not format, allocate, lock, or log the raw cpal::StreamError here; the consumer logs it.
+        let bit = StreamErrorKind::from_cpal(err) as u8;
+        flag.fetch_or(bit, Ordering::Release);
+    } else {
+        log::error!("Stream error: {}", err);
+    }
+}
+
+fn drain_stream_error(flag: Option<&AtomicU8>, cb: Option<&StreamErrorCallback>) -> bool {
+    let Some(flag) = flag else {
+        return false;
+    };
+    let bits = flag.swap(0, Ordering::AcqRel);
+    if bits == 0 {
+        return false;
+    }
+    // Prefer DeviceNotAvailable when both bits fired before the consumer woke.
+    let kind = if bits & (StreamErrorKind::DeviceNotAvailable as u8) != 0 {
+        StreamErrorKind::DeviceNotAvailable
+    } else {
+        StreamErrorKind::BackendSpecific
+    };
+    log::error!("Stream error (bits={bits:#x}): {}", kind.reason());
+    if let Some(cb) = cb {
+        cb(kind);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::{is_microphone_access_denied, is_no_input_device_error};
@@ -511,6 +646,70 @@ mod tests {
         assert!(!is_no_input_device_error("permission denied"));
         assert!(!is_no_input_device_error("device not found"));
     }
+
+    #[test]
+    fn recorder_without_hook_behaves_as_today_and_hook_dispatches_off_thread() {
+        use super::*;
+        let spawn = |cb: Option<StreamErrorCallback>, flag: Option<Arc<AtomicU8>>| {
+            let (stx, srx) = mpsc::channel();
+            let (ctx, crx) = mpsc::channel();
+            let stop = Arc::new(AtomicBool::new(false));
+            let h = std::thread::spawn(move || {
+                run_consumer(
+                    16_000,
+                    None,
+                    srx,
+                    crx,
+                    None,
+                    None,
+                    None,
+                    cb,
+                    flag,
+                    stop,
+                    Instant::now(),
+                );
+            });
+            (stx, ctx, h)
+        };
+
+        let unhooked = AudioRecorder::new().expect("new recorder");
+        assert!(unhooked.stream_error_cb.is_none());
+        handle_cpal_stream_error(&cpal::StreamError::DeviceNotAvailable, None);
+        let (stx, ctx, w1) = spawn(None, None);
+        ctx.send(Cmd::Start(VadPolicy::Disabled, Instant::now()))
+            .unwrap();
+        stx.send(AudioChunk::Samples(vec![0.25_f32; 480])).unwrap();
+        let (rtx, rrx) = mpsc::channel();
+        ctx.send(Cmd::Stop(rtx)).unwrap();
+        stx.send(AudioChunk::EndOfStream).unwrap();
+        assert!(!rrx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("stop")
+            .is_empty());
+        ctx.send(Cmd::Shutdown).unwrap();
+        stx.send(AudioChunk::EndOfStream).unwrap();
+        w1.join().unwrap();
+
+        let seen = Arc::new(Mutex::new(Vec::<StreamErrorKind>::new()));
+        let seen_cb = Arc::clone(&seen);
+        let hooked = AudioRecorder::new()
+            .expect("new recorder")
+            .with_stream_error_callback(move |k| seen_cb.lock().unwrap().push(k));
+        let flag = Arc::new(AtomicU8::new(0));
+        let (stx2, ctx2, w2) = spawn(hooked.stream_error_cb.clone(), Some(Arc::clone(&flag)));
+        handle_cpal_stream_error(&cpal::StreamError::DeviceNotAvailable, Some(&flag));
+        let t0 = Instant::now();
+        while seen.lock().unwrap().is_empty() && t0.elapsed() < Duration::from_secs(1) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        ctx2.send(Cmd::Shutdown).unwrap();
+        drop(stx2);
+        w2.join().unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![StreamErrorKind::DeviceNotAvailable]
+        );
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -521,9 +720,13 @@ fn run_consumer(
     cmd_rx: mpsc::Receiver<Cmd>,
     level_cb: Option<Arc<dyn Fn(Vec<f32>) + Send + Sync + 'static>>,
     audio_cb: Option<AudioFrameCallback>,
+    silent_cb: Option<SilentMicCallback>,
+    stream_error_cb: Option<StreamErrorCallback>,
+    error_flag: Option<Arc<AtomicU8>>,
     stop_flag: Arc<AtomicBool>,
     stream_running_at: Instant,
 ) {
+    let mut silent_detector = SilentMicDetector::default();
     let mut frame_resampler = FrameResampler::new(
         in_sample_rate as usize,
         constants::WHISPER_SAMPLE_RATE as usize,
@@ -598,12 +801,28 @@ fn run_consumer(
     }
 
     // Runs until the stream closes and `recv` returns `Err`.
-    while let Ok(chunk) = sample_rx.recv() {
+    loop {
+        drain_stream_error(error_flag.as_deref(), stream_error_cb.as_ref());
+        let mut pending = if stream_error_cb.is_some() {
+            match sample_rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(chunk) => Some(chunk),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    drain_stream_error(error_flag.as_deref(), stream_error_cb.as_ref());
+                    break;
+                }
+            }
+        } else {
+            match sample_rx.recv() {
+                Ok(chunk) => Some(chunk),
+                Err(_) => break,
+            }
+        };
+        drain_stream_error(error_flag.as_deref(), stream_error_cb.as_ref());
         // Handle pending commands BEFORE the in-flight chunk so a Start
         // captures it. Commands used to be polled after processing, which
         // silently dropped one buffer period of audio (~10ms built-in, up to
         // ~100ms on Bluetooth) at every recording start.
-        let mut pending = Some(chunk);
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
                 Cmd::Start(policy, sent_at) => {
@@ -616,6 +835,7 @@ fn run_consumer(
                     vad_policy = policy;
                     processed_samples.clear();
                     recording = true;
+                    silent_detector.reset();
                     visualizer.reset();
                     frame_resampler.reset();
                     // Reconfigure the single VAD engine for this session's policy
@@ -723,6 +943,11 @@ fn run_consumer(
 
         // ---------- existing pipeline ------------------------------------ //
         frame_resampler.push(&raw, &mut |frame: &[f32]| {
+            if recording && silent_detector.feed(frame) {
+                if let Some(cb) = &silent_cb {
+                    cb();
+                }
+            }
             handle_frame(
                 frame,
                 recording,
