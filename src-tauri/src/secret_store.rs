@@ -106,10 +106,9 @@ pub(crate) fn mask_keys(store: &impl SecretStore, keys: &mut HashMap<String, Str
     }
 }
 
-/// Apply an explicit change and report whether the legacy map needs saving.
-pub(crate) fn update_key(
+/// Apply the credential-store half of an explicit save or delete.
+pub(crate) fn update_key_item(
     store: &impl SecretStore,
-    legacy: &mut HashMap<String, String>,
     provider: &str,
     value: &str,
 ) -> Result<bool, &'static str> {
@@ -122,6 +121,20 @@ pub(crate) fn update_key(
                 return Err("keychain_verify_failed");
             }
         }
+    }
+    Ok(true)
+}
+
+/// Exercise the old in-memory save contract in the secret-store fixtures.
+#[cfg(test)]
+pub(crate) fn update_key(
+    store: &impl SecretStore,
+    legacy: &mut HashMap<String, String>,
+    provider: &str,
+    value: &str,
+) -> Result<bool, &'static str> {
+    if !update_key_item(store, provider, value)? {
+        return Ok(false);
     }
     if let Some(plaintext) = legacy.get_mut(provider).filter(|value| !value.is_empty()) {
         plaintext.clear();
@@ -147,6 +160,7 @@ mod tests {
         values: RefCell<HashMap<String, String>>,
         fail_write: Cell<bool>,
         fail_verify: Cell<bool>,
+        read_back: Cell<Option<&'static str>>,
         writes: Cell<usize>,
     }
 
@@ -164,6 +178,9 @@ mod tests {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if self.fail_verify.get() && self.writes.get() > 0 {
                 return Err("keychain_read_failed");
+            }
+            if let Some(value) = self.read_back.get() {
+                return Ok(Some(value.to_string()));
             }
             Ok(self.values.borrow().get(provider).cloned())
         }
@@ -355,6 +372,20 @@ mod tests {
             assert!(legacy["other-fixture"] == OTHER);
             assert!(store.values.borrow().get(PROVIDER).map(String::as_str) == saved);
         }
+    }
+
+    #[test]
+    fn explicit_key_update_retains_legacy_when_readback_differs() {
+        let store = MemoryStore::default();
+        store.read_back.set(Some(OTHER));
+        let mut legacy = HashMap::from([(PROVIDER.into(), CANARY.into())]);
+
+        assert_eq!(
+            update_key(&store, &mut legacy, PROVIDER, "invented-replacement"),
+            Err("keychain_verify_failed")
+        );
+        assert_eq!(store.writes.get(), 1);
+        assert!(legacy[PROVIDER] == CANARY);
     }
 
     #[test]

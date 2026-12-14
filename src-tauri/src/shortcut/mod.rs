@@ -1781,7 +1781,9 @@ pub async fn fetch_post_process_models(
         ));
     }
 
-    crate::llm_client::fetch_models(provider, api_key).await
+    crate::llm_client::fetch_models(provider, api_key)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

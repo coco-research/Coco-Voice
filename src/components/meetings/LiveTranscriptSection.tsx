@@ -201,6 +201,7 @@ export interface LiveTranscriptSectionProps {
   onSearchChange?: (q: string) => void;
   deleteSpanLabel?: string;
   onDeleteSpan?: (seg: MeetingSegmentView) => void;
+  transcriptScrollClassName?: string;
 }
 
 export const LiveTranscriptSection: React.FC<LiveTranscriptSectionProps> = ({
@@ -229,6 +230,7 @@ export const LiveTranscriptSection: React.FC<LiveTranscriptSectionProps> = ({
   onSearchChange,
   deleteSpanLabel,
   onDeleteSpan,
+  transcriptScrollClassName = "max-h-72",
 }) => {
   const { t } = useTranslation();
   const listRef = useRef<HTMLDivElement>(null);
@@ -433,7 +435,7 @@ export const LiveTranscriptSection: React.FC<LiveTranscriptSectionProps> = ({
           role="log"
           aria-live="polite"
           onScroll={handleScroll}
-          className="max-h-72 overflow-y-auto rounded-[10px] border border-mid-gray/20 bg-mid-gray/[0.03]"
+          className={`${transcriptScrollClassName} overflow-y-auto rounded-[10px] border border-mid-gray/20 bg-mid-gray/[0.03]`}
         >
           <ol className="divide-y divide-mid-gray/15">
             {visibleSegments.map((seg) => {
