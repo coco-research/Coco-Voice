@@ -25,9 +25,16 @@ import {
   OlderNoteWhileRecordingBanner,
 } from "./MeetingHistoryExtras";
 import {
+  appendMeetingAudioWithConsent,
   requestMeetingNotesRetry,
   runOptimisticCommand,
 } from "./optimisticCommand";
+import {
+  MEETING_SPLIT_GRID_CLASS,
+  MEETING_SPLIT_NOTES_SCROLL_CLASS,
+  MEETING_SPLIT_STICKY_COLUMN_CLASS,
+  MEETING_SPLIT_TRANSCRIPT_SCROLL_CLASS,
+} from "./meetingSplitLayout";
 import { EditableMeetingTitle } from "./MeetingEntryPanels";
 import { MeetingNotesSection } from "./MeetingNotesPanel";
 import { AskMeetingsView } from "./AskMeetingsView";
@@ -425,7 +432,9 @@ export function MeetingsList({
       peekPendingMeetingCitationJump(),
     );
   const jumpSeqRef = useRef(0);
-  const selectedIdRef = useRef<number | null>(null);
+  const selectedIdRef = useRef<number | null>(
+    initialSelectedMeeting?.id ?? null,
+  );
   const notepadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingNotepadRef = useRef<{ meetingId: number; text: string } | null>(
     null,
@@ -959,8 +968,8 @@ export function MeetingsList({
             </div>
           </header>
         </div>
-        <div className="grid grid-cols-1 @[1080px]/page:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-5 items-start">
-          <div className="min-w-0 space-y-3 @[1080px]/page:max-h-[calc(100vh-220px)] @[1080px]/page:overflow-y-auto @[1080px]/page:pe-1">
+        <div className={MEETING_SPLIT_GRID_CLASS}>
+          <div className={`${MEETING_SPLIT_NOTES_SCROLL_CLASS} space-y-3`}>
             <MeetingNotesSection
               recording={false}
               snapshot={detailNotes}
@@ -982,15 +991,20 @@ export function MeetingsList({
               }}
               onJumpToSegment={jumpToTimestamp}
               onRetry={() => {
+                const meetingId = selectedMeeting.id;
+                setDetailErrorKey(null);
                 void requestMeetingNotesRetry(
-                  selectedMeeting.id,
-                  detailNotes?.meeting_id === selectedMeeting.id
-                    ? detailNotes
-                    : null,
+                  meetingId,
+                  detailNotes?.meeting_id === meetingId ? detailNotes : null,
                   detailNotepad,
                   setDetailNotes,
                   setFinishingIds,
                   meetingCommands.retryMeetingNotes,
+                  () => {
+                    if (selectedIdRef.current === meetingId) {
+                      setDetailErrorKey("meetings.notes.failed");
+                    }
+                  },
                 );
               }}
             />
@@ -1006,19 +1020,18 @@ export function MeetingsList({
             ) : null}
             <AddAudioControl
               onConfirmAppendAudio={() => {
-                void meetingCommands
-                  .requestAppendMeetingConsent(selectedMeeting.id)
-                  .then((res) => {
-                    if (res.status === "ok") {
-                      return meetingCommands.confirmAppendMeetingAudio(
-                        selectedMeeting.id,
-                        res.data,
-                      );
+                const meetingId = selectedMeeting.id;
+                setDetailErrorKey(null);
+                void appendMeetingAudioWithConsent(
+                  meetingId,
+                  meetingCommands.requestAppendMeetingConsent,
+                  meetingCommands.confirmAppendMeetingAudio,
+                  () => {
+                    if (selectedIdRef.current === meetingId) {
+                      setDetailErrorKey("meetings.consent.cannotStart");
                     }
-                    return meetingCommands.appendMeetingAudio(
-                      selectedMeeting.id,
-                    );
-                  });
+                  },
+                );
               }}
             />
             <AskMeetingsView
@@ -1042,7 +1055,7 @@ export function MeetingsList({
               />
             ) : null}
           </div>
-          <div className="min-w-0 @[1080px]/page:sticky @[1080px]/page:top-0">
+          <div className={MEETING_SPLIT_STICKY_COLUMN_CLASS}>
             <LiveTranscriptSection
               status={{
                 state: "idle",
@@ -1066,7 +1079,7 @@ export function MeetingsList({
               searchQuery={transcriptQuery}
               selectedKeys={selectedSpanKeys}
               onSelectSegment={handleSelectSegment}
-              transcriptScrollClassName="max-h-72 @[1080px]/page:max-h-[calc(100vh-270px)]"
+              transcriptScrollClassName={MEETING_SPLIT_TRANSCRIPT_SCROLL_CLASS}
               childrenBelowHeader={
                 selectedSpanKeys.length > 0 || confirmDeletePart ? (
                   <div className="space-y-2">

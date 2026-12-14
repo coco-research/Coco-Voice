@@ -91,7 +91,8 @@ export function normalizeAgentReadRow(raw: AgentReadInput): AgentReadAuditRow {
       k === "list" ||
       k === "ask_user" ||
       k === "ask_meetings" ||
-      k === "todos"
+      k === "todos" ||
+      k === "actions"
         ? k
         : "notes";
     return {
@@ -110,6 +111,7 @@ export function normalizeAgentReadRow(raw: AgentReadInput): AgentReadAuditRow {
     ask_user: "ask_user",
     ask_meetings: "ask_meetings",
     list_todos: "todos",
+    list_meeting_actions: "actions",
   };
   const kind: AgentReadKind = LEGACY_TOOL_KIND[legacyTool] ?? "notes";
   const parsedTs = Number.parseInt(raw.when_label ?? "", 10);
@@ -269,6 +271,12 @@ export function formatAgentReadLine(
         "{{agent}} read your to-dos · {{when}}",
         opts,
       );
+    case "actions":
+      return t(
+        "meetings.agent.readActions",
+        "{{agent}} read your decisions and to-dos · {{when}}",
+        opts,
+      );
   }
 }
 
@@ -425,8 +433,8 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
         </div>
       </div>
 
-      <p className="max-w-[70ch] text-[13px] leading-[19px] text-mid-gray">
-        {`${t("meetings.agent.subtitle")} ${t("meetings.agent.askIsSeparate")}`}
+      <p className="prose-measure text-[13px] leading-[19px] text-mid-gray">
+        {t("meetings.agent.accessAndVoiceHint")}
       </p>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch">
@@ -494,10 +502,10 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
                 checked={enabled && allowTodos}
                 disabled={!enabled}
                 onChange={onToggleTodos}
-                label={t("meetings.agent.todosLabel", "To-dos")}
+                label={t("meetings.agent.todosLabel", "Decisions and to-dos")}
                 description={t(
                   "meetings.agent.todosDescription",
-                  "From your last 14 days of meetings",
+                  "Decisions and to-dos from your meetings, without the transcript",
                 )}
                 descriptionMode="inline"
                 grouped={true}
@@ -521,13 +529,13 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
               {t("meetings.agent.audioNever")}
             </span>
           </div>
-          <p className="max-w-[70ch] px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
+          <p className="prose-measure px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
             {t("meetings.agent.liveOnlyHint", {
               past: t("meetings.agent.pastMeetingsLabel"),
               todos: t("meetings.agent.todosLabel"),
             })}
           </p>
-          <p className="max-w-[70ch] px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
+          <p className="prose-measure px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
             {t(
               "meetings.agent.disabledSwitchesHint",
               "When Agent access is off, these switches show greyed out and can't be changed.",
@@ -540,7 +548,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
             <h3 className="text-[14px] font-semibold text-text">
               {t("meetings.agent.connectHeading")}
             </h3>
-            <p className="max-w-[70ch] text-[12.5px] text-mid-gray">
+            <p className="prose-measure text-[12.5px] text-mid-gray">
               {t(
                 "meetings.agent.connectSubtitle",
                 "Add this to your agent's MCP settings:",
@@ -566,7 +574,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
             {copyFallbackHint ? (
               <p
                 data-testid="agent-copy-fallback-hint"
-                className="max-w-[70ch] text-[11.5px] leading-[16px] text-mid-gray"
+                className="prose-measure text-[11.5px] leading-[16px] text-mid-gray"
               >
                 {t(
                   "meetings.agent.copyFallbackHint",

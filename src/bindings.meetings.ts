@@ -140,7 +140,8 @@ export type AgentReadKind =
   | "list"
   | "ask_user"
   | "ask_meetings"
-  | "todos";
+  | "todos"
+  | "actions";
 
 export interface AgentReadAuditEntry {
   id: string;

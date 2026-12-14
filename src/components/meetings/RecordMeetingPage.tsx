@@ -34,6 +34,16 @@ import {
 } from "./MeetingEntryPanels";
 import { AddAudioControl } from "./MeetingHistoryExtras";
 import {
+  MEETING_SPLIT_GRID_CLASS,
+  MEETING_SPLIT_NOTES_SCROLL_CLASS,
+  MEETING_SPLIT_STICKY_COLUMN_CLASS,
+  MEETING_SPLIT_TRANSCRIPT_SCROLL_CLASS,
+} from "./meetingSplitLayout";
+import {
+  appendActiveMeetingAudio,
+  runMeetingNotesRetry,
+} from "./optimisticCommand";
+import {
   CatchUpCard,
   type CatchUpMinutes,
   MeetingNotesSection,
@@ -162,6 +172,7 @@ export interface RecordMeetingSectionProps {
   onPauseMeeting?: () => void;
   onResumeMeeting?: () => void;
   onAppendAudio?: () => void;
+  actionErrorKey?: string | null;
   startRefusal?: MeetingRefusal | string | null;
   onConfirmStartMicOnly?: () => void;
   onOpenSystemSettings?: () => void;
@@ -209,6 +220,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
   onPauseMeeting,
   onResumeMeeting,
   onAppendAudio,
+  actionErrorKey = null,
   startRefusal = null,
   onConfirmStartMicOnly,
   onOpenSystemSettings,
@@ -378,8 +390,18 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
           </section>
         ) : null}
 
-        <div className="grid grid-cols-1 @[1080px]/page:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-5 items-start">
-          <div className="min-w-0 space-y-3.5 @[1080px]/page:max-h-[calc(100vh-210px)] @[1080px]/page:overflow-y-auto @[1080px]/page:pe-1">
+        {actionErrorKey !== null ? (
+          <p
+            role="alert"
+            data-testid="meeting-action-error"
+            className="text-sm text-red-600"
+          >
+            {t(actionErrorKey)}
+          </p>
+        ) : null}
+
+        <div className={MEETING_SPLIT_GRID_CLASS}>
+          <div className={`${MEETING_SPLIT_NOTES_SCROLL_CLASS} space-y-3.5`}>
             {status.state === "recording" && onRequestCatchUp ? (
               <CatchUpCard
                 lines={catchUpLines}
@@ -413,7 +435,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
             ) : null}
           </div>
 
-          <div className="min-w-0 @[1080px]/page:sticky @[1080px]/page:top-0">
+          <div className={MEETING_SPLIT_STICKY_COLUMN_CLASS}>
             <LiveTranscriptSection
               status={status}
               segments={segments}
@@ -434,7 +456,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
                   : undefined
               }
               onSearchChange={segments.length > 3 ? setSearchQuery : undefined}
-              transcriptScrollClassName="max-h-72 @[1080px]/page:max-h-[calc(100vh-270px)]"
+              transcriptScrollClassName={MEETING_SPLIT_TRANSCRIPT_SCROLL_CLASS}
             />
           </div>
         </div>
@@ -512,7 +534,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
             <h3 className="text-[15px] font-semibold text-text">
               {t("meetings.record.startNowHeading")}
             </h3>
-            <p className="max-w-[70ch] text-[13px] leading-[19px] text-mid-gray">
+            <p className="prose-measure text-[13px] leading-[19px] text-mid-gray">
               {t(
                 "meetings.record.startNowDescription",
                 "Records you (Me) from your microphone and everyone else (Others) from the sound of the call. Transcribed on this Mac. You will be asked to tell the room first.",
@@ -546,7 +568,7 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
                   "Your Mac's sound isn't being recorded",
                 )}
               </h3>
-              <p className="max-w-[70ch] text-[13px] leading-[19px] text-mid-gray">
+              <p className="prose-measure text-[13px] leading-[19px] text-mid-gray">
                 {startProblem.kind === "permission"
                   ? t(
                       "meetings.startProblem.permissionBody",
@@ -679,6 +701,7 @@ export const RecordMeetingPage: React.FC = () => {
     useState<MeetingNotesSnapshot | null>(null);
   const [notepadDraft, setNotepadDraft] = useState("");
   const [retryingNotes, setRetryingNotes] = useState(false);
+  const [actionErrorKey, setActionErrorKey] = useState<string | null>(null);
   const [keepFinishedSession, setKeepFinishedSession] = useState(false);
 
   const activeMeetingIdRef = useRef<number | null>(null);
@@ -706,6 +729,7 @@ export const RecordMeetingPage: React.FC = () => {
     setSegments([]);
     setNotesSnapshot(null);
     setMeetingTitle("");
+    setActionErrorKey(null);
   }, []);
 
   const refreshMeetingData = useCallback(async (meetingId: number) => {
@@ -992,27 +1016,23 @@ export const RecordMeetingPage: React.FC = () => {
   const handleRetryNotes = () => {
     if (status.meeting_id === null) return;
     const mid = status.meeting_id;
-    setRetryingNotes(true);
-    setNotesSnapshot((prev) => ({
-      meeting_id: mid,
-      state: "running",
-      progress_label: prev?.progress_label ?? null,
-      progress_step: 1,
-      progress_total: 1,
-      elapsed_secs: 0,
-      estimate_secs: null,
-      time_to_notes_secs: null,
-      failure_reason: null,
-      notepad_text: notepadDraft,
-      lines: prev?.lines ?? [],
-      oversized_count: prev?.oversized_count ?? 0,
-    }));
-    void commands.retryMeetingNotes(mid).then((res) => {
-      setRetryingNotes(false);
-      if (res.status === "ok") {
-        setNotesSnapshot(res.data);
-      }
-    });
+    setActionErrorKey(null);
+    void runMeetingNotesRetry(
+      mid,
+      notesSnapshot,
+      notepadDraft,
+      setNotesSnapshot,
+      commands.retryMeetingNotes,
+      {
+        onStart: () => setRetryingNotes(true),
+        onError: () => {
+          if (activeMeetingIdRef.current === mid) {
+            setActionErrorKey("meetings.notes.failed");
+          }
+        },
+        onFinally: () => setRetryingNotes(false),
+      },
+    );
   };
 
   const handleRenameTitle = async (nextTitle: string) => {
@@ -1178,12 +1198,25 @@ export const RecordMeetingPage: React.FC = () => {
           if (res.status === "ok") setStatus(res.data);
         });
       }}
+      actionErrorKey={actionErrorKey}
       onAppendAudio={() => {
-        if (status.meeting_id !== null) {
-          void commands.appendMeetingAudio(status.meeting_id).then((res) => {
-            if (res.status === "ok") setStatus(res.data);
-          });
-        }
+        if (status.meeting_id === null) return;
+        const mid = status.meeting_id;
+        setActionErrorKey(null);
+        void appendActiveMeetingAudio(
+          mid,
+          commands.appendMeetingAudio,
+          (nextStatus) => {
+            if (activeMeetingIdRef.current === mid) {
+              setStatus(nextStatus);
+            }
+          },
+          () => {
+            if (activeMeetingIdRef.current === mid) {
+              setActionErrorKey("meetings.consent.cannotStart");
+            }
+          },
+        );
       }}
       catchUpLines={catchUpLines}
       catchUpOpen={catchUpOpen}

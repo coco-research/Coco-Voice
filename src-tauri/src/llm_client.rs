@@ -116,8 +116,28 @@ fn header_error(message: &str, _error: reqwest::header::InvalidHeaderValue) -> S
     }
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) const PROVIDER_RESPONSE_CONTAINED_KEY: &str = "provider_response_contained_key";
+#[derive(Debug)]
+pub enum LlmRequestError {
+    #[cfg(target_os = "macos")]
+    ProviderResponseContainedKey,
+    Request(String),
+}
+
+impl From<String> for LlmRequestError {
+    fn from(message: String) -> Self {
+        Self::Request(message)
+    }
+}
+
+impl std::fmt::Display for LlmRequestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::ProviderResponseContainedKey => f.write_str("provider_response_contained_key"),
+            Self::Request(message) => f.write_str(message),
+        }
+    }
+}
 
 #[cfg(target_os = "macos")]
 pub(crate) fn reflects_key(value: &str, key: &str) -> bool {
@@ -189,7 +209,7 @@ pub async fn send_chat_completion(
     prompt: String,
     reasoning_effort: Option<String>,
     reasoning: Option<ReasoningConfig>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, LlmRequestError> {
     send_chat_completion_with_schema(
         provider,
         api_key,
@@ -218,7 +238,7 @@ pub async fn send_chat_completion_with_schema(
     json_schema: Option<Value>,
     reasoning_effort: Option<String>,
     reasoning: Option<ReasoningConfig>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, LlmRequestError> {
     let base_url = provider.base_url.trim_end_matches('/');
     let url = format!("{}/chat/completions", base_url);
 
@@ -273,10 +293,7 @@ pub async fn send_chat_completion_with_schema(
         #[cfg(target_os = "macos")]
         {
             log_request_cause("http_status", Some(status.as_u16()));
-            return Err(format!(
-                "API request failed with status {}",
-                status.as_u16()
-            ));
+            return Err(format!("API request failed with status {}", status.as_u16()).into());
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -288,7 +305,8 @@ pub async fn send_chat_completion_with_schema(
                 "API request failed with status {} ({} chars)",
                 status,
                 error_text.chars().count()
-            ));
+            )
+            .into());
         }
     }
 
@@ -307,7 +325,7 @@ pub async fn send_chat_completion_with_schema(
         .as_deref()
         .is_some_and(|text| reflects_key(text, &api_key))
     {
-        return Err(PROVIDER_RESPONSE_CONTAINED_KEY.to_string());
+        return Err(LlmRequestError::ProviderResponseContainedKey);
     }
     Ok(content)
 }
@@ -317,7 +335,7 @@ pub async fn send_chat_completion_with_schema(
 pub async fn fetch_models(
     provider: &PostProcessProvider,
     api_key: String,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, LlmRequestError> {
     let base_url = provider.base_url.trim_end_matches('/');
     let url = format!("{}/models", base_url);
 
@@ -339,7 +357,7 @@ pub async fn fetch_models(
         #[cfg(target_os = "macos")]
         {
             log_request_cause("http_status", Some(status.as_u16()));
-            return Err(format!("Model list request failed ({})", status.as_u16()));
+            return Err(format!("Model list request failed ({})", status.as_u16()).into());
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -348,9 +366,11 @@ pub async fn fetch_models(
                 .await
                 .unwrap_or_else(|_| "Unknown error".to_string());
             return Err(format!(
-                "Model list request failed ({}): {}",
-                status, error_text
-            ));
+                "Model list request failed ({}) ({} chars)",
+                status,
+                error_text.chars().count()
+            )
+            .into());
         }
     }
 
@@ -382,7 +402,7 @@ pub async fn fetch_models(
 
     #[cfg(target_os = "macos")]
     if models.iter().any(|model| reflects_key(model, &api_key)) {
-        return Err(PROVIDER_RESPONSE_CONTAINED_KEY.to_string());
+        return Err(LlmRequestError::ProviderResponseContainedKey);
     }
     Ok(models)
 }
@@ -392,10 +412,74 @@ mod tests {
     use super::*;
     use tokio::net::TcpListener;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn provider_error_with_the_old_echo_text_is_an_ordinary_error() {
+        let message = "provider_response_contained_key";
+        let provider_error = LlmRequestError::from(message.to_string());
+        assert_eq!(provider_error.to_string(), message);
+        assert_eq!(
+            LlmRequestError::ProviderResponseContainedKey.to_string(),
+            message
+        );
+        assert!(matches!(provider_error, LlmRequestError::Request(_)));
+    }
+
     #[test]
     fn default_client_timeouts_are_pinned() {
         assert_eq!(LLM_REQUEST_TIMEOUT, Duration::from_secs(30));
         assert_eq!(LLM_CONNECT_TIMEOUT, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn fetch_models_omits_the_provider_error_body() {
+        use serde_json::json;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        const CANARY: &str = "fictional-model-list-canary";
+        tauri::async_runtime::block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let provider: PostProcessProvider = serde_json::from_value(json!({
+                "id": "fixture",
+                "label": "Fixture",
+                "base_url": format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port()),
+            }))
+            .unwrap();
+            let body = format!("Refusé: {CANARY}");
+            let reply = async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut headers = BufReader::new(&mut socket).lines();
+                while let Some(line) = headers.next_line().await.unwrap() {
+                    if line.is_empty() {
+                        break;
+                    }
+                }
+                let response = format!(
+                    "HTTP/1.1 401 Unauthorized\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            };
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(fetch_models(&provider, String::new()), reply)
+            })
+            .await
+            .expect("the loopback request must finish");
+
+            let error = result.unwrap_err().to_string();
+            assert!(!error.contains(CANARY));
+            #[cfg(target_os = "macos")]
+            assert_eq!(error, "Model list request failed (401)");
+            #[cfg(not(target_os = "macos"))]
+            assert_eq!(
+                error,
+                format!(
+                    "Model list request failed ({}) ({} chars)",
+                    reqwest::StatusCode::UNAUTHORIZED,
+                    body.chars().count()
+                )
+            );
+        });
     }
 
     #[test]
@@ -405,6 +489,8 @@ mod tests {
             let provider = PostProcessProvider {
                 id: "fixture".into(),
                 label: "Fixture".into(),
+                maker: "Fixture".into(),
+                country: "unknown".into(),
                 base_url: format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port()),
                 allow_base_url_edit: false,
                 models_endpoint: None,
