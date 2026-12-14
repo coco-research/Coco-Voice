@@ -152,6 +152,10 @@ pub struct CorrectionPair {
 pub struct PostProcessProvider {
     pub id: String,
     pub label: String,
+    #[serde(default)]
+    pub maker: String,
+    #[serde(default)]
+    pub country: String,
     pub base_url: String,
     #[serde(default)]
     pub allow_base_url_edit: bool,
@@ -963,6 +967,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "openai".to_string(),
             label: "OpenAI".to_string(),
+            maker: "OpenAI".into(),
+            country: "United States".into(),
             base_url: "https://api.openai.com/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -971,6 +977,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "zai".to_string(),
             label: "Z.AI".to_string(),
+            maker: "Zhipu AI".into(),
+            country: "China".into(),
             base_url: "https://api.z.ai/api/paas/v4".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -979,6 +987,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "openrouter".to_string(),
             label: "OpenRouter".to_string(),
+            // Serves models from many makers; the maker depends on the model chosen.
+            maker: "unknown".into(),
+            country: "unknown".into(),
             base_url: "https://openrouter.ai/api/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -987,6 +998,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "anthropic".to_string(),
             label: "Anthropic".to_string(),
+            maker: "Anthropic".into(),
+            country: "United States".into(),
             base_url: "https://api.anthropic.com/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -995,6 +1008,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "groq".to_string(),
             label: "Groq".to_string(),
+            // Serves models from many makers; the maker depends on the model chosen.
+            maker: "unknown".into(),
+            country: "unknown".into(),
             base_url: "https://api.groq.com/openai/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -1003,6 +1019,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         PostProcessProvider {
             id: "cerebras".to_string(),
             label: "Cerebras".to_string(),
+            // Serves models from many makers; the maker depends on the model chosen.
+            maker: "unknown".into(),
+            country: "unknown".into(),
             base_url: "https://api.cerebras.ai/v1".to_string(),
             allow_base_url_edit: false,
             models_endpoint: Some("/models".to_string()),
@@ -1019,6 +1038,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         providers.push(PostProcessProvider {
             id: APPLE_INTELLIGENCE_PROVIDER_ID.to_string(),
             label: "Apple Intelligence".to_string(),
+            maker: "Apple".into(),
+            country: "United States".into(),
             base_url: "apple-intelligence://local".to_string(),
             allow_base_url_edit: false,
             models_endpoint: None,
@@ -1030,6 +1051,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
     providers.push(PostProcessProvider {
         id: "bedrock_mantle".to_string(),
         label: "AWS Bedrock (Mantle)".to_string(),
+        // Serves models from many makers; the maker depends on the model chosen.
+        maker: "unknown".into(),
+        country: "unknown".into(),
         base_url: "https://bedrock-mantle.us-east-1.api.aws/v1".to_string(),
         allow_base_url_edit: false,
         models_endpoint: Some("/models".to_string()),
@@ -1042,6 +1066,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
     providers.push(PostProcessProvider {
         id: LOCAL_LLM_PROVIDER_ID.to_string(),
         label: "Local (llama.cpp)".to_string(),
+        maker: "unknown".into(),
+        country: "unknown".into(),
         base_url: "llama-cpp://local".to_string(),
         allow_base_url_edit: false,
         models_endpoint: None,
@@ -1052,6 +1078,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
     providers.push(PostProcessProvider {
         id: "custom".to_string(),
         label: "Custom".to_string(),
+        maker: "unknown".into(),
+        country: "unknown".into(),
         base_url: "http://localhost:11434/v1".to_string(),
         allow_base_url_edit: true,
         models_endpoint: Some("/models".to_string()),
@@ -1229,6 +1257,11 @@ fn ensure_post_process_defaults(settings: &mut AppSettings) -> bool {
             .find(|p| p.id == provider.id)
         {
             Some(existing) => {
+                if existing.maker != provider.maker || existing.country != provider.country {
+                    existing.maker = provider.maker;
+                    existing.country = provider.country;
+                    changed = true;
+                }
                 // Sync supports_structured_output field for existing providers (migration)
                 if existing.supports_structured_output != provider.supports_structured_output {
                     debug!(
@@ -1696,9 +1729,15 @@ fn get_settings_from_store_path<R: tauri::Runtime>(
         }
     };
 
-    load_settings_value(store.get("settings"), |settings| {
-        store.set("settings", serde_json::to_value(settings).unwrap());
-    })
+    load_settings_value(
+        store.get("settings"),
+        |settings| match serde_json::to_value(settings).map_err(|_| "settings_save_failed") {
+            Ok(value) => {
+                store.set("settings", value);
+            }
+            Err(code) => error!("{code}"),
+        },
+    )
 }
 
 fn load_settings_value(
@@ -2099,33 +2138,46 @@ impl PrivateSettingsFile {
     }
 
     fn save_document(&self) -> Result<(), &'static str> {
-        use std::fs;
-        use std::os::unix::fs::OpenOptionsExt;
-        use std::sync::atomic::AtomicU64;
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        self.save_document_with_sequence(&SEQUENCE)
+    }
 
-        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    fn save_document_with_sequence(
+        &self,
+        sequence: &std::sync::atomic::AtomicU64,
+    ) -> Result<(), &'static str> {
+        use std::fs;
+        use std::io::ErrorKind;
+        use std::os::unix::fs::OpenOptionsExt;
+
         let parent = self.path.parent().ok_or("settings_path_failed")?;
-        let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let tmp = parent
-            .join(SETTINGS_WRITE_DIR)
-            .join(format!("{}-{seq}.tmp", std::process::id()));
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|_| "settings_save_failed")?;
-        let result = (|| {
-            serde_json::to_writer_pretty(&file, &self.values)
-                .map_err(|_| "settings_save_failed")?;
-            file.sync_all().map_err(|_| "settings_save_failed")?;
-            fs::rename(&tmp, &self.path).map_err(|_| "settings_save_failed")?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
+        let scratch = parent.join(SETTINGS_WRITE_DIR);
+        for _ in 0..8 {
+            let seq = sequence.fetch_add(1, Ordering::Relaxed);
+            let tmp = scratch.join(format!("{}-{seq}.tmp", std::process::id()));
+            let file = match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)
+            {
+                Ok(file) => file,
+                Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+                Err(_) => return Err("settings_save_failed"),
+            };
+            let result = (|| {
+                serde_json::to_writer_pretty(&file, &self.values)
+                    .map_err(|_| "settings_save_failed")?;
+                file.sync_all().map_err(|_| "settings_save_failed")?;
+                fs::rename(&tmp, &self.path).map_err(|_| "settings_save_failed")?;
+                Ok(())
+            })();
+            if result.is_err() {
+                let _ = fs::remove_file(&tmp);
+            }
+            return result;
         }
-        result
+        Err("settings_save_failed")
     }
 }
 
@@ -2217,7 +2269,12 @@ pub fn write_settings<R: tauri::Runtime>(app: &AppHandle<R>, settings: AppSettin
         }
     };
 
-    store.set("settings", serde_json::to_value(&settings).unwrap());
+    match serde_json::to_value(&settings).map_err(|_| "settings_save_failed") {
+        Ok(value) => {
+            store.set("settings", value);
+        }
+        Err(code) => error!("{code}"),
+    }
 }
 
 /// Apply the "Agents can ask" toggle to `settings` and return the effective
@@ -2563,6 +2620,41 @@ mod tests {
             assert!(migrated.unwrap().post_process_api_keys[PROVIDER] == NEW);
             assert!(plaintext_on_disk(&path) == NEW);
             assert!(store.get(PROVIDER).unwrap().as_deref() == Some(LEGACY));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn settings_save_retries_temp_collisions_without_touching_their_files() {
+        use std::sync::atomic::AtomicU64;
+
+        for (collisions, expected) in [(1_u64, Ok(())), (8, Err("settings_save_failed"))] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("fixture.json");
+            std::fs::write(&path, r#"{"before":true}"#).unwrap();
+            let mut file = open_private_settings_at(&path).unwrap();
+            file.values.insert("after".into(), serde_json::json!(true));
+            let scratch = dir.path().join(SETTINGS_WRITE_DIR);
+            let pid = std::process::id();
+            for seq in 0..collisions {
+                std::fs::write(scratch.join(format!("{pid}-{seq}.tmp")), b"occupied").unwrap();
+            }
+
+            let sequence = AtomicU64::new(0);
+            assert_eq!(file.save_document_with_sequence(&sequence), expected);
+            let saved: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let expected_document = if expected.is_ok() {
+                serde_json::json!({"before":true,"after":true})
+            } else {
+                serde_json::json!({"before":true})
+            };
+            assert_eq!(saved, expected_document);
+            assert_eq!(sequence.load(Ordering::Relaxed), (collisions + 1).min(8));
+            for seq in 0..collisions {
+                let occupied = std::fs::read(scratch.join(format!("{pid}-{seq}.tmp"))).unwrap();
+                assert_eq!(occupied.as_slice(), b"occupied");
+            }
         }
     }
 
@@ -3087,6 +3179,41 @@ mod tests {
         assert!(!debug_output.contains("sk-proj-secret-key-12345"));
         assert!(!debug_output.contains("sk-ant-secret-key-67890"));
         assert!(debug_output.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn providers_have_origin_metadata_and_a_known_cloud_option_outside_china() {
+        let providers = default_post_process_providers();
+        for provider in &providers {
+            assert!(!provider.maker.trim().is_empty(), "{}", provider.id);
+            assert!(!provider.country.trim().is_empty(), "{}", provider.id);
+        }
+        assert!(providers.iter().any(|provider| {
+            provider.base_url.starts_with("https://")
+                && !matches!(provider.country.trim(), "" | "China" | "unknown")
+        }));
+    }
+
+    #[test]
+    fn older_providers_gain_metadata_without_changing_the_selected_model() {
+        let mut settings = get_default_settings();
+        settings
+            .post_process_models
+            .insert("openai".into(), "fixture".into());
+        let old = serde_json::json!({
+            "id": "openai",
+            "label": "Fixture",
+            "base_url": "https://example.invalid"
+        });
+        *settings.post_process_provider_mut("openai").unwrap() =
+            serde_json::from_value(old).unwrap();
+        assert!(ensure_post_process_defaults(&mut settings));
+        let provider = settings.post_process_provider("openai").unwrap();
+        assert_eq!(provider.maker, "OpenAI");
+        assert_eq!(provider.country, "United States");
+        assert_eq!(provider.base_url, "https://example.invalid");
+        assert_eq!(settings.post_process_models["openai"], "fixture");
+        assert!(!ensure_post_process_defaults(&mut settings));
     }
 
     #[cfg(target_os = "macos")]

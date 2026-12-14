@@ -6,6 +6,7 @@
 use crate::agent_ask_bridge::{
     effective_agents_can_ask, is_unicode_format_char, sanitize_agent_name,
 };
+use crate::mcp::Refusal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -106,10 +107,10 @@ impl AgentAskQueue {
         }
     }
 
-    pub fn enqueue(&mut self, agent_name: &str, question: &str) -> Result<u64, &'static str> {
+    pub fn enqueue(&mut self, agent_name: &str, question: &str) -> Result<u64, Refusal> {
         let clean_q = sanitize_question(question);
         if clean_q.is_empty() {
-            return Err("refused: empty_question");
+            return Err(Refusal::EmptyQuestion);
         }
         let clean_agent = sanitize_agent_name(agent_name);
         let id = self.next_id;
@@ -169,15 +170,12 @@ impl AgentAskQueue {
     pub fn answer_current(
         &mut self,
         spoken_answer: &str,
-    ) -> Result<(AgentQuestion, AgentAskPillState), &'static str> {
+    ) -> Result<(AgentQuestion, AgentAskPillState), Refusal> {
         let clean = spoken_answer.trim();
         if clean.is_empty() {
-            return Err("refused: empty_voice_answer");
+            return Err(Refusal::EmptyVoiceAnswer);
         }
-        let answered = self
-            .pending
-            .pop_front()
-            .ok_or("refused: no_active_question")?;
+        let answered = self.pending.pop_front().ok_or(Refusal::NoActiveQuestion)?;
         let waiting_after = self.pending.len();
         let sent_pill = AgentAskPillState::AnswerSent {
             agent_name: answered.agent_name.clone(),
@@ -201,13 +199,13 @@ pub fn serve_stdio_with_voice<R, W, F>(r: R, w: &mut W, dir: &Path, voice_fn: F)
 where
     R: BufRead,
     W: Write,
-    F: FnMut(&str, &str) -> Result<String, &'static str>,
+    F: FnMut(&str, &str) -> Result<String, Refusal>,
 {
     crate::mcp::serve_stdio_with_voice(r, w, dir, crate::mcp::McpToolSet::AskUserOnly, voice_fn)
 }
 
 #[cfg(test)]
-pub fn handle_json_line<F, E>(
+pub fn handle_json_line<F>(
     line: &str,
     data_dir: &Path,
     client: &mut String,
@@ -215,8 +213,7 @@ pub fn handle_json_line<F, E>(
     voice_fn: &mut F,
 ) -> Option<String>
 where
-    E: AsRef<str>,
-    F: FnMut(&str, &str) -> Result<String, E>,
+    F: FnMut(&str, &str) -> Result<String, Refusal>,
 {
     crate::mcp::handle_json_line_with_voice(
         line,
@@ -284,7 +281,7 @@ mod tests {
         .to_string();
         let reply_off: Value = serde_json::from_str(
             &handle_json_line(&req_off, p, &mut client, &mut queue, &mut |_, _| {
-                Ok::<String, &'static str>("main".into())
+                Ok::<String, Refusal>("main".into())
             })
             .unwrap(),
         )

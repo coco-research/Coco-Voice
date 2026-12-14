@@ -160,6 +160,7 @@ mod tests {
         values: RefCell<HashMap<String, String>>,
         fail_write: Cell<bool>,
         fail_verify: Cell<bool>,
+        read_back: Cell<Option<&'static str>>,
         writes: Cell<usize>,
     }
 
@@ -177,6 +178,9 @@ mod tests {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if self.fail_verify.get() && self.writes.get() > 0 {
                 return Err("keychain_read_failed");
+            }
+            if let Some(value) = self.read_back.get() {
+                return Ok(Some(value.to_string()));
             }
             Ok(self.values.borrow().get(provider).cloned())
         }
@@ -368,6 +372,20 @@ mod tests {
             assert!(legacy["other-fixture"] == OTHER);
             assert!(store.values.borrow().get(PROVIDER).map(String::as_str) == saved);
         }
+    }
+
+    #[test]
+    fn explicit_key_update_retains_legacy_when_readback_differs() {
+        let store = MemoryStore::default();
+        store.read_back.set(Some(OTHER));
+        let mut legacy = HashMap::from([(PROVIDER.into(), CANARY.into())]);
+
+        assert_eq!(
+            update_key(&store, &mut legacy, PROVIDER, "invented-replacement"),
+            Err("keychain_verify_failed")
+        );
+        assert_eq!(store.writes.get(), 1);
+        assert!(legacy[PROVIDER] == CANARY);
     }
 
     #[test]

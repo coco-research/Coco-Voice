@@ -1597,6 +1597,22 @@ mod tests {
     }
 
     #[test]
+    fn gemma_e4b_catalog_entry_uses_the_gemma4_prompt_family() {
+        let gemma = crate::catalog::CATALOG
+            .iter()
+            .find(|m| m.id == "ggml-org/gemma-4-E4B-it-GGUF/gemma-4-E4B-it-Q4_0.gguf")
+            .expect("Gemma 4 E4B catalog entry");
+        assert_eq!(
+            detect_family(
+                gemma.caps.architecture.as_deref(),
+                Some(&gemma.name),
+                &gemma.files[0].filename,
+            ),
+            LocalLlmFamily::Gemma4
+        );
+    }
+
+    #[test]
     fn non_chinese_families_use_their_architecture_and_sampler() {
         for (arch, family) in [
             ("granite", LocalLlmFamily::Granite42),
