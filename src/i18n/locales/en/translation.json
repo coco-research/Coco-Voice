@@ -724,7 +724,9 @@
           "title": "ggml",
           "description": "High-performance tensor library for on-device machine learning inference",
           "details": "Coco Voice's local speech-to-text is built on transcribe.cpp and ggml. Thanks to the amazing work by Georgi Gerganov and contributors."
-        }
+        },
+        "ccByModelDetails": "Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).",
+        "ccByModelDetails_changed": "Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: converted to {{format}} by {{converter}}."
       }
     },
     "online": {
@@ -732,10 +734,10 @@
       "title": "What goes online",
       "intro": "Your speech is turned into text on this Mac. These are the places this version of Coco Voice can contact, and what each one gets.",
       "leavesLabel": "Leaves your Mac:",
-      "openHeading": "Every time the app opens",
+      "openHeading": "When the app opens and while it runs",
       "githubName": "GitHub (Coco Voice releases)",
-      "githubWhen": "At launch when update checks are on in Settings",
-      "githubLeaves": "a request for the list of releases, and the update file if you install one. No speech and no text.",
+      "githubWhen": "At launch, then about every 6 hours while the app runs, when update checks are on in Settings",
+      "githubLeaves": "a request for the list of releases, and a request for the update file when a new version is found. No speech and no text.",
       "updateChecksOn": "Update checks on",
       "updateChecksOff": "Update checks off",
       "clickHeading": "Only when you click",
@@ -757,6 +759,7 @@
       "title": "Agents can ask you",
       "label": "Let local agents ask you a question by voice",
       "description": "When enabled, local coding agents on this Mac can show a short question in the pill so you can answer by voice.",
+      "descriptionWithMeetings": "When enabled, local coding agents on this Mac can show a short question in the pill so you can answer by voice. To let them read your meetings too, turn on Meetings → Agent access.",
       "offByDefault": "Off by default · Stays on this Mac",
       "connectLabel": "Local stdio command for your agent",
       "copyCommand": "Copy"
@@ -879,11 +882,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Answer sent to {{agent}}",
+      "answerSentTo": "Answer sent",
       "manyMoreWaiting": "{{count}} more questions waiting",
       "meetingWaitingBadge": "? {{count}} waiting",
       "oneMoreWaiting": "1 more question waiting",
-      "promptLine": "{{agent}} asks: \"{{question}}\" · hold {{key}} to answer"
+      "promptLine": "{{agent}} says it is asking: \"{{question}}\" · hold {{key}} to answer"
     },
     "meetingPill": {
       "recordingTime": "Recording {{time}}",
@@ -900,6 +903,8 @@
       "appleOff": "Not cleaned: Apple AI off",
       "tooLong": "Too long, pasted as said",
       "stoppedEarly": "Pasted as said",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Model didn't load, pasted as said",
       "fallbackNeedsYou": "Not cleaned",
       "fallbackThisTake": "Pasted as said"
@@ -913,6 +918,8 @@
       "appleOff": "Cleanup is off: Apple Intelligence isn't available on this Mac.",
       "tooLong": "Cleanup didn't run this time: the text was too long for the on-device model.",
       "stoppedEarly": "Cleanup didn't run this time: the on-device model stopped early.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Cleanup didn't run this time: the on-device model didn't load."
     },
     "announce": "{{sentence}} Pasted as said.",
@@ -933,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -1007,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} min",
+      "dateAndUnderOneMin": "{{date}} · < 1 min",
       "notesReady": "Notes ready",
       "transcriptOnly": "Transcript only",
       "exportMarkdown": "Export Markdown",
@@ -1092,6 +1101,7 @@
       "notesSoFarPending": "Notes appear after a few minutes.",
       "nothingLeftOut": "Nothing was left out.",
       "nothingWasSaid": "Nothing was said, so there are no notes.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice closed while making notes.",
       "reasonNoModel": "No clean-up model is downloaded. Get one in Models.",
       "reasonUnavailable": "Notes aren't available on this system yet.",
@@ -1216,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. When this is on, AI agents you connect can read your meeting transcripts and notes. Your agent may send them to its own cloud service, under that service's terms. Coco Voice itself sends nothing. Agents asking you a question by voice is a separate switch, in Settings → More settings.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1228,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "To share only the meeting happening now, turn off {{past}} and {{todos}}.",
+      "disabledSwitchesHint": "When Agent access is off, these switches show greyed out and can't be changed.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Copied",
@@ -1242,7 +1253,15 @@
       "saveError": "Couldn't save. Try again.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Today {{time}}",
-      "whenYesterday": "Yesterday {{time}}"
+      "whenYesterday": "Yesterday {{time}}",
+      "todosLabel": "Decisions and to-dos",
+      "todosDescription": "Decisions and to-dos from your meetings, without the transcript",
+      "readAskUser": "{{agent}} asked you a question · {{when}}",
+      "readAskMeetings": "{{agent}} searched your meetings for \"{{query}}\" · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} searched your meetings · {{when}}",
+      "readTodos": "{{agent}} read your to-dos · {{when}}",
+      "readActions": "{{agent}} read your decisions and to-dos · {{when}}",
+      "activeBeforeCaptureNotice": "Agent access is on: your AI agent can read this meeting as it's transcribed."
     },
     "upcoming": {
       "title": "Coming up",
@@ -1273,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "{{count}} chosen.",
-      "blockedWorkMarked": "You marked this as work: never read"
+      "blockedWorkMarked": "You marked this as work: never read",
+      "useWorkCalendarForNames": "Use this work calendar for meeting names",
+      "workOptInOnNote": "{{account}} · Reading stays on this Mac",
+      "workOptInOffNote": "{{account}} · Blocked by default until turned on"
     },
     "files": {
       "chooseFolder": "Choose folder",
@@ -1373,8 +1395,8 @@
   "v022": {
     "about": {
       "checkForUpdatesButton": "Check for updates",
-      "everyLaunchDesc": "github.com (update check, turn it off in Settings)",
-      "everyLaunchTitle": "Every launch",
+      "everyLaunchDesc": "github.com (update check at launch, then about every 6 hours; turn it off in Settings)",
+      "everyLaunchTitle": "At launch, then about every 6 hours",
       "heading": "Coco Voice {{version}}",
       "onDeviceContactsNone": "On-device clean-up (Apple Intelligence, or the local model) contacts none of these.",
       "onlineSummaryIntro": "Your speech, meetings and notes stay on this Mac. These are the only places the app contacts:",

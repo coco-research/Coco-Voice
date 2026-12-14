@@ -187,6 +187,7 @@ test("meetings-record omits the not-available-yet status line when meetings and 
     "meetings-history",
     "meetings-ask",
     "meetings-folders",
+    "meetings-agent",
   ] as const) {
     const otherOn = wrap(
       <ShellContent

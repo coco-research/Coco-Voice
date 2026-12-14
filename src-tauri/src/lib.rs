@@ -82,9 +82,12 @@ pub mod meetings_tap;
 mod overlay;
 pub mod portable;
 mod repo_words;
+#[cfg(any(target_os = "macos", test))]
+mod secret_store;
 mod settings;
 mod shortcut;
 mod signal_handle;
+mod take_eval;
 mod transcription_coordinator;
 mod tray;
 mod tray_i18n;
@@ -293,19 +296,29 @@ fn initialize_core_logic(app_handle: &AppHandle) {
         let state = Arc::new(Mutex::new(agent_ask_bridge::AgentAskBridgeState::new(
             enabled, key,
         )));
-        if let Ok(data_dir) = portable::app_data_dir(app_handle) {
-            let ah_ev = app_handle.clone();
-            if let Ok(server) = agent_ask_bridge::AgentAskServer::start(
-                &data_dir,
-                Arc::clone(&state),
-                Arc::new(move |ev| {
-                    if let Some(ov) = ah_ev.get_webview_window("recording_overlay") {
-                        let _ = ov.emit("agent-ask-question", ev);
+        match portable::app_data_dir(app_handle) {
+            Ok(data_dir) => {
+                let ah_ev = app_handle.clone();
+                match agent_ask_bridge::AgentAskServer::start(
+                    &data_dir,
+                    Arc::clone(&state),
+                    Arc::new(move |ev| {
+                        if let Some(ov) = ah_ev.get_webview_window("recording_overlay") {
+                            let _ = ov.emit("agent-ask-question", ev);
+                        }
+                    }),
+                ) {
+                    Ok(server) => {
+                        app_handle.manage(state);
+                        app_handle.manage(server);
                     }
-                }),
-            ) {
-                app_handle.manage(state);
-                app_handle.manage(server);
+                    Err(e) => {
+                        log::error!("agent-ask bridge not started: {e}");
+                    }
+                }
+            }
+            Err(e) => {
+                log::error!("agent-ask bridge not started: app data dir: {e}");
             }
         }
     }
@@ -315,10 +328,13 @@ fn initialize_core_logic(app_handle: &AppHandle) {
             Box::new(meeting_session::MeetingSession::new(app_handle.clone())),
         )));
         app_handle.manage(Arc::new(meeting_pipeline::MeetingPipelineState::new()));
-        // Open runs unfinished-row recovery. A later meeting start opens the
-        // same file again; the update is a no-op once no row is still recording.
+        // Startup-only crash sweep: recover any meeting left `recording` by a
+        // prior crash. Later `open_app` calls during a live meeting do not sweep.
         match managers::meetings::MeetingsStore::open_app(app_handle) {
             Ok(store) => {
+                if let Err(err) = store.recover_unfinished() {
+                    log::warn!("meetings store recovery failed: {err}");
+                }
                 let _ = meeting_history_ops::purge_expired_trash(
                     &store,
                     chrono::Utc::now().timestamp(),
@@ -458,7 +474,7 @@ fn initialize_core_logic(app_handle: &AppHandle) {
             "start_meeting" | "start_notes" => {
                 // Same path as the meeting shortcut: consent only, never a recording.
                 show_main_window(app);
-                let _ = crate::meeting_controller::open_meeting_consent(app.clone());
+                let _ = crate::meeting_controller::open_meeting_consent(app.clone(), None);
             }
             #[cfg(feature = "meetings")]
             "stop_meeting" => {
@@ -613,34 +629,10 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
         return 0;
     };
 
-    // read_wav_samples reads 16-bit int samples and does no validation; the app
-    // only ever saves 16 kHz mono 16-bit PCM, so reject anything else rather than
-    // transcribe garbage / mis-time / mis-decode.
-    match hound::WavReader::open(&wav) {
-        Ok(reader) => {
-            let spec = reader.spec();
-            if spec.sample_rate != 16_000
-                || spec.channels != 1
-                || spec.bits_per_sample != 16
-                || spec.sample_format != hound::SampleFormat::Int
-            {
-                eprintln!(
-                    "error: expected 16 kHz mono 16-bit PCM WAV, got {} Hz / {} ch / {}-bit {:?}",
-                    spec.sample_rate, spec.channels, spec.bits_per_sample, spec.sample_format
-                );
-                return 2;
-            }
-        }
-        Err(e) => {
-            eprintln!("error: cannot open {}: {}", wav.display(), e);
-            return 2;
-        }
-    }
-
-    let samples = match crate::audio_toolkit::read_wav_samples(&wav) {
+    let samples = match crate::take_eval::read_validated_wav_16k_mono(&wav) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("error: failed to read {}: {}", wav.display(), e);
+            eprintln!("error: {}", e);
             return 2;
         }
     };
@@ -793,9 +785,11 @@ fn meetings_command_names() -> &'static [&'static str] {
             "list_calendar_choices",
             "change_selected_calendars_setting",
             "mark_calendar_as_work_setting",
+            "set_work_calendar_opt_in_setting",
             "list_upcoming_meetings",
             "keep_upcoming_for_notes",
             "close_upcoming_meetings",
+            "apply_started_calendar_to_active_meeting",
             "trash_meeting",
             "delete_meeting_forever",
             "list_trashed_meetings_v2",
@@ -880,9 +874,11 @@ fn meetings_command_names() -> &'static [&'static str] {
             "list_calendar_choices",
             "change_selected_calendars_setting",
             "mark_calendar_as_work_setting",
+            "set_work_calendar_opt_in_setting",
             "list_upcoming_meetings",
             "keep_upcoming_for_notes",
             "close_upcoming_meetings",
+            "apply_started_calendar_to_active_meeting",
             "trash_meeting",
             "delete_meeting_forever",
             "list_trashed_meetings_v2",
@@ -990,9 +986,11 @@ macro_rules! collect_app_commands {
             calendar_commands::list_calendar_choices,
             calendar_commands::change_selected_calendars_setting,
             calendar_commands::mark_calendar_as_work_setting,
+            calendar_commands::set_work_calendar_opt_in_setting,
             calendar_commands::list_upcoming_meetings,
             calendar_commands::keep_upcoming_for_notes,
             calendar_commands::close_upcoming_meetings,
+            meeting_controller::apply_started_calendar_to_active_meeting,
             meeting_extras_commands::trash_meeting,
             meeting_extras_commands::delete_meeting_forever,
             meeting_extras_commands::list_trashed_meetings_v2,
@@ -1081,9 +1079,11 @@ macro_rules! collect_app_commands {
             calendar_commands::list_calendar_choices,
             calendar_commands::change_selected_calendars_setting,
             calendar_commands::mark_calendar_as_work_setting,
+            calendar_commands::set_work_calendar_opt_in_setting,
             calendar_commands::list_upcoming_meetings,
             calendar_commands::keep_upcoming_for_notes,
             calendar_commands::close_upcoming_meetings,
+            meeting_controller::apply_started_calendar_to_active_meeting,
             meeting_extras_commands::trash_meeting,
             meeting_extras_commands::delete_meeting_forever,
             meeting_extras_commands::list_trashed_meetings_v2,
@@ -1124,7 +1124,7 @@ macro_rules! collect_app_commands {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(cli_args: CliArgs) {
     if cli_args.mcp_ask_user {
-        std::process::exit(agent_ask::run_stdio(None));
+        std::process::exit(mcp::run_cli_with_tool_set(mcp::McpToolSet::AskUserOnly));
     }
     if matches!(cli_args.command, Some(crate::cli::CliCommand::Mcp)) {
         std::process::exit(mcp::run_cli());
@@ -1204,8 +1204,8 @@ pub fn run(cli_args: CliArgs) {
             shortcut::change_ort_accelerator_setting,
             shortcut::change_transcribe_gpu_device,
             shortcut::get_available_accelerators,
-            shortcut::coco_keys::start_handy_keys_recording,
-            shortcut::coco_keys::stop_handy_keys_recording,
+            shortcut::coco_keys::start_coco_keys_recording,
+            shortcut::coco_keys::stop_coco_keys_recording,
             trigger_update_check,
             show_main_window_command,
             commands::cancel_operation,
@@ -1313,6 +1313,7 @@ pub fn run(cli_args: CliArgs) {
     // The headless path must run as its own instance (see the single-instance
     // note below), not forward to an already-running app.
     let headless_mode = cli_args.transcribe_file.is_some()
+        || cli_args.take_eval.is_some()
         || cli_args.list_devices
         || cli_args.list_models
         || cli_args.print_app_data_dir;
@@ -1412,6 +1413,16 @@ pub fn run(cli_args: CliArgs) {
             // Setup runs on the UI thread. Paste guards compare against this id.
             input::record_ui_thread();
 
+            #[cfg(target_os = "macos")]
+            {
+                use tauri_plugin_fs::FsExt;
+
+                let path = portable::resolve_app_data(app.handle(), settings::SETTINGS_STORE_PATH)?;
+                app.fs_scope()
+                    .forbid_directory(path.with_file_name(settings::SETTINGS_WRITE_DIR), true)?;
+                app.fs_scope().forbid_file(path)?;
+            }
+
             specta_builder.mount_events(app);
 
             // Before the headless return, so both GUI and one-shot runs wipe once.
@@ -1465,13 +1476,19 @@ pub fn run(cli_args: CliArgs) {
                 let handle = app_handle.clone();
                 let args = cli_args.clone();
                 std::thread::spawn(move || {
-                    let code = run_headless_transcription(&handle, &args);
-                    // Drop the loaded engine before teardown: ggml-metal's global
+                    let code = if let Some(target) = &args.take_eval {
+                        take_eval::run_take_eval(&handle, target, &args)
+                    } else {
+                        run_headless_transcription(&handle, &args)
+                    };
+                    // Drop the loaded engines before teardown: ggml-metal's global
                     // device free asserts (SIGABRT) if a model's Metal resources
                     // are still alive at C++ static-destructor time.
                     if let Some(tm) = handle.try_state::<Arc<TranscriptionManager>>() {
                         let _ = tm.unload_model();
                     }
+                    #[cfg(target_os = "macos")]
+                    crate::local_llm::release_model();
                     // process::exit (not app.exit, which exits 0 regardless) so the
                     // exit code propagates to the shell for CI gating. Flush first
                     // since process::exit runs no destructors / buffer flushes.

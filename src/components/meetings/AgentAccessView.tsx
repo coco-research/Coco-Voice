@@ -5,18 +5,22 @@ import { useTranslation } from "react-i18next";
 import {
   commands,
   type AgentReadAuditEntry,
+  type AgentReadKind,
   type Result,
 } from "../../bindings.meetings";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
+import { PageContainer } from "../ui";
+import { useSettingsStore } from "../../stores/settingsStore";
 
 const EYEBROW =
   "text-[11px] font-bold uppercase tracking-[0.06em] text-logo-primary";
 export const MCP_STDIO_COMMAND = "coco-voice mcp";
 const MAX_VISIBLE_READS = 5;
+const MAX_AUDIT_QUERY_CHARS = 120;
 const COPY_FEEDBACK_MS = 2000;
 const POLL_INTERVAL_MS = 5000;
 
-export type AgentReadKind = "notes" | "transcript" | "live" | "list";
+export type { AgentReadKind };
 
 export interface AgentReadAuditRow {
   id: string;
@@ -40,6 +44,7 @@ export interface AgentAccessStateSnapshot {
   enabled: boolean;
   allow_live_meeting: boolean;
   allow_past_meetings: boolean;
+  allow_todos: boolean;
   recent_reads: AgentReadInput[];
 }
 
@@ -51,6 +56,7 @@ export interface AgentAccessClient {
   setAgentAccessScope: (
     allowLiveMeeting: boolean,
     allowPastMeetings: boolean,
+    allowTodos?: boolean,
   ) => Promise<Result<AgentAccessStateSnapshot>>;
   mcpCommandLine: () => Promise<Result<string>>;
 }
@@ -79,7 +85,14 @@ export function normalizeAgentReadRow(raw: AgentReadInput): AgentReadAuditRow {
   if (isStructuredReadRow(raw)) {
     const k = raw.kind;
     const kind: AgentReadKind =
-      k === "notes" || k === "transcript" || k === "live" || k === "list"
+      k === "notes" ||
+      k === "transcript" ||
+      k === "live" ||
+      k === "list" ||
+      k === "ask_user" ||
+      k === "ask_meetings" ||
+      k === "todos" ||
+      k === "actions"
         ? k
         : "notes";
     return {
@@ -91,14 +104,16 @@ export function normalizeAgentReadRow(raw: AgentReadInput): AgentReadAuditRow {
     };
   }
   const legacyTool = raw.tool ?? "";
-  const kind: AgentReadKind =
-    legacyTool === "live_meeting_transcript"
-      ? "live"
-      : legacyTool === "list_meetings"
-        ? "list"
-        : legacyTool === "get_meeting_transcript"
-          ? "transcript"
-          : "notes";
+  const LEGACY_TOOL_KIND: Record<string, AgentReadKind> = {
+    live_meeting_transcript: "live",
+    list_meetings: "list",
+    get_meeting_transcript: "transcript",
+    ask_user: "ask_user",
+    ask_meetings: "ask_meetings",
+    list_todos: "todos",
+    list_meeting_actions: "actions",
+  };
+  const kind: AgentReadKind = LEGACY_TOOL_KIND[legacyTool] ?? "notes";
   const parsedTs = Number.parseInt(raw.when_label ?? "", 10);
   return {
     id: raw.id,
@@ -174,6 +189,15 @@ export function formatAgentReadWhen(
   );
 }
 
+function truncateAuditQuery(raw: string, max = MAX_AUDIT_QUERY_CHARS): string {
+  const trimmed = raw.trim();
+  const chars = Array.from(trimmed);
+  if (chars.length <= max || (chars.length === max + 1 && chars[max] === "…")) {
+    return trimmed;
+  }
+  return `${chars.slice(0, max).join("")}…`;
+}
+
 export function formatAgentReadLine(
   entry: AgentReadAuditRow,
   t: TFunction,
@@ -221,6 +245,38 @@ export function formatAgentReadLine(
         "{{agent}} listed your meetings · {{when}}",
         opts,
       );
+    case "ask_user":
+      return t(
+        "meetings.agent.readAskUser",
+        "{{agent}} asked you a question · {{when}}",
+        opts,
+      );
+    case "ask_meetings": {
+      const query = truncateAuditQuery(meeting);
+      return query
+        ? t(
+            "meetings.agent.readAskMeetings",
+            '{{agent}} searched your meetings for "{{query}}" · {{when}}',
+            { ...opts, query },
+          )
+        : t(
+            "meetings.agent.readAskMeetingsNoQuery",
+            "{{agent}} searched your meetings · {{when}}",
+            opts,
+          );
+    }
+    case "todos":
+      return t(
+        "meetings.agent.readTodos",
+        "{{agent}} read your to-dos · {{when}}",
+        opts,
+      );
+    case "actions":
+      return t(
+        "meetings.agent.readActions",
+        "{{agent}} read your decisions and to-dos · {{when}}",
+        opts,
+      );
   }
 }
 
@@ -256,6 +312,7 @@ export async function applyAgentAccessMutation(
           enabled: res.data.enabled,
           allow_live_meeting: res.data.allow_live_meeting,
           allow_past_meetings: res.data.allow_past_meetings,
+          allow_todos: Boolean(res.data.allow_todos),
           recent_reads: res.data.recent_reads
             .slice(0, MAX_VISIBLE_READS)
             .map(normalizeAgentReadRow),
@@ -279,10 +336,12 @@ export const defaultAgentAccessClient: AgentAccessClient = {
   setAgentAccessScope: (
     allowLiveMeeting: boolean,
     allowPastMeetings: boolean,
+    allowTodos?: boolean,
   ) =>
     commands.setAgentAccessScope(
       allowLiveMeeting,
       allowPastMeetings,
+      allowTodos,
     ) as Promise<Result<AgentAccessStateSnapshot>>,
   mcpCommandLine: async () => {
     try {
@@ -294,16 +353,18 @@ export const defaultAgentAccessClient: AgentAccessClient = {
   },
 };
 
-export type SaveErrorSlot = "master" | "live" | "past" | null;
+export type SaveErrorSlot = "master" | "live" | "past" | "todos" | null;
 
 export interface AgentAccessSectionProps {
   enabled: boolean;
   allowLiveMeeting: boolean;
   allowPastMeetings: boolean;
+  allowTodos?: boolean;
   recentReads: AgentReadInput[];
   onToggleEnabled: (enabled: boolean) => void;
   onToggleLiveMeeting: (allowed: boolean) => void;
   onTogglePastMeetings: (allowed: boolean) => void;
+  onToggleTodos?: (allowed: boolean) => void;
   onCopyCommand?: () => void | Promise<void>;
   copied?: boolean;
   copyFallbackHint?: boolean;
@@ -316,10 +377,12 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
   enabled,
   allowLiveMeeting,
   allowPastMeetings,
+  allowTodos = false,
   recentReads,
   onToggleEnabled,
   onToggleLiveMeeting,
   onTogglePastMeetings,
+  onToggleTodos = () => {},
   onCopyCommand,
   copied = false,
   copyFallbackHint = false,
@@ -341,10 +404,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
   };
 
   return (
-    <div
-      data-testid="page-5-agent-access"
-      className="max-w-3xl w-full mx-auto space-y-4"
-    >
+    <PageContainer data-testid="page-5-agent-access" className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className={EYEBROW}>{t("meetings.sidebar")}</p>
@@ -373,66 +433,93 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
         </div>
       </div>
 
-      <p className="text-[13px] leading-[19px] text-mid-gray">
-        {t("meetings.agent.subtitle")}
+      <p className="prose-measure text-[13px] leading-[19px] text-mid-gray">
+        {t("meetings.agent.accessAndVoiceHint")}
       </p>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch">
         <section
           data-testid="agent-scope-card"
           aria-disabled={!enabled}
-          className={`rounded-[14px] border border-mid-gray/25 bg-background p-3.5 space-y-1.5 transition-opacity ${
-            enabled ? "" : "opacity-50 pointer-events-none"
-          }`}
+          className="rounded-[14px] border border-mid-gray/25 bg-background p-3.5 space-y-1.5"
         >
           <h3 className="px-2 pt-0.5 text-[14px] font-semibold text-text">
             {t("meetings.agent.canReadHeading")}
           </h3>
-          <div data-testid="agent-switch-live" aria-disabled={!enabled}>
-            <ToggleSwitch
-              checked={enabled && allowLiveMeeting}
-              disabled={!enabled}
-              onChange={onToggleLiveMeeting}
-              label={t("meetings.agent.liveMeetingLabel")}
-              description={t(
-                "meetings.agent.liveMeetingDescription",
-                "Live transcript, updated every few seconds",
-              )}
-              descriptionMode="inline"
-              grouped={true}
-            />
-            {saveErrorSlot === "live" && saveErrorText ? (
-              <p
-                role="alert"
-                data-testid="agent-save-error"
-                className="px-3 text-[12px] text-red-500"
-              >
-                {saveErrorText}
-              </p>
-            ) : null}
-          </div>
-          <div data-testid="agent-switch-past" aria-disabled={!enabled}>
-            <ToggleSwitch
-              checked={enabled && allowPastMeetings}
-              disabled={!enabled}
-              onChange={onTogglePastMeetings}
-              label={t("meetings.agent.pastMeetingsLabel")}
-              description={t(
-                "meetings.agent.pastMeetingsDescription",
-                "Notes and transcripts",
-              )}
-              descriptionMode="inline"
-              grouped={true}
-            />
-            {saveErrorSlot === "past" && saveErrorText ? (
-              <p
-                role="alert"
-                data-testid="agent-save-error"
-                className="px-3 text-[12px] text-red-500"
-              >
-                {saveErrorText}
-              </p>
-            ) : null}
+          <div
+            className={`space-y-1.5 transition-opacity ${
+              enabled ? "" : "opacity-50 pointer-events-none"
+            }`}
+          >
+            <div data-testid="agent-switch-live" aria-disabled={!enabled}>
+              <ToggleSwitch
+                checked={enabled && allowLiveMeeting}
+                disabled={!enabled}
+                onChange={onToggleLiveMeeting}
+                label={t("meetings.agent.liveMeetingLabel")}
+                description={t(
+                  "meetings.agent.liveMeetingDescription",
+                  "Live transcript, updated every few seconds",
+                )}
+                descriptionMode="inline"
+                grouped={true}
+              />
+              {saveErrorSlot === "live" && saveErrorText ? (
+                <p
+                  role="alert"
+                  data-testid="agent-save-error"
+                  className="px-3 text-[12px] text-red-500"
+                >
+                  {saveErrorText}
+                </p>
+              ) : null}
+            </div>
+            <div data-testid="agent-switch-past" aria-disabled={!enabled}>
+              <ToggleSwitch
+                checked={enabled && allowPastMeetings}
+                disabled={!enabled}
+                onChange={onTogglePastMeetings}
+                label={t("meetings.agent.pastMeetingsLabel")}
+                description={t(
+                  "meetings.agent.pastMeetingsDescription",
+                  "Notes and transcripts",
+                )}
+                descriptionMode="inline"
+                grouped={true}
+              />
+              {saveErrorSlot === "past" && saveErrorText ? (
+                <p
+                  role="alert"
+                  data-testid="agent-save-error"
+                  className="px-3 text-[12px] text-red-500"
+                >
+                  {saveErrorText}
+                </p>
+              ) : null}
+            </div>
+            <div data-testid="agent-switch-todos" aria-disabled={!enabled}>
+              <ToggleSwitch
+                checked={enabled && allowTodos}
+                disabled={!enabled}
+                onChange={onToggleTodos}
+                label={t("meetings.agent.todosLabel", "Decisions and to-dos")}
+                description={t(
+                  "meetings.agent.todosDescription",
+                  "Decisions and to-dos from your meetings, without the transcript",
+                )}
+                descriptionMode="inline"
+                grouped={true}
+              />
+              {saveErrorSlot === "todos" && saveErrorText ? (
+                <p
+                  role="alert"
+                  data-testid="agent-save-error"
+                  className="px-3 text-[12px] text-red-500"
+                >
+                  {saveErrorText}
+                </p>
+              ) : null}
+            </div>
           </div>
           <div className="flex items-center justify-between px-3 py-2 border-t border-mid-gray/15">
             <span className="text-[13px] font-medium text-text">
@@ -442,10 +529,16 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
               {t("meetings.agent.audioNever")}
             </span>
           </div>
-          <p className="px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
+          <p className="prose-measure px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
+            {t("meetings.agent.liveOnlyHint", {
+              past: t("meetings.agent.pastMeetingsLabel"),
+              todos: t("meetings.agent.todosLabel"),
+            })}
+          </p>
+          <p className="prose-measure px-2 pt-1 text-[11.5px] leading-[16px] text-mid-gray">
             {t(
               "meetings.agent.disabledSwitchesHint",
-              "When Agent access is off, these two switches show greyed out and can't be changed.",
+              "When Agent access is off, these switches show greyed out and can't be changed.",
             )}
           </p>
         </section>
@@ -455,7 +548,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
             <h3 className="text-[14px] font-semibold text-text">
               {t("meetings.agent.connectHeading")}
             </h3>
-            <p className="text-[12.5px] text-mid-gray">
+            <p className="prose-measure text-[12.5px] text-mid-gray">
               {t(
                 "meetings.agent.connectSubtitle",
                 "Add this to your agent's MCP settings:",
@@ -481,7 +574,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
             {copyFallbackHint ? (
               <p
                 data-testid="agent-copy-fallback-hint"
-                className="text-[11.5px] leading-[16px] text-mid-gray"
+                className="prose-measure text-[11.5px] leading-[16px] text-mid-gray"
               >
                 {t(
                   "meetings.agent.copyFallbackHint",
@@ -523,7 +616,7 @@ export const AgentAccessSection: React.FC<AgentAccessSectionProps> = ({
           </ul>
         )}
       </section>
-    </div>
+    </PageContainer>
   );
 };
 
@@ -544,6 +637,7 @@ export const AgentAccessView: React.FC<AgentAccessViewProps> = ({
   const [enabled, setEnabled] = useState(false);
   const [live, setLive] = useState(true);
   const [past, setPast] = useState(true);
+  const [todos, setTodos] = useState(false);
   const [reads, setReads] = useState<AgentReadAuditRow[]>([]);
   const [copied, setCopied] = useState(false);
   const [copyFallbackHint, setCopyFallbackHint] = useState(false);
@@ -556,6 +650,7 @@ export const AgentAccessView: React.FC<AgentAccessViewProps> = ({
     setEnabled(snapshot.enabled);
     setLive(snapshot.allow_live_meeting);
     setPast(snapshot.allow_past_meetings);
+    setTodos(Boolean(snapshot.allow_todos));
     setReads(
       snapshot.recent_reads
         .slice(0, MAX_VISIBLE_READS)
@@ -622,6 +717,7 @@ export const AgentAccessView: React.FC<AgentAccessViewProps> = ({
         enabled,
         allow_live_meeting: live,
         allow_past_meetings: past,
+        allow_todos: todos,
         recent_reads: reads,
       };
       const outcome = await applyAgentAccessMutation(previous, saveFn);
@@ -632,9 +728,20 @@ export const AgentAccessView: React.FC<AgentAccessViewProps> = ({
         setSaveErrorText(
           t("meetings.agent.saveError", "Couldn't save. Try again."),
         );
+      } else if (slot === "master") {
+        // The page's own switch already shows the saved state from the command's reply.
+        void useSettingsStore
+          .getState()
+          .refreshSettings()
+          .catch((error) => {
+            console.error(
+              "Failed to refresh settings after saving agent access switch:",
+              error,
+            );
+          });
       }
     },
-    [applySnapshot, enabled, live, past, reads, t],
+    [applySnapshot, enabled, live, past, reads, t, todos],
   );
 
   const handleCopyCommand = useCallback(async () => {
@@ -667,15 +774,25 @@ export const AgentAccessView: React.FC<AgentAccessViewProps> = ({
       enabled={enabled}
       allowLiveMeeting={live}
       allowPastMeetings={past}
+      allowTodos={todos}
       recentReads={reads}
       onToggleEnabled={(next) =>
         void handleSave("master", () => client.setAgentAccessEnabled(next))
       }
       onToggleLiveMeeting={(next) =>
-        void handleSave("live", () => client.setAgentAccessScope(next, past))
+        void handleSave("live", () =>
+          client.setAgentAccessScope(next, past, todos),
+        )
       }
       onTogglePastMeetings={(next) =>
-        void handleSave("past", () => client.setAgentAccessScope(live, next))
+        void handleSave("past", () =>
+          client.setAgentAccessScope(live, next, todos),
+        )
+      }
+      onToggleTodos={(next) =>
+        void handleSave("todos", () =>
+          client.setAgentAccessScope(live, past, next),
+        )
       }
       onCopyCommand={handleCopyCommand}
       copied={copied}

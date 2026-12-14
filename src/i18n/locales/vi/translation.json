@@ -720,7 +720,9 @@
           "title": "ggml",
           "description": "Suy luận hiệu suất cao của mô hình nhận dạng giọng nói tự động Whisper của OpenAI",
           "details": "Coco Voice sử dụng ggml để xử lý chuyển đổi giọng nói thành văn bản nhanh, cục bộ. Cảm ơn công việc tuyệt vời của Georgi Gerganov và các cộng tác viên."
-        }
+        },
+        "ccByModelDetails": "Được cấp phép theo CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).",
+        "ccByModelDetails_changed": "Được cấp phép theo CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Đã thay đổi: chuyển đổi sang {{format}} bởi {{converter}}."
       },
       "whatsNewUpdates": {
         "label": "Hiển thị điểm mới",
@@ -732,10 +734,10 @@
       "title": "Những gì kết nối mạng",
       "intro": "Giọng nói của bạn được chuyển thành văn bản ngay trên máy Mac này. Đây là những nơi phiên bản Coco Voice này có thể kết nối và dữ liệu mỗi nơi nhận được.",
       "leavesLabel": "Rời khỏi máy Mac của bạn:",
-      "openHeading": "Mỗi khi mở ứng dụng",
+      "openHeading": "Khi mở ứng dụng và trong lúc ứng dụng chạy",
       "githubName": "GitHub (các bản phát hành Coco Voice)",
-      "githubWhen": "Khi khởi chạy nếu kiểm tra cập nhật đang bật trong Cài đặt",
-      "githubLeaves": "yêu cầu danh sách bản phát hành và tệp cập nhật nếu bạn cài đặt. Không có giọng nói và không có văn bản.",
+      "githubWhen": "Khi khởi chạy, sau đó khoảng 6 giờ một lần trong lúc ứng dụng chạy, nếu tính năng kiểm tra cập nhật đang bật trong Cài đặt",
+      "githubLeaves": "yêu cầu danh sách bản phát hành và yêu cầu tệp cập nhật khi tìm thấy phiên bản mới. Không có giọng nói và không có văn bản.",
       "updateChecksOn": "Đang bật kiểm tra cập nhật",
       "updateChecksOff": "Đã tắt kiểm tra cập nhật",
       "clickHeading": "Chỉ khi bạn bấm",
@@ -757,6 +759,7 @@
       "title": "Tác nhân có thể hỏi bạn",
       "label": "Cho phép tác nhân cục bộ hỏi bạn bằng giọng nói",
       "description": "Khi bật, các tác nhân cục bộ trên máy Mac này có thể hiện câu hỏi ngắn để bạn trả lời bằng giọng nói.",
+      "descriptionWithMeetings": "Khi bật, các tác nhân cục bộ trên máy Mac này có thể hiện câu hỏi ngắn để bạn trả lời bằng giọng nói. Để cho phép chúng đọc cả cuộc họp của bạn, hãy bật Cuộc họp → Quyền truy cập tác nhân.",
       "offByDefault": "Mặc định tắt · Chỉ lưu trên máy Mac này",
       "connectLabel": "Lệnh stdio cục bộ cho tác nhân của bạn",
       "copyCommand": "Sao chép"
@@ -870,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Đã gửi câu trả lời tới {{agent}}",
+      "answerSentTo": "Đã gửi câu trả lời",
       "manyMoreWaiting": "Còn {{count}} câu hỏi đang chờ",
       "meetingWaitingBadge": "? {{count}} đang chờ",
       "oneMoreWaiting": "Còn 1 câu hỏi đang chờ",
-      "promptLine": "{{agent}} hỏi: \"{{question}}\" · giữ {{key}} để trả lời"
+      "promptLine": "{{agent}} báo đang hỏi: \"{{question}}\" · giữ {{key}} để trả lời"
     },
     "meetingPill": {
       "recordingTime": "Đang ghi {{time}}",
@@ -900,6 +903,8 @@
       "appleOff": "Chưa chỉnh sửa: Apple AI đang tắt",
       "tooLong": "Quá dài, đã dán nguyên văn",
       "stoppedEarly": "Đã dán nguyên văn",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Lỗi tải mô hình, đã dán nguyên văn",
       "fallbackNeedsYou": "Chưa chỉnh sửa",
       "fallbackThisTake": "Đã dán nguyên văn"
@@ -913,6 +918,8 @@
       "appleOff": "Xử lý sau đang tắt: Apple Intelligence không khả dụng trên Mac này.",
       "tooLong": "Lần này xử lý sau không chạy: văn bản quá dài so với mô hình trên thiết bị.",
       "stoppedEarly": "Lần này xử lý sau không chạy: mô hình trên thiết bị đã dừng sớm.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Lần này xử lý sau không chạy: mô hình trên thiết bị không tải được."
     },
     "announce": "{{sentence}} Đã dán nguyên văn.",
@@ -933,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -1007,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} phút",
+      "dateAndUnderOneMin": "{{date}} · < 1 phút",
       "notesReady": "Ghi chú đã sẵn sàng",
       "transcriptOnly": "Chỉ bản chép lời",
       "exportMarkdown": "Export Markdown",
@@ -1092,6 +1101,7 @@
       "notesSoFarPending": "Ghi chú sẽ xuất hiện sau vài phút.",
       "nothingLeftOut": "Không bỏ sót nội dung nào.",
       "nothingWasSaid": "Không có gì được nói nên không có ghi chú.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice đã đóng trong khi tạo ghi chú.",
       "reasonNoModel": "Chưa tải mô hình làm sạch nào. Hãy tải một mô hình trong mục Mô hình.",
       "reasonUnavailable": "Ghi chú chưa khả dụng trên hệ thống này.",
@@ -1216,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "Cho phép một tác nhân AI trên máy Mac này (Claude Code, Cursor, Codex) đọc các cuộc họp của bạn khi bạn làm việc. Mặc định tắt cho đến khi bạn bật. Khi bật, các tác nhân AI bạn kết nối có thể đọc bản ghi lời và ghi chú cuộc họp của bạn. Tác nhân của bạn có thể gửi chúng tới dịch vụ đám mây riêng của nó theo điều khoản của dịch vụ đó. Bản thân Coco Voice không gửi bất kỳ dữ liệu nào. Có một công tắc riêng trong Cài đặt → Cài đặt khác để cho phép tác nhân hỏi bạn bằng giọng nói.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1228,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "Để chỉ chia sẻ cuộc họp đang diễn ra, hãy tắt “{{past}}” và “{{todos}}”.",
+      "disabledSwitchesHint": "Khi Quyền truy cập tác nhân tắt, các công tắc này bị làm mờ và không thể thay đổi.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Đã sao chép",
@@ -1242,7 +1253,15 @@
       "saveError": "Không thể lưu. Hãy thử lại.",
       "whenDate": "{{weekday}}, {{day}} {{month}} {{time}}",
       "whenToday": "Hôm nay {{time}}",
-      "whenYesterday": "Hôm qua {{time}}"
+      "whenYesterday": "Hôm qua {{time}}",
+      "todosLabel": "Quyết định và việc cần làm",
+      "todosDescription": "Quyết định và việc cần làm từ các cuộc họp của bạn, không kèm bản chép lời",
+      "readAskUser": "{{agent}} đã hỏi bạn một câu hỏi · {{when}}",
+      "readAskMeetings": "{{agent}} đã tìm \"{{query}}\" trong các cuộc họp của bạn · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} đã tìm kiếm trong các cuộc họp của bạn · {{when}}",
+      "readTodos": "{{agent}} đã đọc danh sách việc cần làm của bạn · {{when}}",
+      "readActions": "{{agent}} đã đọc các quyết định và việc cần làm của bạn · {{when}}",
+      "activeBeforeCaptureNotice": "Quyền truy cập tác nhân đang bật: tác nhân AI của bạn có thể đọc cuộc họp này trong khi đang chép lời."
     },
     "upcoming": {
       "title": "Coming up",
@@ -1273,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "Đã chọn {{count}}.",
-      "blockedWorkMarked": "Bạn đã đánh dấu là lịch công việc: không bao giờ đọc"
+      "blockedWorkMarked": "Bạn đã đánh dấu là lịch công việc: không bao giờ đọc",
+      "useWorkCalendarForNames": "Dùng lịch công việc này cho tên cuộc họp",
+      "workOptInOnNote": "{{account}} · Việc đọc chỉ diễn ra trên máy Mac này",
+      "workOptInOffNote": "{{account}} · Bị chặn theo mặc định cho đến khi bật"
     },
     "files": {
       "chooseFolder": "Chọn thư mục",
@@ -1373,8 +1395,8 @@
   "v022": {
     "about": {
       "checkForUpdatesButton": "Kiểm tra cập nhật",
-      "everyLaunchDesc": "github.com (kiểm tra cập nhật, có thể tắt trong Cài đặt)",
-      "everyLaunchTitle": "Mỗi khi khởi chạy",
+      "everyLaunchDesc": "github.com (kiểm tra cập nhật khi khởi chạy, sau đó khoảng 6 giờ một lần; có thể tắt trong Cài đặt)",
+      "everyLaunchTitle": "Khi khởi chạy, sau đó khoảng 6 giờ một lần",
       "heading": "Coco Voice {{version}}",
       "onDeviceContactsNone": "Làm sạch trên thiết bị (Apple Intelligence hoặc mô hình cục bộ) không liên hệ bất kỳ nơi nào trong số này.",
       "onlineSummaryIntro": "Giọng nói, cuộc họp và ghi chú của bạn ở lại trên máy Mac này. Đây là những nơi duy nhất ứng dụng liên hệ:",

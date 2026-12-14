@@ -2,12 +2,14 @@ import React, { type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useSettings } from "../../hooks/useSettings";
 import { HomeView } from "../home/HomeView";
+import { AgentAccessView } from "../meetings/AgentAccessView";
 import {
   AskMeetingsView,
   MeetingTodosPanel,
 } from "../meetings/AskMeetingsView";
 import { FoldersAndTemplatesView } from "../meetings/FoldersAndTemplatesView";
 import { MeetingHistoryHub } from "../meetings/MeetingHistoryExtras";
+import { queueMeetingCitationJump } from "../meetings/MeetingsList";
 import { RecordMeetingPage } from "../meetings/RecordMeetingPage";
 import type { MeetingsUi } from "../meetings/gate";
 import { AppProfilesView } from "../settings/AppProfilesView";
@@ -20,6 +22,7 @@ import CocoVoiceIcon from "../icons/CocoVoiceIcon";
 import { HistorySettings } from "../settings/history/HistorySettings";
 import { ModelsSettings } from "../settings/models/ModelsSettings";
 import { WordsAndCleanupV022 } from "../settings/post-processing/PostProcessingSettings";
+import { PageContainer } from "../ui";
 
 export type RouteDomain = "home" | "meetings" | "voice" | "shared";
 export type ShellGroup = "top" | "meetings" | "voice" | "bottom";
@@ -44,6 +47,7 @@ export const SHELL_ROUTES = [
     "sidebar.foldersAndTemplates",
     true,
   ),
+  r("meetings-agent", "meetings", "meetings", "sidebar.agentAccess", true),
   r("voice-history", "voice", "voice", "sidebar.dictationHistory", true),
   r("voice-profiles", "voice", "voice", "sidebar.perAppProfiles", true),
   r("voice-words", "voice", "voice", "sidebar.wordsAndCleanup", true),
@@ -64,6 +68,7 @@ const PH: Partial<Record<ShellSectionId, [string, string, RouteDomain]>> = {
     "sidebar.foldersAndTemplates",
     "meetings",
   ],
+  "meetings-agent": ["meetings.sidebar", "sidebar.agentAccess", "meetings"],
   "voice-profiles": ["sidebar.voiceSection", "sidebar.perAppProfiles", "voice"],
   about: ["sidebar.settings", "sidebar.about", "shared"],
 };
@@ -75,10 +80,7 @@ const ShellPage: React.FC<{
 }> = (p) => {
   const { t } = useTranslation();
   return (
-    <div
-      data-route-domain={p.d}
-      className="max-w-3xl w-full mx-auto space-y-1.5"
-    >
+    <PageContainer data-route-domain={p.d} className="space-y-1.5">
       <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-logo-primary">
         {t(p.e)}
       </p>
@@ -88,7 +90,7 @@ const ShellPage: React.FC<{
       <p className="text-[13px] leading-[18px] text-mid-gray">
         {t("sidebar.sectionPlaceholder")}
       </p>
-    </div>
+    </PageContainer>
   );
 };
 
@@ -137,13 +139,29 @@ export function renderShellSection(
   if (s === "meetings-ask")
     return (
       <div data-route-domain="meetings" className="w-full">
-        <AskMeetingsView />
+        <AskMeetingsView
+          onJumpToCitation={(citation) => {
+            if (typeof citation.meetingId !== "number" || !ex?.onNavigate)
+              return;
+            queueMeetingCitationJump({
+              meetingId: citation.meetingId,
+              startMs: citation.start_ms,
+            });
+            ex.onNavigate("meetings-history");
+          }}
+        />
       </div>
     );
   if (s === "meetings-folders")
     return (
       <div data-route-domain="meetings" className="w-full">
         <FoldersAndTemplatesView />
+      </div>
+    );
+  if (s === "meetings-agent")
+    return (
+      <div data-route-domain="meetings" className="w-full">
+        <AgentAccessView />
       </div>
     );
   if (s === "voice-profiles")

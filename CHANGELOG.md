@@ -6,6 +6,283 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.28.0](https://github.com/coco-research/Coco-Voice/compare/v0.27.0...v0.28.0) (2026-12-14)
+
+
+### Added
+
+* **meetings:** two-column notes and transcript split at &gt;=1080px page container ([#428](https://github.com/coco-research/Coco-Voice/issues/428)) ([7b6aeb5](https://github.com/coco-research/Coco-Voice/commit/7b6aeb5bdff35296c897948cfe610d2883bdb458))
+
+
+### Fixed
+
+* **meetings:** read the mic stream state under the gate before a probe ([#509](https://github.com/coco-research/Coco-Voice/issues/509)) ([25d97f8](https://github.com/coco-research/Coco-Voice/commit/25d97f8e7ec0124ab0a71c2240bc12d6c991b6fe))
+* **meetings:** show error alerts on retry-notes and add-audio failures and unify split layout ([#510](https://github.com/coco-research/Coco-Voice/issues/510)) ([9f4cb0d](https://github.com/coco-research/Coco-Voice/commit/9f4cb0d8fa0a1ff125905e1777688767c58683c1))
+* **updater:** check for updates every six hours while the app runs ([#462](https://github.com/coco-research/Coco-Voice/issues/462)) ([76d90ce](https://github.com/coco-research/Coco-Voice/commit/76d90ce9c6c4b7eda628fe58fa17f7f0f48dbc0c))
+
+## [0.27.0](https://github.com/coco-research/Coco-Voice/compare/v0.26.1...v0.27.0) (2026-12-14)
+
+
+### Added
+
+* **catalog:** add Gemma 4 E4B as a local text model ([#495](https://github.com/coco-research/Coco-Voice/issues/495)) ([ea031c0](https://github.com/coco-research/Coco-Voice/commit/ea031c0a3364a2528d27bc29726e238c652304f0))
+* **catalog:** record each model's maker and country ([#489](https://github.com/coco-research/Coco-Voice/issues/489)) ([4f15bbf](https://github.com/coco-research/Coco-Voice/commit/4f15bbfb4562a2e1a29b751cc6854c654ba1c571))
+* **cli:** add a headless take eval that times each stage ([#500](https://github.com/coco-research/Coco-Voice/issues/500)) ([8e7dd49](https://github.com/coco-research/Coco-Voice/commit/8e7dd4964237acc5b1cc41b601c7cff01231f8fc))
+* **llm:** native prompt formats for Granite 4.2, Ministral 3 and Gemma 4 ([#466](https://github.com/coco-research/Coco-Voice/issues/466)) ([ca2b9fe](https://github.com/coco-research/Coco-Voice/commit/ca2b9fe58e6379bc1a251219ff28fd303640817f))
+* **mcp:** let agents list meeting decisions and to-dos without the transcript ([#491](https://github.com/coco-research/Coco-Voice/issues/491)) ([54bc740](https://github.com/coco-research/Coco-Voice/commit/54bc7400c45e4273661b05f61d1a2cfca94bc21f))
+* **ui:** replace narrow page wrappers with full-width PageContainer and 70ch prose cap ([#427](https://github.com/coco-research/Coco-Voice/issues/427)) ([2909c49](https://github.com/coco-research/Coco-Voice/commit/2909c493ccb4ac3f96c41fb248da2b707edde92c))
+
+
+### Fixed
+
+* **cleanup:** paste raw text when dictation clean-up passes 20 seconds ([#478](https://github.com/coco-research/Coco-Voice/issues/478)) ([3927058](https://github.com/coco-research/Coco-Voice/commit/3927058cf949724232c808c80c92ebf1a1badadd))
+* **i18n:** build the agent access intro from one key ([#492](https://github.com/coco-research/Coco-Voice/issues/492)) ([a90d14a](https://github.com/coco-research/Coco-Voice/commit/a90d14a6b6e8eb5b640d172177fa5cd02b78271f))
+* **llm:** give every provider request a deadline ([#472](https://github.com/coco-research/Coco-Voice/issues/472)) ([fd93a06](https://github.com/coco-research/Coco-Voice/commit/fd93a06dfe87652b68a57dea0f44eb14eebdfdaa))
+* **llm:** keep provider error bodies out of model list errors ([#499](https://github.com/coco-research/Coco-Voice/issues/499)) ([69303cf](https://github.com/coco-research/Coco-Voice/commit/69303cf9a85f3960c91a3d88ba5e2d97e3eaf5e7))
+* **local-llm:** use the Granite prompt format for hybrid Granite models ([#487](https://github.com/coco-research/Coco-Voice/issues/487)) ([c4bb322](https://github.com/coco-research/Coco-Voice/commit/c4bb322515305c3f01002e6ca18205fd39e87167))
+* **mcp:** blank actions audit titles and test two refusal paths ([#503](https://github.com/coco-research/Coco-Voice/issues/503)) ([a861157](https://github.com/coco-research/Coco-Voice/commit/a861157b807577619c6048ee9ec740cb2ffb7efe))
+* **meetings:** end a recovered meeting at its last saved segment ([#488](https://github.com/coco-research/Coco-Voice/issues/488)) ([ec6ffeb](https://github.com/coco-research/Coco-Voice/commit/ec6ffeb28835b0b22ce811ec47f0da73a7d52fde))
+* **meetings:** end the notes job when it panics or the store will not open ([#474](https://github.com/coco-research/Coco-Voice/issues/474)) ([1bb3e8e](https://github.com/coco-research/Coco-Voice/commit/1bb3e8e407b380934ab43bb8a4c3c1d2c2aac670))
+* **meetings:** give every notes model call and job a deadline ([#475](https://github.com/coco-research/Coco-Voice/issues/475)) ([901a81f](https://github.com/coco-research/Coco-Voice/commit/901a81f8748067215b8cdfed6b65cfd6ab6bb0c4))
+* **meetings:** log a content-free timing line per live chunk ([#508](https://github.com/coco-research/Coco-Voice/issues/508)) ([7416bd4](https://github.com/coco-research/Coco-Voice/commit/7416bd44994494e6e06284edf8d5755145362294))
+* **meetings:** recover the Me mic stream after errors and device changes ([#505](https://github.com/coco-research/Coco-Voice/issues/505)) ([1a2ee91](https://github.com/coco-research/Coco-Voice/commit/1a2ee91732d7f59d71ee37c8e40b1fdf84ead315))
+* **meetings:** show a failed transcription with Retry instead of "Nothing was said" ([#485](https://github.com/coco-research/Coco-Voice/issues/485)) ([1b290c9](https://github.com/coco-research/Coco-Voice/commit/1b290c928fbfbdb04f008749b3207482de68b76f))
+* **meetings:** undo the optimistic notes retry when the retry fails ([#483](https://github.com/coco-research/Coco-Voice/issues/483)) ([c95d1ae](https://github.com/coco-research/Coco-Voice/commit/c95d1ae93e3d9954575e1f3c42be1cabe39ddf70))
+* **notes:** accept grouped citations and keep bracketed prose as text ([#467](https://github.com/coco-research/Coco-Voice/issues/467)) ([9b518ad](https://github.com/coco-research/Coco-Voice/commit/9b518ad896d96ca46b3a76bbd1d12f9b51877a1b))
+* **settings:** add a Keychain store for cloud API keys, not yet wired in ([#468](https://github.com/coco-research/Coco-Voice/issues/468)) ([be62e4c](https://github.com/coco-research/Coco-Voice/commit/be62e4c0a44af5a7c1dce58df41695d9698338d1))
+* **settings:** handle the timed-out clean-up note in the banner switch ([#481](https://github.com/coco-research/Coco-Voice/issues/481)) ([3dcd820](https://github.com/coco-research/Coco-Voice/commit/3dcd820d95cd25b3ffe969bed87cb6645802e260))
+* **settings:** keep cloud API keys in the macOS Keychain ([#469](https://github.com/coco-research/Coco-Voice/issues/469)) ([375c0df](https://github.com/coco-research/Coco-Voice/commit/375c0df5e1a7d3908a6d0e86d3937cdc1bc563c5))
+* **settings:** keep Keychain calls outside the settings file lock ([#486](https://github.com/coco-research/Coco-Voice/issues/486)) ([f8fa314](https://github.com/coco-research/Coco-Voice/commit/f8fa314cff802d60d0404ceb5a3914b9733a63fa))
+* **settings:** report a failed settings save instead of panicking ([#494](https://github.com/coco-research/Coco-Voice/issues/494)) ([2998329](https://github.com/coco-research/Coco-Voice/commit/29983291ccc75388951f036612c52218716af1e4))
+* **settings:** save API keys on a blocking worker and log refused saves ([#484](https://github.com/coco-research/Coco-Voice/issues/484)) ([6147f25](https://github.com/coco-research/Coco-Voice/commit/6147f25934520f38ac751fd6714a3f435df07403))
+
+## [0.26.1](https://github.com/coco-research/Coco-Voice/compare/v0.26.0...v0.26.1) (2026-12-08)
+
+
+### Fixed
+
+* **mcp:** lead every refusal with how to fix it ([#464](https://github.com/coco-research/Coco-Voice/issues/464)) ([0cd53cb](https://github.com/coco-research/Coco-Voice/commit/0cd53cb6d069582d76682c20a538d4e5dde4ac29))
+* **meetings:** always write a fresh backup before a database update ([#459](https://github.com/coco-research/Coco-Voice/issues/459)) ([cf28ddb](https://github.com/coco-research/Coco-Voice/commit/cf28ddb384bcc054ea5080ccc04a50907e704acb)), closes [#455](https://github.com/coco-research/Coco-Voice/issues/455) [#456](https://github.com/coco-research/Coco-Voice/issues/456)
+* **meetings:** say how to share only the live meeting on Agent access ([#463](https://github.com/coco-research/Coco-Voice/issues/463)) ([eeb1d4a](https://github.com/coco-research/Coco-Voice/commit/eeb1d4a078df7d06b75515fbfb842df9977fc317))
+* **settings:** name Meetings → Agent access in the agents card when Meetings is off ([#461](https://github.com/coco-research/Coco-Voice/issues/461)) ([ef33c4a](https://github.com/coco-research/Coco-Voice/commit/ef33c4acef22d4dbb611070cc7dd74f2665979e0))
+
+## [0.26.0](https://github.com/coco-research/Coco-Voice/compare/v0.25.2...v0.26.0) (2026-12-06)
+
+
+### Added
+
+* **mcp:** add get_meeting_markdown ([#446](https://github.com/coco-research/Coco-Voice/issues/446)) ([c98eeff](https://github.com/coco-research/Coco-Voice/commit/c98eefff7a60abd383a1d908a9bba515d1338298))
+* **mcp:** page list_meetings and add a date range and a change token ([#447](https://github.com/coco-research/Coco-Voice/issues/447)) ([bfdf57a](https://github.com/coco-research/Coco-Voice/commit/bfdf57a1f05d35ba10b254996b7f26c05ace5c62))
+
+
+### Fixed
+
+* **meetings:** check an existing pre-update backup before reusing it ([#454](https://github.com/coco-research/Coco-Voice/issues/454)) ([7d951fe](https://github.com/coco-research/Coco-Voice/commit/7d951fe502a9377c86e6613d48d0867c5699ad73)), closes [#448](https://github.com/coco-research/Coco-Voice/issues/448)
+
+## [0.25.2](https://github.com/coco-research/Coco-Voice/compare/v0.25.1...v0.25.2) (2026-12-02)
+
+
+### Fixed
+
+* **mcp:** name the switch and screen in every refusal and add agent_access_status ([#443](https://github.com/coco-research/Coco-Voice/issues/443)) ([0cbd772](https://github.com/coco-research/Coco-Voice/commit/0cbd772695633070cef8e85fb05b08fb853e5d14))
+
+## [0.25.1](https://github.com/coco-research/Coco-Voice/compare/v0.25.0...v0.25.1) (2026-12-02)
+
+
+### Fixed
+
+* **mcp:** drop unused queued_follow_up from ask_user so replies stay aligned with questions ([#439](https://github.com/coco-research/Coco-Voice/issues/439)) ([714427f](https://github.com/coco-research/Coco-Voice/commit/714427ffbec241726c1347d0b1adabde596ce15c))
+* **meetings:** bring back the Agent access page so agents can read meetings ([#441](https://github.com/coco-research/Coco-Voice/issues/441)) ([a91810f](https://github.com/coco-research/Coco-Voice/commit/a91810f403446f4316180549d43ca833d001fc94))
+
+## [0.25.0](https://github.com/coco-research/Coco-Voice/compare/v0.24.0...v0.25.0) (2026-12-02)
+
+
+### Added
+
+* **mcp:** unify stdio MCP server tool sets, ask_meetings/list_todos dispatch, and audit policy ([#433](https://github.com/coco-research/Coco-Voice/issues/433)) ([e79896c](https://github.com/coco-research/Coco-Voice/commit/e79896c2aaa3b0c43c3c64926d3b4eae86d7ff5f))
+
+## [0.24.0](https://github.com/coco-research/Coco-Voice/compare/v0.23.0...v0.24.0) (2026-12-02)
+
+
+### Added
+
+* **mcp:** add read_ask_meetings live re-check and sanitized agent-ask bridge revocation ([#432](https://github.com/coco-research/Coco-Voice/issues/432)) ([ebe1e66](https://github.com/coco-research/Coco-Voice/commit/ebe1e66a8a53311ea4b6b8689f97a11afcef17d1))
+
+## [0.23.0](https://github.com/coco-research/Coco-Voice/compare/v0.22.2...v0.23.0) (2026-12-02)
+
+
+### Added
+
+* **mcp:** fail-closed SQLite probes, audit sanitization, disk override, and read_todos ([#418](https://github.com/coco-research/Coco-Voice/issues/418)) ([c6c8c34](https://github.com/coco-research/Coco-Voice/commit/c6c8c3464cf97e45ab226a61783c848e3ed0690a))
+
+## [0.22.2](https://github.com/coco-research/Coco-Voice/compare/v0.22.1...v0.22.2) (2026-12-01)
+
+
+### Fixed
+
+* **mcp:** harden private dir/RO sqlite opens, add todos access scope, log bridge startup errors ([#414](https://github.com/coco-research/Coco-Voice/issues/414)) ([d0ce48c](https://github.com/coco-research/Coco-Voice/commit/d0ce48c6142b02dc05b2e12ca3c45491f3bd25f9))
+
+## [0.22.1](https://github.com/coco-research/Coco-Voice/compare/v0.22.0...v0.22.1) (2026-12-01)
+
+
+### Fixed
+
+* **docs:** keep at most one semver per release-please README line ([#423](https://github.com/coco-research/Coco-Voice/issues/423)) ([60df73f](https://github.com/coco-research/Coco-Voice/commit/60df73fd002690ec9a3631ea99f19b235bcb79bb))
+
+## [0.22.0](https://github.com/coco-research/Coco-Voice/compare/v0.21.0...v0.22.0) (2026-12-01)
+
+
+### Added
+
+* **models:** add MiniCPM5-2B catalog row, family template, and scoped anti-loop penalty ([#412](https://github.com/coco-research/Coco-Voice/issues/412)) ([1480847](https://github.com/coco-research/Coco-Voice/commit/1480847ec4746ed64aec8968324f3a52f2253610))
+
+
+### Fixed
+
+* **docs:** update README release versions to 0.21.0 and wire release-please generic updater ([#411](https://github.com/coco-research/Coco-Voice/issues/411)) ([306a3ec](https://github.com/coco-research/Coco-Voice/commit/306a3ec66d7456ed99dfa7ae9e98b3d917743825))
+
+## [0.21.0](https://github.com/coco-research/Coco-Voice/compare/v0.20.14...v0.21.0) (2026-12-01)
+
+
+### Added
+
+* **models:** add Qwen3-4B-Instruct-2507 as default local model ([#407](https://github.com/coco-research/Coco-Voice/issues/407)) ([b86564c](https://github.com/coco-research/Coco-Voice/commit/b86564c85d6bc20a4b0525739d6cf145f3107a17))
+
+## [0.20.14](https://github.com/coco-research/Coco-Voice/compare/v0.20.13...v0.20.14) (2026-12-01)
+
+
+### Fixed
+
+* **build:** emit worktree-safe git and env rerun directives for COCO_GIT_SHA ([#406](https://github.com/coco-research/Coco-Voice/issues/406)) ([1474fff](https://github.com/coco-research/Coco-Voice/commit/1474fff7235470367c1fcbede56e967dc46b457e))
+
+## [0.20.13](https://github.com/coco-research/Coco-Voice/compare/v0.20.12...v0.20.13) (2026-12-01)
+
+
+### Fixed
+
+* **meetings:** suppress speaker bleed on Me track, align track clocks, and sort live transcript ([#404](https://github.com/coco-research/Coco-Voice/issues/404)) ([72754f8](https://github.com/coco-research/Coco-Voice/commit/72754f8a285bb176f09c9add2addd32f06ad79c3))
+
+## [0.20.12](https://github.com/coco-research/Coco-Voice/compare/v0.20.11...v0.20.12) (2026-12-01)
+
+
+### Fixed
+
+* **meetings:** add 450 ms VAD pre-roll, loud-to-soft reset/gain, 25-30 s overlap split, and pause flush ([#400](https://github.com/coco-research/Coco-Voice/issues/400)) ([0dcb0ad](https://github.com/coco-research/Coco-Voice/commit/0dcb0ad80c33a285a162c2d51416dc7a19143a5e))
+
+## [0.20.11](https://github.com/coco-research/Coco-Voice/compare/v0.20.10...v0.20.11) (2026-12-01)
+
+
+### Fixed
+
+* enable multi-piece map-merge meeting notes past the 4,096 context limit ([#397](https://github.com/coco-research/Coco-Voice/issues/397)) ([149b200](https://github.com/coco-research/Coco-Voice/commit/149b200837a45ec7582d81ce927032fdf469cd61))
+
+## [0.20.10](https://github.com/coco-research/Coco-Voice/compare/v0.20.9...v0.20.10) (2026-11-30)
+
+
+### Fixed
+
+* carry cleaned meeting window titles, use local-time fallback, and show under-1-min duration ([#395](https://github.com/coco-research/Coco-Voice/issues/395)) ([c0c4709](https://github.com/coco-research/Coco-Voice/commit/c0c470988c0c99cce303f6574667c2311f1e5e47))
+* enable Qwen3-4B download on Models and show retry on failure ([#394](https://github.com/coco-research/Coco-Voice/issues/394)) ([7401420](https://github.com/coco-research/Coco-Voice/commit/7401420241b9d9d19be8c6e819d53c325d1ece8b))
+* keep notice descriptions readable in Light appearance ([#392](https://github.com/coco-research/Coco-Voice/issues/392)) ([db07c4a](https://github.com/coco-research/Coco-Voice/commit/db07c4a91d893fc600a0096545fad3d0ce408a1f))
+* keep the Try again button in the shortcut notice on one line ([#389](https://github.com/coco-research/Coco-Voice/issues/389)) ([06a2fc9](https://github.com/coco-research/Coco-Voice/commit/06a2fc9e916ec3c79ce23d58970ab25a7e99fd18))
+* match active calendar event at start, fix Coming up race, and add work-calendar opt-in ([#396](https://github.com/coco-research/Coco-Voice/issues/396)) ([f20f11d](https://github.com/coco-research/Coco-Voice/commit/f20f11dc00c2c59d44a6674bdecd99fffe4a4515))
+
+## [0.20.9](https://github.com/coco-research/Coco-Voice/compare/v0.20.8...v0.20.9) (2026-11-26)
+
+
+### Fixed
+
+* delete only the removed model's file from the Hugging Face cache ([#373](https://github.com/coco-research/Coco-Voice/issues/373)) ([069bfef](https://github.com/coco-research/Coco-Voice/commit/069bfefadabb2bb06b7e0ec28b51f32ebfe5dc1f))
+
+## [0.20.8](https://github.com/coco-research/Coco-Voice/compare/v0.20.7...v0.20.8) (2026-11-26)
+
+
+### Fixed
+
+* enforce prompt token budget when merging multi-piece meeting ask answers ([#374](https://github.com/coco-research/Coco-Voice/issues/374)) ([df1aca0](https://github.com/coco-research/Coco-Voice/commit/df1aca00720b06b15d0cd9da8f47cd9ef3356f98))
+
+## [0.20.7](https://github.com/coco-research/Coco-Voice/compare/v0.20.6...v0.20.7) (2026-11-26)
+
+
+### Fixed
+
+* serialize meeting pause with capture writes and enforce lock order ([#380](https://github.com/coco-research/Coco-Voice/issues/380)) ([cd0eec9](https://github.com/coco-research/Coco-Voice/commit/cd0eec9b591fbdfa508b2e78aa32f5a14356081e))
+
+## [0.20.6](https://github.com/coco-research/Coco-Voice/compare/v0.20.5...v0.20.6) (2026-11-26)
+
+
+### Fixed
+
+* push recent-scope segment limit into SQL query ([#375](https://github.com/coco-research/Coco-Voice/issues/375)) ([9f4dc90](https://github.com/coco-research/Coco-Voice/commit/9f4dc90e66a1536239a184b78ac32f8f0bfaf66f))
+
+## [0.20.5](https://github.com/coco-research/Coco-Voice/compare/v0.20.4...v0.20.5) (2026-11-26)
+
+
+### Fixed
+
+* credit the CC-BY-4.0 speech models in Acknowledgments and README ([#371](https://github.com/coco-research/Coco-Voice/issues/371)) ([c14577e](https://github.com/coco-research/Coco-Voice/commit/c14577ed12c3ab2cfddc43502d22e635626c05a8))
+
+## [0.20.4](https://github.com/coco-research/Coco-Voice/compare/v0.20.3...v0.20.4) (2026-11-26)
+
+
+### Fixed
+
+* **ci:** retry release uploads and clear leftover partial assets ([#364](https://github.com/coco-research/Coco-Voice/issues/364)) ([1e1b941](https://github.com/coco-research/Coco-Voice/commit/1e1b9417504ddc78f20e07de607aa69861509fb9))
+
+## [0.20.3](https://github.com/coco-research/Coco-Voice/compare/v0.20.2...v0.20.3) (2026-11-25)
+
+
+### Fixed
+
+* write meeting notes for longer meetings and follow custom template headings ([#355](https://github.com/coco-research/Coco-Voice/issues/355)) ([e9b9794](https://github.com/coco-research/Coco-Voice/commit/e9b979456acb6213acf577380e7a81ad773eb0e7))
+
+## [0.20.2](https://github.com/coco-research/Coco-Voice/compare/v0.11.0...v0.20.2) (2026-11-25)
+
+
+### Added
+
+* choose one-shot or pieces for meeting notes ([#244](https://github.com/coco-research/Coco-Voice/issues/244)) ([8bdcede](https://github.com/coco-research/Coco-Voice/commit/8bdcede7c47421cb523b4d9821b9551f7ae87f77))
+* **dictation:** add opt-in local stdio ask_user pill bridge ([#275](https://github.com/coco-research/Coco-Voice/issues/275)) ([244c447](https://github.com/coco-research/Coco-Voice/commit/244c4475cb45d9d9404aec5cdef96bbc21fc0beb))
+* **meetings:** add local SQLite BM25 index, cited meeting Q&A, and spoken WAV queries ([#269](https://github.com/coco-research/Coco-Voice/issues/269)) ([2ea16ab](https://github.com/coco-research/Coco-Voice/commit/2ea16ab571b278c860785feefa602946dbe8327b))
+* **meetings:** delete a meeting with its notes and audio ([#252](https://github.com/coco-research/Coco-Voice/issues/252)) ([eae0234](https://github.com/coco-research/Coco-Voice/commit/eae0234f2b9f3999339215b48faceea067f007e5))
+* **meetings:** enable meetings in macOS release builds only ([#264](https://github.com/coco-research/Coco-Voice/issues/264)) ([dbd5778](https://github.com/coco-research/Coco-Voice/commit/dbd577891822c3d922fc879effa90aeb9efa6f9c))
+* **meetings:** extract and sync cross-meeting spoken to-dos ([#274](https://github.com/coco-research/Coco-Voice/issues/274)) ([cda3eb4](https://github.com/coco-research/Coco-Voice/commit/cda3eb4e7634fa95e013988ae8e46c3aed969168))
+* **meetings:** list meetings and search them by any text ([#250](https://github.com/coco-research/Coco-Voice/issues/250)) ([64491f6](https://github.com/coco-research/Coco-Voice/commit/64491f63e924f6bec4bab135f5f4aeb16858a0ac))
+* merge meeting note lines across transcript pieces ([#242](https://github.com/coco-research/Coco-Voice/issues/242)) ([a4e7534](https://github.com/coco-research/Coco-Voice/commit/a4e7534a32c3950a3141221a19f06609486a09be))
+* **settings:** add What goes online network disclosure section to About ([#265](https://github.com/coco-research/Coco-Voice/issues/265)) ([dbd9355](https://github.com/coco-research/Coco-Voice/commit/dbd9355c4f92d2899dc9b4c64b7d7f073fb1e850))
+* **shell:** add grouped Home, Meetings, and Voice navigation shell ([#288](https://github.com/coco-research/Coco-Voice/issues/288)) ([e5dabd2](https://github.com/coco-research/Coco-Voice/commit/e5dabd23d0d37883f032586b16097b390a58312e))
+
+
+### Fixed
+
+* **ci:** create the folders ort-sys copies DLLs into on Windows ([#259](https://github.com/coco-research/Coco-Voice/issues/259)) ([413c1da](https://github.com/coco-research/Coco-Voice/commit/413c1da0f90f3e432a0bf8598413085964289a82))
+* **ci:** fetch Windows ONNX Runtime from NuGet, pinned by SHA-256 ([#263](https://github.com/coco-research/Coco-Voice/issues/263)) ([874054d](https://github.com/coco-research/Coco-Voice/commit/874054d186a8e141e14f7c5fff5b5f38f1c2df19))
+* keep a live meeting recording when the meeting store reopens ([#346](https://github.com/coco-research/Coco-Voice/issues/346)) ([0535b4f](https://github.com/coco-research/Coco-Voice/commit/0535b4faea2b862232997d91cd423396fbe5e4a0))
+* keep meeting Stop and Pause off the main thread and pause recording ([#351](https://github.com/coco-research/Coco-Voice/issues/351)) ([126f4e7](https://github.com/coco-research/Coco-Voice/commit/126f4e73a72ff5faec4f4d7e9753539cedb6db7d))
+* let a new meeting start after the last one finishes ([#342](https://github.com/coco-research/Coco-Voice/issues/342)) ([623509b](https://github.com/coco-research/Coco-Voice/commit/623509b98bae87c9acfc6ed4cf710b33b86ee509))
+* let Ask answer questions asked in different words ([#348](https://github.com/coco-research/Coco-Voice/issues/348)) ([5536d5f](https://github.com/coco-research/Coco-Voice/commit/5536d5fceeaba9fe3638701a8435161a72af47fe))
+* make the clean-up card download the clean-up model ([#344](https://github.com/coco-research/Coco-Voice/issues/344)) ([632b81a](https://github.com/coco-research/Coco-Voice/commit/632b81aa5b85c288ecdce96507fa9af6cf2d00af))
+* **meetings:** drop the second MeetingSegment definition ([#262](https://github.com/coco-research/Coco-Voice/issues/262)) ([413c5f1](https://github.com/coco-research/Coco-Voice/commit/413c5f17dfc03c6ddf6a16ef30fd4c9e83918e87))
+* **meetings:** keep a meeting chunk waiting out a dictation stream ([#238](https://github.com/coco-research/Coco-Voice/issues/238)) ([4fa7726](https://github.com/coco-research/Coco-Voice/commit/4fa7726717ecdc1b165bc1c9132ee23315d2f68e))
+* **meetings:** keep the tap IO thread off the pool after a stop ([#236](https://github.com/coco-research/Coco-Voice/issues/236)) ([696ac48](https://github.com/coco-research/Coco-Voice/commit/696ac48553ba23adaeb8a301c2ad0a1ca05520fc))
+* **meetings:** let the meeting planner pin the installed ONNX Parakeet ([#225](https://github.com/coco-research/Coco-Voice/issues/225)) ([f717536](https://github.com/coco-research/Coco-Voice/commit/f7175361474441191899ad2817dad1013cbf5c60))
+* **meetings:** make history re-transcribe take the meeting lock ([#239](https://github.com/coco-research/Coco-Voice/issues/239)) ([da42606](https://github.com/coco-research/Coco-Voice/commit/da42606d1fb237d14aba03ff8bd1acd36e9c858b))
+* **models:** surface typed model download failure cause and Try again ([#306](https://github.com/coco-research/Coco-Voice/issues/306)) ([6efab75](https://github.com/coco-research/Coco-Voice/commit/6efab75ac4b888cb50bc815997a778842f4e73f7))
+* open the cited meeting when you click a source in Ask ([#331](https://github.com/coco-research/Coco-Voice/issues/331)) ([9129cb7](https://github.com/coco-research/Coco-Voice/commit/9129cb7036d76dc49ecd4d7ac853707b8f1aea66))
+* report failed meeting deletes and never show sample lines as a transcript ([#327](https://github.com/coco-research/Coco-Voice/issues/327)) ([4ee81b4](https://github.com/coco-research/Coco-Voice/commit/4ee81b4257f5d033a28e3d78a9926d55e89ee2ad))
+* say "Still working" on a busy press and lock the model picker while recording ([#253](https://github.com/coco-research/Coco-Voice/issues/253)) ([409caa5](https://github.com/coco-research/Coco-Voice/commit/409caa5732a5d4e7f82e040d4bf75f0fbc0b1742)), closes [#218](https://github.com/coco-research/Coco-Voice/issues/218)
+* say Google Meet is in a call only when the tab shows a meeting code ([#326](https://github.com/coco-research/Coco-Voice/issues/326)) ([43f1153](https://github.com/coco-research/Coco-Voice/commit/43f1153f2cf6be13b3b41b31e689794cdf1c69be))
+* settings labels, the coming-up meeting status, and the frontend suite in CI ([#328](https://github.com/coco-research/Coco-Voice/issues/328)) ([8ba12cd](https://github.com/coco-research/Coco-Voice/commit/8ba12cdce6e62791c28eb268b585e4f5a0e28a61))
+* show the first try-it take once in onboarding ([#338](https://github.com/coco-research/Coco-Voice/issues/338)) ([8b37487](https://github.com/coco-research/Coco-Voice/commit/8b374873a7c8c015d1ff05626c8098f1584308ed))
+* spot a stale Accessibility entry on the permission screen ([#303](https://github.com/coco-research/Coco-Voice/issues/303)) ([97a73b3](https://github.com/coco-research/Coco-Voice/commit/97a73b34013aec1c7ee02fe08de6a1ef09f5dd40))
+* treat a permission check that can't complete as not granted ([#248](https://github.com/coco-research/Coco-Voice/issues/248)) ([3082746](https://github.com/coco-research/Coco-Voice/commit/3082746a1253fa30bddc57dce8d4e669576c7f80)), closes [#217](https://github.com/coco-research/Coco-Voice/issues/217)
+* use the chosen note template when writing meeting notes ([#333](https://github.com/coco-research/Coco-Voice/issues/333)) ([47389f5](https://github.com/coco-research/Coco-Voice/commit/47389f561be9e1bf5be5621ce4462dc5e53f11a7))
+
+
+### Miscellaneous
+
+* bring the 0.20 line to main ([fd9ea8f](https://github.com/coco-research/Coco-Voice/commit/fd9ea8f111661e6586e5a6f015034513045d6a42))
+
 ## [0.11.0](https://github.com/coco-research/Coco-Voice/compare/v0.10.1...v0.11.0) (2026-11-17)
 
 

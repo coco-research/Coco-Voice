@@ -7,9 +7,11 @@ import {
   type Result,
 } from "../../bindings.meetings";
 import { useTranslation } from "react-i18next";
+import { useAgentAccessEnabled } from "./AgentAccessActiveNotice";
 import { ConsentDialog, formatMeetingClock } from "./MeetingEntryPanels";
 import { MeetingsList } from "./MeetingsList";
 import { runOptimisticCommand } from "./optimisticCommand";
+import { PageContainer } from "../ui";
 
 const DOT_FILLED = "●";
 const MORE_DOTS = "…";
@@ -178,6 +180,7 @@ export const AddAudioControl: React.FC<{
 }> = ({ onConfirmAppendAudio }) => {
   const { t } = useTranslation();
   const [consentOpen, setConsentOpen] = useState(false);
+  const agentAccessEnabled = useAgentAccessEnabled(true, consentOpen);
 
   return (
     <section
@@ -209,6 +212,7 @@ export const AddAudioControl: React.FC<{
       </div>
       <ConsentDialog
         open={consentOpen}
+        agentAccessEnabled={agentAccessEnabled}
         onConfirmStart={() => {
           setConsentOpen(false);
           onConfirmAppendAudio();
@@ -715,7 +719,7 @@ export const MeetingHistoryHub: React.FC<{
   ];
 
   return (
-    <div className="max-w-3xl w-full mx-auto space-y-3">
+    <PageContainer className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">{tabRow}</div>
       {trashAudioLeftWarning && (
         <p
@@ -784,6 +788,6 @@ export const MeetingHistoryHub: React.FC<{
           }}
         />
       ) : null}
-    </div>
+    </PageContainer>
   );
 };

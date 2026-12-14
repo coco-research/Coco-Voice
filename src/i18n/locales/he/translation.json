@@ -720,7 +720,9 @@
           "title": "ggml",
           "description": "הסקה מהירה לביצועים גבוהים עבור מודל זיהוי הדיבור Whisper של OpenAI",
           "details": "Coco Voice משתמש ב-ggml לתמלול מהיר ומקומי. תודה לעבודה המדהימה של Georgi Gerganov וכל התורמים."
-        }
+        },
+        "ccByModelDetails": "ברישיון CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).",
+        "ccByModelDetails_changed": "ברישיון CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). שונה: הומר ל-{{format}} על ידי {{converter}}."
       },
       "whatsNewUpdates": {
         "label": "הצג מה חדש",
@@ -732,10 +734,10 @@
       "title": "מה יוצא לרשת",
       "intro": "הדיבור שלך הופך לטקסט ב-Mac הזה. אלה המקומות שגרסה זו של Coco Voice יכולה לפנות אליהם ומה כל אחד מהם מקבל.",
       "leavesLabel": "יוצא מה-Mac שלך:",
-      "openHeading": "בכל פתיחה של האפליקציה",
+      "openHeading": "בפתיחת האפליקציה ובזמן שהיא פועלת",
       "githubName": "GitHub (גרסאות Coco Voice)",
-      "githubWhen": "בהפעלה כאשר בדיקת עדכונים מופעלת בהגדרות",
-      "githubLeaves": "בקשה לרשימת הגרסאות וקובץ העדכון אם מתקינים אותו. ללא קול וללא טקסט.",
+      "githubWhen": "בהפעלה ואחר כך בערך כל 6 שעות בזמן שהאפליקציה פועלת, כאשר בדיקת עדכונים מופעלת בהגדרות",
+      "githubLeaves": "בקשה לרשימת הגרסאות ובקשה לקובץ העדכון כשנמצאת גרסה חדשה. ללא קול וללא טקסט.",
       "updateChecksOn": "בדיקת עדכונים פעילה",
       "updateChecksOff": "בדיקת עדכונים כבויה",
       "clickHeading": "רק בעת לחיצה",
@@ -757,6 +759,7 @@
       "title": "סוכנים יכולים לשאול אותך",
       "label": "אפשר לסוכנים מקומיים לשאול אותך בקול",
       "description": "כשהאפשרות פעילה, סוכנים מקומיים ב-Mac זה יכולים להציג שאלה קצרה בכמוסה כדי שתענה בקול.",
+      "descriptionWithMeetings": "כשהאפשרות פעילה, סוכנים מקומיים ב-Mac זה יכולים להציג שאלה קצרה בכמוסה כדי שתענה בקול. כדי לאפשר להם לקרוא גם את הפגישות שלך, הפעל פגישות ← גישת סוכן.",
       "offByDefault": "כבוי כברירת מחדל · נשאר ב-Mac זה",
       "connectLabel": "פקודת stdio מקומית לסוכן שלך",
       "copyCommand": "העתק"
@@ -870,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "התשובה נשלחה אל {{agent}}",
+      "answerSentTo": "התשובה נשלחה",
       "manyMoreWaiting": "עוד {{count}} שאלות ממתינות",
       "meetingWaitingBadge": "? {{count}} ממתינות",
       "oneMoreWaiting": "שאלה אחת נוספת ממתינה",
-      "promptLine": "{{agent}} שואל: \"{{question}}\" · החזק {{key}} כדי לענות"
+      "promptLine": "{{agent}} מציין שהוא שואל: \"{{question}}\" · החזק {{key}} כדי לענות"
     },
     "meetingPill": {
       "recordingTime": "מקליט {{time}}",
@@ -900,6 +903,8 @@
       "appleOff": "ללא עריכה: Apple AI כבוי",
       "tooLong": "ארוך מדי, הודבק כפי שהוא",
       "stoppedEarly": "הודבק כפי שהוא",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "המודל לא נטען, הודבק כפי שהוא",
       "fallbackNeedsYou": "ללא עריכה",
       "fallbackThisTake": "הודבק כפי שהוא"
@@ -913,6 +918,8 @@
       "appleOff": "העיבוד המשלים כבוי: Apple Intelligence אינו זמין ב-Mac הזה.",
       "tooLong": "העיבוד המשלים לא רץ הפעם: הטקסט היה ארוך מדי עבור המודל המקומי.",
       "stoppedEarly": "העיבוד המשלים לא רץ הפעם: המודל המקומי נעצר מוקדם.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "העיבוד המשלים לא רץ הפעם: המודל המקומי לא נטען."
     },
     "announce": "{{sentence}} הטקסט הודבק כפי שהוא.",
@@ -933,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -1007,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} דק׳",
+      "dateAndUnderOneMin": "{{date}} · < 1 דק׳",
       "notesReady": "הסיכום מוכן",
       "transcriptOnly": "תמלול בלבד",
       "exportMarkdown": "Export Markdown",
@@ -1092,6 +1101,7 @@
       "notesSoFarPending": "הערות מופיעות אחרי כמה דקות.",
       "nothingLeftOut": "שום דבר לא נשמט.",
       "nothingWasSaid": "לא נאמר דבר, ולכן אין הערות.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice נסגר בזמן יצירת ההערות.",
       "reasonNoModel": "לא הורד מודל ניקוי. הורד אחד במודלים.",
       "reasonUnavailable": "הערות עדיין אינן זמינות במערכת זו.",
@@ -1216,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "אפשר לסוכן AI ב-Mac הזה (Claude Code, Cursor, Codex) לקרוא את הפגישות שלך בזמן העבודה. כבוי עד שתפעיל. כשהאפשרות מופעלת, סוכני AI שתחבר יוכלו לקרוא את התמלולים וההערות של הפגישות שלך. הסוכן שלך עשוי לשלוח אותם לשירות הענן שלו, בכפוף לתנאי אותו שירות. Coco Voice עצמו אינו שולח דבר. כדי לאפשר לסוכנים לשאול אתכם שאלה בקול, יש מתג נפרד בהגדרות → הגדרות נוספות.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1228,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "כדי לשתף רק את הפגישה שמתקיימת עכשיו, כבו את ״{{past}}״ ואת ״{{todos}}״.",
+      "disabledSwitchesHint": "כשגישת סוכן כבויה, המתגים האלה מופיעים מעומעמים ואי אפשר לשנות אותם.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "הועתק",
@@ -1242,7 +1253,15 @@
       "saveError": "לא ניתן היה לשמור. נסה שוב.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "היום {{time}}",
-      "whenYesterday": "אתמול {{time}}"
+      "whenYesterday": "אתמול {{time}}",
+      "todosLabel": "החלטות ומשימות",
+      "todosDescription": "החלטות ומשימות מהפגישות שלך, ללא התמלול",
+      "readAskUser": "{{agent}} שאל אותך שאלה · {{when}}",
+      "readAskMeetings": "{{agent}} חיפש בפגישות שלך \"{{query}}\" · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} חיפש בפגישות שלך · {{when}}",
+      "readTodos": "{{agent}} קרא את המשימות שלך · {{when}}",
+      "readActions": "{{agent}} קרא את ההחלטות והמשימות שלך · {{when}}",
+      "activeBeforeCaptureNotice": "גישת סוכן מופעלת: סוכן ה-AI שלך יכול לקרוא את הפגישה הזו בזמן שהיא מתומללת."
     },
     "upcoming": {
       "title": "Coming up",
@@ -1273,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "נבחרו {{count}}.",
-      "blockedWorkMarked": "סימנת זאת כעבודה: לעולם לא נקרא"
+      "blockedWorkMarked": "סימנת זאת כעבודה: לעולם לא נקרא",
+      "useWorkCalendarForNames": "השתמש ביומן עבודה זה לשמות פגישות",
+      "workOptInOnNote": "{{account}} · הקריאה נשארת ב-Mac זה",
+      "workOptInOffNote": "{{account}} · חסום כברירת מחדל עד להפעלה"
     },
     "files": {
       "chooseFolder": "בחירת תיקייה",
@@ -1373,8 +1395,8 @@
   "v022": {
     "about": {
       "checkForUpdatesButton": "בדוק עדכונים",
-      "everyLaunchDesc": "github.com (בדיקת עדכונים, ניתן לכבות בהגדרות)",
-      "everyLaunchTitle": "בכל הפעלה",
+      "everyLaunchDesc": "github.com (בדיקת עדכונים בהפעלה ואחר כך בערך כל 6 שעות; ניתן לכבות בהגדרות)",
+      "everyLaunchTitle": "בהפעלה ואחר כך בערך כל 6 שעות",
       "heading": "Coco Voice {{version}}",
       "onDeviceContactsNone": "ניקוי על המכשיר (Apple Intelligence או המודל המקומי) אינו יוצר קשר עם אף אחד מהם.",
       "onlineSummaryIntro": "הדיבור, הפגישות והסיכומים שלך נשארים ב-Mac זה. אלה המקומות היחידים שאליהם האפליקציה מתחברת:",

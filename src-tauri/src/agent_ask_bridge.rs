@@ -12,6 +12,7 @@
 //! - Answers live only in memory and are delivered solely to the asking
 //!   connection's reply channel (never pasted, never written to disk).
 
+use crate::mcp::Refusal;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs;
@@ -28,11 +29,11 @@ pub const MAX_LINE_BYTES: usize = 16 * 1024;
 pub const QUESTION_TIMEOUT_MS: u64 = 5 * 60 * 1000;
 
 pub const ERR_QUESTIONS_OFF: &str = "The person has turned questions off.";
+pub(crate) const ERR_EMPTY_QUESTION: &str = "Question was empty.";
+pub(crate) const ERR_INVALID_REQUEST: &str = "Invalid request.";
 pub const ERR_DECLINED: &str = "The person declined to answer.";
 pub const ERR_TIMEOUT: &str = "No answer within 5 minutes.";
-pub const ERR_NOT_RUNNING: &str = "Coco Voice isn't running.";
 pub const ERR_APP_QUIT: &str = "Coco Voice quit.";
-pub const ERR_WINDOWS_UNSUPPORTED: &str = "Not available on Windows yet";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentAskRequest {
@@ -46,6 +47,29 @@ pub struct AgentAskResponse {
     pub answer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refusal: Option<Refusal>,
+}
+
+#[cfg(unix)]
+impl AgentAskResponse {
+    // The queue emits only fixed local statuses. Keep the legacy error field for
+    // older callers, but only the typed field is used by the current MCP client.
+    fn refused(reason: &str) -> Self {
+        let refusal = match reason {
+            ERR_QUESTIONS_OFF => Refusal::AgentsCanAskDisabled,
+            ERR_EMPTY_QUESTION => Refusal::EmptyQuestion,
+            ERR_DECLINED => Refusal::VoiceQuestionDeclined,
+            ERR_TIMEOUT => Refusal::VoiceQuestionTimeout,
+            ERR_APP_QUIT => Refusal::VoiceAppQuit,
+            _ => Refusal::VoiceBridgeError,
+        };
+        Self {
+            answer: None,
+            error: Some(reason.to_string()),
+            refusal: Some(refusal),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -65,11 +89,28 @@ pub fn socket_path_in(data_dir: &Path) -> PathBuf {
     data_dir.join(SOCKET_FILE_NAME)
 }
 
-/// Sanitize an agent question to single-line plain text and cap it at 300 chars.
+/// Returns true for Unicode format (`Cf`) characters such as bidi overrides
+/// (`U+202A..=U+202E`, `U+2066..=U+2069`) and zero-width marks (`U+200B..=U+200F`,
+/// `U+2060`, `U+FEFF`). Shared by the MCP store and the socket bridge.
+pub fn is_unicode_format_char(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x0890..=0x0891 | 0x08E2
+        | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
+        | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F
+        | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F
+    )
+}
+
+/// Sanitize an agent question to single-line plain text (dropping `Cc` and `Cf` chars)
+/// and cap it at 300 chars.
 pub fn sanitize_and_truncate_question(raw: &str) -> String {
     let mut cleaned = String::with_capacity(raw.len().min(MAX_QUESTION_CHARS + 4));
     let mut prev_space = true;
     for ch in raw.chars() {
+        if is_unicode_format_char(ch) {
+            continue;
+        }
         if ch.is_control() {
             if (ch == '\n' || ch == '\r' || ch == '\t') && !prev_space {
                 cleaned.push(' ');
@@ -97,10 +138,14 @@ pub fn sanitize_and_truncate_question(raw: &str) -> String {
     out
 }
 
+/// Shared agent name filter: drops `Cc`/`Cf`, keeps ASCII graphic characters
+/// and spaces only, and caps at `MAX_AGENT_NAME_CHARS` (64).
 pub fn sanitize_agent_name(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| {
+            !c.is_control() && !is_unicode_format_char(*c) && (c.is_ascii_graphic() || *c == ' ')
+        })
         .collect::<String>()
         .trim()
         .chars()
@@ -214,7 +259,7 @@ impl AgentAskBridgeState {
         let agent_name = sanitize_agent_name(agent);
         let question_text = sanitize_and_truncate_question(question);
         if question_text.is_empty() {
-            return Err("Question was empty.");
+            return Err(ERR_EMPTY_QUESTION);
         }
         let (tx, rx) = mpsc::sync_channel(1);
         let item = PendingAsk {
@@ -312,7 +357,7 @@ pub fn reject_if_symlink(path: &Path) -> io::Result<()> {
             if meta.file_type().is_symlink() {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
-                    "refused: agent-ask socket path is a symlink",
+                    Refusal::UnsafeSocketPath,
                 ));
             }
             Ok(())
@@ -340,7 +385,7 @@ fn verify_peer_uid(stream: &std::os::unix::net::UnixStream) -> io::Result<()> {
         if peer_uid != expected_uid {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "refused: peer uid mismatch",
+                Refusal::PeerUidMismatch,
             ));
         }
         Ok(())
@@ -365,7 +410,7 @@ fn verify_peer_uid(stream: &std::os::unix::net::UnixStream) -> io::Result<()> {
         if cred.uid != expected_uid {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "refused: peer uid mismatch",
+                Refusal::PeerUidMismatch,
             ));
         }
         Ok(())
@@ -407,7 +452,7 @@ fn bind_secure_unix_socket(
         } else {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "refused: non-socket file exists at agent-ask socket path",
+                Refusal::UnsafeSocketPath,
             ));
         }
     }
@@ -464,6 +509,7 @@ impl AgentAskServer {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_loop = Arc::clone(&stop);
         let state_loop = Arc::clone(&state);
+        let dir_loop = data_dir.to_path_buf();
 
         let handle = std::thread::spawn(move || {
             while !stop_loop.load(Ordering::Relaxed) {
@@ -471,8 +517,9 @@ impl AgentAskServer {
                     Ok((stream, _addr)) => {
                         let st = Arc::clone(&state_loop);
                         let cb = Arc::clone(&on_overlay_event);
+                        let dir = dir_loop.clone();
                         std::thread::spawn(move || {
-                            handle_unix_client(stream, st, cb);
+                            handle_unix_client(stream, st, cb, &dir);
                         });
                     }
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
@@ -535,6 +582,7 @@ fn handle_unix_client(
     mut stream: std::os::unix::net::UnixStream,
     state: Arc<Mutex<AgentAskBridgeState>>,
     on_overlay_event: Arc<dyn Fn(AgentAskOverlayEvent) + Send + Sync>,
+    data_dir: &Path,
 ) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -549,32 +597,26 @@ fn handle_unix_client(
     let req: AgentAskRequest = match serde_json::from_str(line.trim()) {
         Ok(r) => r,
         Err(_) => {
-            let _ = write_response(
-                &mut stream,
-                &AgentAskResponse {
-                    answer: None,
-                    error: Some("Invalid request.".to_string()),
-                },
-            );
+            let _ = write_response(&mut stream, &AgentAskResponse::refused(ERR_INVALID_REQUEST));
             return;
         }
     };
 
+    // Re-read settings_store.json on disk before enqueue_at so a stale
+    // in-memory "on" flag cannot outlive an off toggle or symlinked settings file.
+    let disk_override = crate::mcp_store::read_agents_can_ask_disk_override(data_dir);
     let enqueued = {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(disk_enabled) = disk_override {
+            guard.set_enabled(disk_enabled);
+        }
         guard.enqueue_at(&req.agent, &req.question, now_epoch_ms())
     };
 
     let (rx, maybe_event) = match enqueued {
         Ok(pair) => pair,
         Err(reason) => {
-            let _ = write_response(
-                &mut stream,
-                &AgentAskResponse {
-                    answer: None,
-                    error: Some(reason.to_string()),
-                },
-            );
+            let _ = write_response(&mut stream, &AgentAskResponse::refused(reason));
             return;
         }
     };
@@ -587,15 +629,10 @@ fn handle_unix_client(
         Ok(Ok(answer)) => AgentAskResponse {
             answer: Some(answer),
             error: None,
+            refusal: None,
         },
-        Ok(Err(err)) => AgentAskResponse {
-            answer: None,
-            error: Some(err),
-        },
-        Err(_) => AgentAskResponse {
-            answer: None,
-            error: Some(ERR_TIMEOUT.to_string()),
-        },
+        Ok(Err(err)) => AgentAskResponse::refused(&err),
+        Err(_) => AgentAskResponse::refused(ERR_TIMEOUT),
     };
     let _ = write_response(&mut stream, &reply);
 }
@@ -619,38 +656,60 @@ pub fn send_question_over_socket(
     data_dir: &Path,
     agent: &str,
     question: &str,
-) -> Result<String, String> {
+) -> Result<String, Refusal> {
     let sock_path = socket_path_in(data_dir);
-    reject_if_symlink(&sock_path).map_err(|e| e.to_string())?;
+    reject_if_symlink(&sock_path).map_err(|e| {
+        e.get_ref()
+            .and_then(|source| source.downcast_ref::<Refusal>())
+            .copied()
+            .unwrap_or(Refusal::VoiceBridgeError)
+    })?;
     if !sock_path.exists() {
-        return Err(ERR_NOT_RUNNING.to_string());
+        return Err(Refusal::VoiceAppNotRunning);
     }
     let mut stream = std::os::unix::net::UnixStream::connect(&sock_path)
-        .map_err(|_| ERR_NOT_RUNNING.to_string())?;
+        .map_err(|_| Refusal::VoiceAppNotRunning)?;
     let req = AgentAskRequest {
         agent: sanitize_agent_name(agent),
         question: sanitize_and_truncate_question(question),
     };
-    let mut encoded = serde_json::to_string(&req).map_err(|e| e.to_string())?;
+    let mut encoded = serde_json::to_string(&req).map_err(|_| Refusal::VoiceBridgeError)?;
     encoded.push('\n');
     stream
         .write_all(encoded.as_bytes())
         .and_then(|()| stream.flush())
-        .map_err(|_| ERR_NOT_RUNNING.to_string())?;
+        .map_err(|_| Refusal::VoiceAppNotRunning)?;
 
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader
         .read_line(&mut line)
-        .map_err(|_| ERR_APP_QUIT.to_string())?;
+        .map_err(|_| Refusal::VoiceAppQuit)?;
     if line.trim().is_empty() {
-        return Err(ERR_APP_QUIT.to_string());
+        return Err(Refusal::VoiceAppQuit);
     }
-    let parsed: AgentAskResponse = serde_json::from_str(line.trim()).map_err(|e| e.to_string())?;
-    match (parsed.answer, parsed.error) {
-        (Some(answer), _) => Ok(answer),
-        (None, Some(err)) => Err(err),
-        (None, None) => Err(ERR_APP_QUIT.to_string()),
+    parse_answer(&line)
+}
+
+#[cfg(unix)]
+fn parse_answer(line: &str) -> Result<String, Refusal> {
+    let parsed: AgentAskResponse =
+        serde_json::from_str(line.trim()).map_err(|_| Refusal::VoiceBridgeError)?;
+    match (parsed.answer, parsed.refusal, parsed.error) {
+        (Some(answer), _, _) => Ok(answer),
+        (
+            None,
+            Some(
+                refusal @ (Refusal::AgentsCanAskDisabled
+                | Refusal::EmptyQuestion
+                | Refusal::VoiceQuestionDeclined
+                | Refusal::VoiceQuestionTimeout
+                | Refusal::VoiceAppQuit),
+            ),
+            _,
+        ) => Err(refusal),
+        (None, None, None) => Err(Refusal::VoiceAppQuit),
+        _ => Err(Refusal::VoiceBridgeError),
     }
 }
 
@@ -659,13 +718,40 @@ pub fn send_question_over_socket(
     _data_dir: &Path,
     _agent: &str,
     _question: &str,
-) -> Result<String, String> {
-    Err(ERR_WINDOWS_UNSUPPORTED.to_string())
+) -> Result<String, Refusal> {
+    Err(Refusal::VoiceUnsupported)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn only_typed_socket_refusals_supply_a_code() {
+        for raw in [
+            "synthetic bridge diagnostic",
+            "refused: agents_can_ask_disabled",
+            ERR_QUESTIONS_OFF,
+        ] {
+            let packet = serde_json::json!({"error": raw}).to_string();
+            assert_eq!(parse_answer(&packet), Err(Refusal::VoiceBridgeError));
+        }
+        for (legacy, refusal) in [
+            (ERR_QUESTIONS_OFF, Refusal::AgentsCanAskDisabled),
+            (ERR_EMPTY_QUESTION, Refusal::EmptyQuestion),
+            (ERR_DECLINED, Refusal::VoiceQuestionDeclined),
+            (ERR_TIMEOUT, Refusal::VoiceQuestionTimeout),
+            (ERR_APP_QUIT, Refusal::VoiceAppQuit),
+            (ERR_INVALID_REQUEST, Refusal::VoiceBridgeError),
+        ] {
+            let reply = serde_json::to_value(AgentAskResponse::refused(legacy)).unwrap();
+            assert_eq!(reply["error"], serde_json::json!(legacy));
+            assert_eq!(parse_answer(&reply.to_string()), Err(refusal));
+        }
+        let packet = r#"{"refusal":"agent_access_disabled"}"#;
+        assert_eq!(parse_answer(packet), Err(Refusal::VoiceBridgeError));
+    }
 
     #[test]
     fn question_is_plain_text_and_truncated_at_300_chars() {
@@ -731,7 +817,34 @@ mod tests {
     fn missing_socket_returns_not_running() {
         let dir = tempfile::tempdir().unwrap();
         let err = send_question_over_socket(dir.path(), "Claude", "Ready?").unwrap_err();
-        assert_eq!(err, ERR_NOT_RUNNING);
+        #[cfg(unix)]
+        assert_eq!(err, Refusal::VoiceAppNotRunning);
+        #[cfg(not(unix))]
+        assert_eq!(err, Refusal::VoiceUnsupported);
+    }
+
+    #[cfg(unix)]
+    fn short_socket_tempdir() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("cv")
+            .tempdir_in("/tmp")
+            .unwrap_or_else(|_| tempfile::tempdir().expect("tempdir"))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn short_socket_tempdir_stays_under_sun_len_and_cleans_up_on_drop() {
+        let dir = short_socket_tempdir();
+        let path = dir.path().to_path_buf();
+        let sock_path = socket_path_in(&path.join("d"));
+        assert!(
+            sock_path.as_os_str().len() < 96,
+            "socket path too long for SUN_LEN: {}",
+            sock_path.display()
+        );
+        assert!(path.exists());
+        drop(dir);
+        assert!(!path.exists(), "socket temp dir must be cleaned up on drop");
     }
 
     #[cfg(unix)]
@@ -739,8 +852,8 @@ mod tests {
     fn socket_created_with_0600_mode_refuses_symlinks_and_removes_on_drop() {
         use std::os::unix::fs::{symlink, PermissionsExt};
 
-        let dir = tempfile::tempdir().unwrap();
-        let sock_dir = dir.path().join("app-data");
+        let dir = short_socket_tempdir();
+        let sock_dir = dir.path().join("d");
         let state = Arc::new(Mutex::new(AgentAskBridgeState::new(true, "fn")));
 
         // 1. Refuse a pre-existing symlink at the socket path.
@@ -775,8 +888,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn two_agents_answered_in_fifo_order_each_on_own_connection() {
-        let dir = tempfile::tempdir().unwrap();
-        let sock_dir = dir.path().join("app-data");
+        let dir = short_socket_tempdir();
+        let sock_dir = dir.path().join("d");
         let state = Arc::new(Mutex::new(AgentAskBridgeState::new(true, "fn")));
         let seen = Arc::new(Mutex::new(Vec::<AgentAskOverlayEvent>::new()));
         let seen_cb = Arc::clone(&seen);
@@ -893,5 +1006,64 @@ mod tests {
             st.current_overlay_event().is_none(),
             "pill overlay event must clear when questions are turned off"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bridge_drops_bidi_zero_width_and_non_ascii_from_agent_name_and_question() {
+        assert_eq!(sanitize_agent_name(&"A".repeat(80)).len(), 64);
+        assert_eq!(sanitize_agent_name("\u{202E}café\u{200B}"), "caf");
+
+        let dir = short_socket_tempdir();
+        let sock_dir = dir.path().join("d");
+        let state = Arc::new(Mutex::new(AgentAskBridgeState::new(true, "fn")));
+        let seen = Arc::new(Mutex::new(Vec::<AgentAskOverlayEvent>::new()));
+        let seen_cb = Arc::clone(&seen);
+        let state_cb = Arc::clone(&state);
+        let _server = AgentAskServer::start(
+            &sock_dir,
+            Arc::clone(&state),
+            Arc::new(move |ev| {
+                seen_cb.lock().unwrap().push(ev);
+                let _ = state_cb.lock().unwrap().answer_active("ok".to_string());
+            }),
+        )
+        .expect("start server");
+
+        let ans = send_question_over_socket(
+            &sock_dir,
+            "Claude\u{202E}Code\u{200B}é",
+            "Deploy\u{202E} now\u{200B}?",
+        )
+        .unwrap();
+        assert_eq!(ans, "ok");
+
+        let events = seen.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].agent_name, "ClaudeCode");
+        assert!(events[0]
+            .agent_name
+            .chars()
+            .all(|c| c.is_ascii_graphic() || c == ' '));
+        assert_eq!(events[0].question, "Deploy now?");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bridge_rereads_settings_store_disk_override_before_enqueue() {
+        let dir = short_socket_tempdir();
+        let sock_dir = dir.path().join("d");
+        fs::create_dir_all(&sock_dir).unwrap();
+        fs::write(
+            sock_dir.join("settings_store.json"),
+            r#"{"settings":{"agents_can_ask_enabled":false}}"#,
+        )
+        .unwrap();
+        let state = Arc::new(Mutex::new(AgentAskBridgeState::new(true, "fn")));
+        let _server = AgentAskServer::start(&sock_dir, Arc::clone(&state), Arc::new(|_| {}))
+            .expect("start server");
+
+        let err = send_question_over_socket(&sock_dir, "Claude Code", "Ship?").unwrap_err();
+        assert_eq!(err, Refusal::AgentsCanAskDisabled);
     }
 }

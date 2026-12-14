@@ -376,9 +376,11 @@ function App() {
           toast:
             "bg-background border border-mid-gray/20 rounded-lg shadow-lg px-4 py-3 flex items-center gap-3 text-sm",
           title: "font-medium",
-          description: "text-mid-gray",
+          description: "text-mid-gray!",
           actionButton:
             "cursor-pointer shrink-0 rounded-md border border-mid-gray/20 px-2 py-1 text-xs font-medium",
+          cancelButton:
+            "cursor-pointer shrink-0 whitespace-nowrap rounded-md border border-mid-gray/20 px-2 py-1 text-xs font-medium",
         },
       }}
     />
@@ -441,8 +443,8 @@ function App() {
           />
           {/* Scrollable content area */}
           <div className="flex-1 flex flex-col overflow-hidden">
-            <div className="flex-1 overflow-y-auto">
-              <div className="flex flex-col items-center p-4 gap-4">
+            <main className="@container/page flex-1 overflow-y-auto">
+              <div className="flex flex-col w-full min-w-0 px-8 py-6 gap-4">
                 <AccessibilityPermissions />
                 {renderShellSection(currentSection, meetingsUi, {
                   about: <AboutSettings />,
@@ -452,7 +454,7 @@ function App() {
                   onFixStaleAccessibility: handleFixStaleAccessibilityFromHome,
                 })}
               </div>
-            </div>
+            </main>
           </div>
         </div>
         {/* Fixed footer at bottom */}

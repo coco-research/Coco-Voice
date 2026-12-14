@@ -105,6 +105,11 @@ export function failureReasonMessage(
         "meetings.notes.reasonUnavailable",
         "Notes aren't available on this system yet.",
       );
+    case "transcription_failed":
+      return t(
+        "meetings.notes.reasonTranscriptionFailed",
+        "The audio was recorded, but none of it could be transcribed.",
+      );
     case "interrupted":
       return t(
         "meetings.notes.reasonInterrupted",
@@ -249,6 +254,7 @@ export interface MeetingNotesSectionProps {
   notepadDraft: string;
   initialView?: "both" | "left_out";
   retrying?: boolean;
+  stopping?: boolean;
   segments?: MeetingSegmentView[];
   hasSpokenSegments?: boolean;
   showNotesSoFarCard?: boolean;
@@ -263,6 +269,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
   notepadDraft,
   initialView = "both",
   retrying = false,
+  stopping = false,
   segments,
   hasSpokenSegments,
   showNotesSoFarCard = false,
@@ -313,17 +320,23 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
     };
   }, [recording, snapshot?.state, snapshot?.meeting_id, segments]);
 
-  const renderGroup = (kind: string, headingKey: string) => {
-    const items = citedLines.filter(
-      (l) => normalizeNoteKind(l.kind) === normalizeNoteKind(kind),
+  const renderGroup = (
+    kind: string,
+    headingKey: string,
+    rawHeading = false,
+  ) => {
+    const items = citedLines.filter((l) =>
+      rawHeading
+        ? l.kind === kind
+        : normalizeNoteKind(l.kind) === normalizeNoteKind(kind),
     );
     if (items.length === 0) return null;
     return (
-      <div className="space-y-0.5">
+      <div key={kind} className="space-y-0.5">
         <h4 className="text-[12px] font-semibold text-mid-gray">
-          {t(headingKey)}
+          {rawHeading ? headingKey : t(headingKey)}
         </h4>
-        <ul className="space-y-0.5 text-[12.5px] text-text">
+        <ul className="prose-measure space-y-0.5 text-[12.5px] text-text">
           {items.map((item, idx) => {
             const timeLabel = formatNoteTime(item.start_ms);
             const cite = `[${timeLabel}]`;
@@ -373,6 +386,20 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
     "question",
     "meetings.notes.openQuestions",
   );
+  const standardKinds = new Set([
+    "summary",
+    "decision",
+    "action",
+    "question",
+    "notepad",
+  ]);
+  const customGroups = Array.from(
+    new Set(
+      citedLines
+        .filter((l) => !standardKinds.has(normalizeNoteKind(l.kind)))
+        .map((l) => l.kind),
+    ),
+  ).map((heading) => renderGroup(heading, heading, true));
   const leftOutGroups = LEFT_OUT_CATEGORIES.map(([cat, labelKey]) => {
     const rows = leftOut.filter((r) =>
       cat === "small_talk"
@@ -540,7 +567,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
               {t("meetings.notes.failed")}
             </p>
             {failureReasonMessage(snapshot.failure_reason, t) ? (
-              <p className="text-[12px] text-mid-gray">
+              <p className="prose-measure text-[12px] text-mid-gray">
                 {failureReasonMessage(snapshot.failure_reason, t)}
               </p>
             ) : null}
@@ -579,7 +606,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
           </span>
         </div>
         {citedLines.length > 0 ? (
-          <ul className="space-y-1.5 text-[13.5px] text-text">
+          <ul className="prose-measure space-y-1.5 text-[13.5px] text-text">
             {citedLines.map((item, idx) => {
               const timeLabel = formatNoteTime(item.start_ms);
               const cite = `[${timeLabel}]`;
@@ -632,6 +659,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
   // Empty stopped meeting (D-B4): nothing was said
   if (
     !recording &&
+    !stopping &&
     hasSpokenSegments === false &&
     (!snapshot || snapshot.state === "idle") &&
     citedLines.length === 0
@@ -685,7 +713,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
             )}
           </div>
         </div>
-        <p className="text-[12px] text-mid-gray">
+        <p className="prose-measure text-[12px] text-mid-gray">
           {t(
             "meetings.notes.leftOutRule",
             "Ideas that were rejected or left as maybe are not notes. They stay in the transcript.",
@@ -695,7 +723,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
     );
 
     return (
-      <div className="!mt-0">
+      <div className="!mt-0 @container/notes">
         <div className="my-4 flex items-center justify-start">
           <div
             role="group"
@@ -735,7 +763,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
         {activeView === "left_out" ? (
           leftOutSection
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
+          <div className="grid grid-cols-1 @[640px]/notes:grid-cols-2 gap-3 items-stretch">
             {notepadCard(5)}
             <section
               data-testid="frame-14-notes"
@@ -756,9 +784,10 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
               {decisionsGroup}
               {actionsGroup}
               {questionsGroup}
+              {customGroups}
               <p
                 data-testid="notes-cite-rule"
-                className="pt-0.5 text-[11px] leading-[15px] text-mid-gray"
+                className="prose-measure pt-0.5 text-[11px] leading-[15px] text-mid-gray"
               >
                 {t("meetings.notes.citeRule")}
               </p>
@@ -769,10 +798,28 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
     );
   }
 
+  const finishingLabel = (() => {
+    if (snapshot?.state !== "running") {
+      return t("meetings.list.finishingNotes", "Finishing notes");
+    }
+    if (snapshot.progress_label) {
+      return snapshot.progress_label;
+    }
+    if (snapshot.estimate_secs != null) {
+      return t("meetings.notes.finishingAbout", {
+        defaultValue: "Finishing notes: about {{seconds}} s",
+        seconds: snapshot.estimate_secs,
+      });
+    }
+    return t("meetings.notes.finishing", {
+      seconds: snapshot.elapsed_secs,
+    });
+  })();
+
   // Scene 27 (Frame 16b After Stop) or active recording notepad without notes-so-far yet
   return (
     <div className="space-y-3.5">
-      {!recording && snapshot?.state === "running" ? (
+      {!recording && (snapshot?.state === "running" || stopping) ? (
         <section
           data-testid="frame-16-progress"
           role="status"
@@ -781,17 +828,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-text">
               <span aria-hidden="true">{HALF_CIRCLE}</span>
-              <span>
-                {snapshot.progress_label ??
-                  (snapshot.estimate_secs != null
-                    ? t("meetings.notes.finishingAbout", {
-                        defaultValue: "Finishing notes: about {{seconds}} s",
-                        seconds: snapshot.estimate_secs,
-                      })
-                    : t("meetings.notes.finishing", {
-                        seconds: snapshot.elapsed_secs,
-                      }))}
-              </span>
+              <span>{finishingLabel}</span>
             </span>
           </div>
           <div

@@ -40,6 +40,8 @@ struct CatalogModel {
     #[serde(default)]
     source_repo: Option<String>,
     name: String,
+    maker: String,
+    country: String,
     description: String,
     architecture: Option<String>,
     /// Catalog family (`voxtral`, `parakeet`, …). Absent on older rows.
@@ -69,7 +71,10 @@ struct CatalogModel {
 /// Architectures served by llama.cpp for transcript cleanup (`qwen3_asr` and
 /// `canary_qwen` are transcribe-cpp speech archs and do not match).
 fn is_local_llm_arch(architecture: Option<&str>) -> bool {
-    matches!(architecture, Some("qwen2" | "qwen3"))
+    matches!(
+        architecture,
+        Some("qwen2" | "qwen3" | "minicpm5" | "gemma4")
+    )
 }
 
 #[derive(Clone, Deserialize)]
@@ -142,6 +147,8 @@ impl TryFrom<CatalogModel> for ModelDescriptor {
                 sha256,
             },
             name: m.name,
+            maker: m.maker,
+            country: m.country,
             description: m.description,
             engine_type: if is_local_llm_arch(m.architecture.as_deref()) {
                 EngineType::LlamaCpp
@@ -356,6 +363,31 @@ mod tests {
     }
 
     #[test]
+    fn every_catalog_model_has_origin_metadata() {
+        let root: CatalogRoot = serde_json::from_str(include_str!("catalog.json")).unwrap();
+        for row in root.models {
+            assert!(!row.maker.trim().is_empty(), "{}", row.id);
+            assert!(!row.country.trim().is_empty(), "{}", row.id);
+            let descriptor = descriptor_for(&row.id);
+            assert_eq!(descriptor.maker, row.maker);
+            assert_eq!(descriptor.country, row.country);
+        }
+    }
+
+    #[test]
+    fn each_catalog_role_has_a_known_option_outside_china() {
+        for speech in [true, false] {
+            assert!(
+                CATALOG.iter().any(|model| {
+                    model.engine_type.is_speech() == speech
+                        && !matches!(model.country.trim(), "" | "China" | "unknown")
+                }),
+                "missing documented alternative for speech={speech}"
+            );
+        }
+    }
+
+    #[test]
     fn ids_are_unique() {
         let mut ids: Vec<&str> = CATALOG.iter().map(|d| d.id.as_str()).collect();
         ids.sort_unstable();
@@ -389,12 +421,14 @@ mod tests {
         );
     }
 
+    const QWEN3_2507_REPO: &str = "unsloth/Qwen3-4B-Instruct-2507-GGUF";
     const QWEN3_REPO: &str = "Qwen/Qwen3-4B-GGUF";
+    const MINICPM5_REPO: &str = "openbmb/MiniCPM5-2B-GGUF";
 
     #[test]
     fn qwen_cleanup_entries_pass_the_allowlist_and_are_not_speech_models() {
         let root: CatalogRoot = serde_json::from_str(include_str!("catalog.json")).unwrap();
-        for repo in [QWEN3_REPO] {
+        for repo in [QWEN3_2507_REPO, QWEN3_REPO, MINICPM5_REPO] {
             // Allowed by the licence allowlist, not on legal hold.
             let entry = root.models.iter().find(|m| m.id == repo).expect(repo);
             assert_eq!(entry.license.as_deref(), Some("apache-2.0"), "{repo}");
@@ -404,29 +438,45 @@ mod tests {
             );
             assert!(!repo_withheld(repo), "{repo}");
 
-            // Offered as a local LLM, downloaded only from Qwen's own repo at a pinned commit.
+            // Offered as a local LLM, downloaded at a pinned 40-hex commit with a pinned sha256.
             let d = CATALOG
                 .iter()
                 .find(|d| d.id.starts_with(&format!("{repo}/")))
                 .expect(repo);
             assert!(!d.engine_type.is_speech(), "{repo}");
             assert!(
-                matches!(&d.source, ModelSource::HuggingFace { repo_id, revision, .. }
+                matches!(&d.source, ModelSource::HuggingFace { repo_id, revision, sha256: Some(sha), .. }
                     if repo_id == repo
                         && revision.len() == 40
-                        && revision.bytes().all(|b| b.is_ascii_hexdigit())),
+                        && revision.bytes().all(|b| b.is_ascii_hexdigit())
+                        && sha.len() == 64),
                 "{repo}: {:?}",
                 d.source
             );
         }
 
-        // Only Qwen3-4B (the 1.5B is not offered in 0.10.0: unmeasured on the on-device
-        // prompt). The ASR archs that merely contain "qwen" stay speech models.
+        let minicpm5 = CATALOG
+            .iter()
+            .find(|d| d.id == "openbmb/MiniCPM5-2B-GGUF/MiniCPM5-2B-Q4_K_M.gguf")
+            .expect("MiniCPM5-2B catalog entry");
+        assert_eq!(minicpm5.name, "MiniCPM5 2B (Sep 2026)");
+        assert_eq!(minicpm5.caps.architecture.as_deref(), Some("minicpm5"));
+        assert!(!minicpm5.recommended);
+        assert!(matches!(
+            &minicpm5.source,
+            ModelSource::HuggingFace { repo_id, revision, sha256: Some(sha), .. }
+                if repo_id == MINICPM5_REPO
+                    && revision == "8ad02b786ab81e33d465e1c80562640c55ab2877"
+                    && sha == "ec2d5801640099e97d8d7e8003ad4d81f336e757811f03a26173dddf386602fd"
+        ));
+
+        // Two Qwen models, MiniCPM5 and Gemma 4 E4B.
+        // ASR archs that merely contain "qwen" stay speech models.
         let llms = CATALOG
             .iter()
             .filter(|d| !d.engine_type.is_speech())
             .count();
-        assert_eq!(llms, 1);
+        assert_eq!(llms, 4);
         let asr = CATALOG
             .iter()
             .find(|d| d.caps.architecture.as_deref() == Some("qwen3_asr"))
@@ -435,9 +485,33 @@ mod tests {
     }
 
     #[test]
+    fn gemma_e4b_is_an_unranked_local_alternative_to_the_default_qwen() {
+        let gemma = descriptor_for("ggml-org/gemma-4-E4B-it-GGUF");
+        assert!(matches!(&gemma.engine_type, EngineType::LlamaCpp));
+        assert_eq!(gemma.caps.architecture.as_deref(), Some("gemma4"));
+        assert!(local_llm_model_ids().contains(&gemma.id));
+        assert!(!gemma.recommended);
+        assert_eq!(gemma.recommended_rank, None);
+        assert_eq!(gemma.files[0].size_bytes, 4_590_807_392);
+        assert!(matches!(
+            &gemma.source,
+            ModelSource::HuggingFace { repo_id, revision, sha256: Some(sha), .. }
+                if repo_id == "ggml-org/gemma-4-E4B-it-GGUF"
+                    && revision == "8903cb408c7df39cde2ed15fac397e6d7be92951"
+                    && sha == "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2"
+        ));
+
+        let qwen = descriptor_for(QWEN3_2507_REPO);
+        assert_eq!(qwen.id, crate::settings::LOCAL_LLM_DEFAULT_MODEL_ID);
+        assert!(qwen.recommended);
+        assert_eq!(qwen.recommended_rank, Some(1));
+    }
+
+    #[test]
     fn local_llm_model_ids_are_exactly_the_non_speech_entries() {
         let ids = local_llm_model_ids();
         assert!(ids.contains(&crate::settings::LOCAL_LLM_DEFAULT_MODEL_ID.to_string()));
+        assert!(ids.contains(&"Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf".to_string()));
         for d in CATALOG.iter() {
             assert_eq!(ids.contains(&d.id), !d.engine_type.is_speech(), "{}", d.id);
         }
@@ -450,12 +524,28 @@ mod tests {
             .iter()
             .find(|d| d.id == id)
             .expect("default in catalog");
+        assert_eq!(d.name, "Qwen3 4B Instruct (Aug 2025)");
         assert_eq!(d.caps.architecture.as_deref(), Some("qwen3"));
         assert!(matches!(
             &d.source,
-            ModelSource::HuggingFace { repo_id, revision, .. }
+            ModelSource::HuggingFace { repo_id, revision, sha256: Some(sha), .. }
+                if repo_id == QWEN3_2507_REPO
+                    && revision == "a06e946bb6b655725eafa393f4a9745d460374c9"
+                    && sha == "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
+        ));
+        // Existing Qwen3-4B (Apr 2025) stays in the catalog with its exact id, revision,
+        // filename, and sha256 so existing users keep their downloaded file and selection.
+        let legacy = CATALOG
+            .iter()
+            .find(|d| d.id == "Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf")
+            .expect("legacy Qwen3-4B kept in catalog");
+        assert!(!legacy.recommended);
+        assert!(matches!(
+            &legacy.source,
+            ModelSource::HuggingFace { repo_id, revision, sha256: Some(sha), .. }
                 if repo_id == QWEN3_REPO
                     && revision == "bc640142c66e1fdd12af0bd68f40445458f3869b"
+                    && sha == "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
         ));
         // Among the local LLMs only the default is recommended.
         for llm in CATALOG.iter().filter(|d| !d.engine_type.is_speech()) {
@@ -1066,6 +1156,8 @@ mod tests {
                 "id": "handy-computer/example-gguf",
                 "source_repo": source_repo,
                 "name": "Example",
+                "maker": "Fixture",
+                "country": "unknown",
                 "description": "",
                 "architecture": null,
                 "languages": [],

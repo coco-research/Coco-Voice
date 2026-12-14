@@ -720,7 +720,9 @@
           "title": "ggml",
           "description": "Высокопроизводительная модель автоматического распознавания речи OpenAI Whisper",
           "details": "Coco Voice использует ggml для быстрого локального преобразования речи в текст. Спасибо великолепной работе Георгия Герганова и участников."
-        }
+        },
+        "ccByModelDetails": "Распространяется по лицензии CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).",
+        "ccByModelDetails_changed": "Распространяется по лицензии CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Изменено: конвертировано в {{format}} ({{converter}})."
       },
       "whatsNewUpdates": {
         "label": "Показывать новинки",
@@ -732,10 +734,10 @@
       "title": "Что выходит в сеть",
       "intro": "Ваша речь преобразуется в текст на этом Mac. Ниже перечислены адреса, к которым может обращаться эта версия Coco Voice, и данные, которые получает каждый из них.",
       "leavesLabel": "Уходит с вашего Mac:",
-      "openHeading": "При каждом запуске приложения",
+      "openHeading": "При открытии приложения и во время его работы",
       "githubName": "GitHub (выпуски Coco Voice)",
-      "githubWhen": "При запуске, если проверка обновлений включена в Настройках",
-      "githubLeaves": "запрос списка выпусков и файл обновления, если вы его устанавливаете. Без речи и без текста.",
+      "githubWhen": "При запуске, а затем примерно каждые 6 часов во время работы приложения, если проверка обновлений включена в настройках",
+      "githubLeaves": "запрос списка выпусков и запрос файла обновления при обнаружении новой версии. Без речи и без текста.",
       "updateChecksOn": "Проверка обновлений включена",
       "updateChecksOff": "Проверка обновлений выключена",
       "clickHeading": "Только по вашему нажатию",
@@ -757,6 +759,7 @@
       "title": "Агенты могут спрашивать вас",
       "label": "Разрешить локальным агентам задавать вопросы голосом",
       "description": "Если включить, локальные агенты на этом Mac смогут показывать короткий вопрос в пилюле для голосового ответа.",
+      "descriptionWithMeetings": "Если включить, локальные агенты на этом Mac смогут показывать короткий вопрос в пилюле для голосового ответа. Чтобы разрешить им читать и ваши встречи, включите Встречи → Доступ агента.",
       "offByDefault": "По умолчанию выкл. · Остаётся на этом Mac",
       "connectLabel": "Локальная команда stdio для вашего агента",
       "copyCommand": "Копировать"
@@ -870,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Ответ отправлен {{agent}}",
+      "answerSentTo": "Ответ отправлен",
       "manyMoreWaiting": "Ожидает ещё {{count}} вопросов",
       "meetingWaitingBadge": "? {{count}} ожидают",
       "oneMoreWaiting": "Ожидает ещё 1 вопрос",
-      "promptLine": "{{agent}} спрашивает: «{{question}}» · удерживайте {{key}} для ответа"
+      "promptLine": "{{agent}} сообщает, что спрашивает: «{{question}}» · удерживайте {{key}} для ответа"
     },
     "meetingPill": {
       "recordingTime": "Запись {{time}}",
@@ -900,6 +903,8 @@
       "appleOff": "Без постобработки: Apple AI выключен",
       "tooLong": "Слишком длинно, вставлено как есть",
       "stoppedEarly": "Вставлено как есть",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Модель не загружена, вставлено как есть",
       "fallbackNeedsYou": "Без постобработки",
       "fallbackThisTake": "Вставлено как есть"
@@ -913,6 +918,8 @@
       "appleOff": "Постобработка выключена: Apple Intelligence недоступен на этом Mac.",
       "tooLong": "Постобработка на этот раз не выполнена: текст слишком длинный для локальной модели.",
       "stoppedEarly": "Постобработка на этот раз не выполнена: локальная модель остановилась раньше времени.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Постобработка на этот раз не выполнена: локальная модель не загрузилась."
     },
     "announce": "{{sentence}} Вставлено как есть.",
@@ -933,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -1007,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} мин",
+      "dateAndUnderOneMin": "{{date}} · < 1 мин",
       "notesReady": "Заметки готовы",
       "transcriptOnly": "Только расшифровка",
       "exportMarkdown": "Export Markdown",
@@ -1092,6 +1101,7 @@
       "notesSoFarPending": "Заметки появятся через несколько минут.",
       "nothingLeftOut": "Ничего не было упущено.",
       "nothingWasSaid": "Ничего не было сказано, поэтому заметок нет.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice закрылось во время создания заметок.",
       "reasonNoModel": "Модель очистки не загружена. Загрузите её в разделе Модели.",
       "reasonUnavailable": "Заметки пока недоступны в этой системе.",
@@ -1216,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "Разрешите ИИ-агенту на этом Mac (Claude Code, Cursor, Codex) читать ваши встречи во время работы. Отключено, пока вы не включите. Когда этот параметр включён, подключённые ИИ-агенты могут читать расшифровки и заметки ваших встреч. Ваш агент может отправлять их в свой облачный сервис на условиях этого сервиса. Сам Coco Voice ничего не отправляет. Разрешение агентам задавать вам вопросы голосом включается отдельным переключателем в разделе Настройки → Другие настройки.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1228,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "Чтобы делиться только текущей встречей, отключите «{{past}}» и «{{todos}}».",
+      "disabledSwitchesHint": "Когда Доступ агента отключён, эти переключатели отображаются неактивными и их нельзя изменить.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Скопировано",
@@ -1242,7 +1253,15 @@
       "saveError": "Не удалось сохранить. Попробуйте ещё раз.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Сегодня {{time}}",
-      "whenYesterday": "Вчера {{time}}"
+      "whenYesterday": "Вчера {{time}}",
+      "todosLabel": "Решения и задачи",
+      "todosDescription": "Решения и задачи с ваших встреч без расшифровки",
+      "readAskUser": "{{agent}} задал вам вопрос · {{when}}",
+      "readAskMeetings": "{{agent}} искал по вашим встречам «{{query}}» · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} искал по вашим встречам · {{when}}",
+      "readTodos": "{{agent}} прочитал ваши задачи · {{when}}",
+      "readActions": "{{agent}} прочитал ваши решения и задачи · {{when}}",
+      "activeBeforeCaptureNotice": "Доступ агента включён: ваш ИИ-агент может читать эту встречу по мере её расшифровки."
     },
     "upcoming": {
       "title": "Coming up",
@@ -1273,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "Выбрано: {{count}}.",
-      "blockedWorkMarked": "Отмечено как рабочий: никогда не читается"
+      "blockedWorkMarked": "Отмечено как рабочий: никогда не читается",
+      "useWorkCalendarForNames": "Использовать этот рабочий календарь для названий встреч",
+      "workOptInOnNote": "{{account}} · Чтение остаётся на этом Mac",
+      "workOptInOffNote": "{{account}} · Заблокировано по умолчанию до включения"
     },
     "files": {
       "chooseFolder": "Выбрать папку",
@@ -1373,8 +1395,8 @@
   "v022": {
     "about": {
       "checkForUpdatesButton": "Проверить обновления",
-      "everyLaunchDesc": "github.com (проверка обновлений, отключается в Настройках)",
-      "everyLaunchTitle": "При каждом запуске",
+      "everyLaunchDesc": "github.com (проверка обновлений при запуске, а затем примерно каждые 6 часов; отключается в настройках)",
+      "everyLaunchTitle": "При запуске, а затем примерно каждые 6 часов",
       "heading": "Coco Voice {{version}}",
       "onDeviceContactsNone": "Локальная очистка (Apple Intelligence или локальная модель) никуда из этого не обращается.",
       "onlineSummaryIntro": "Ваша речь, встречи и заметки остаются на этом Mac. Вот единственные адреса, к которым обращается приложение:",

@@ -105,6 +105,67 @@ test("Whisper, CC-BY and Qwen renderings carry their required lines", () => {
   expect(qwen.attribution).toContain(
     "Redistributed unmodified by Coco Research.",
   );
+
+  const qwen2507 = docs("unsloth/Qwen3-4B-Instruct-2507-GGUF");
+  expect(qwen2507.readme).toContain(
+    "Unofficial mirror of Qwen3-4B-Instruct-2507 by Qwen, converted to GGUF " +
+      "by Unsloth. Not affiliated with or endorsed by Qwen.",
+  );
+  expect(qwen2507.readme).not.toContain("handy-computer");
+  expect(qwen2507.readme).not.toContain("{UNKNOWN:");
+  expect(qwen2507.attribution).toContain("Copyright 2024 Alibaba Cloud");
+  expect(qwen2507.attribution).toContain("There is no NOTICE for this model.");
+  expect(qwen2507.attribution).not.toContain("handy-computer");
+
+  const minicpm = docs("openbmb/MiniCPM5-2B-GGUF");
+  expect(minicpm.readme).toContain(
+    "Unofficial mirror of MiniCPM5-2B-GGUF by OpenBMB, as published by OpenBMB. " +
+      "Not affiliated with or endorsed by OpenBMB.",
+  );
+  expect(minicpm.readme).not.toContain("handy-computer");
+  expect(minicpm.readme).not.toContain("{UNKNOWN:");
+  expect(minicpm.attribution).toContain(
+    "There is no handy-computer conversion and no NOTICE for this model.",
+  );
+  expect(minicpm.attribution).toContain(
+    "Redistributed unmodified by Coco Research.",
+  );
+
+  const realLicences = readFileSync(
+    join(root, "src-tauri/src/catalog/model_licences.json"),
+    "utf8",
+  );
+  const qwen2507Entry = mirrorSet(catalog, holds).find(
+    (item) => item.id === "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+  );
+  expect(qwen2507Entry).toBeDefined();
+  const renderedQwen2507 = renderMirrorTexts(
+    templates,
+    qwen2507Entry!,
+    row("unsloth/Qwen3-4B-Instruct-2507-GGUF"),
+    null,
+    realLicences,
+  );
+  expect(renderedQwen2507.readme).toContain("Qwen3-4B-Instruct-2507");
+  expect(renderedQwen2507.attribution).toContain(
+    "cdbee75f17c01a7cc42f958dc650907174af0554",
+  );
+
+  const minicpmEntry = mirrorSet(catalog, holds).find(
+    (item) => item.id === "openbmb/MiniCPM5-2B-GGUF",
+  );
+  expect(minicpmEntry).toBeDefined();
+  const rendered = renderMirrorTexts(
+    templates,
+    minicpmEntry!,
+    row("openbmb/MiniCPM5-2B-GGUF"),
+    null,
+    realLicences,
+  );
+  expect(rendered.readme).toContain("MiniCPM5-2B-GGUF");
+  expect(rendered.attribution).toContain(
+    "8ad02b786ab81e33d465e1c80562640c55ab2877",
+  );
 });
 
 const ID = "handy-computer/canary-180m-flash-gguf";

@@ -11,9 +11,11 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::managers::meetings::{MeetingSegment, MeetingsStore};
+use crate::managers::meetings::MeetingSegment;
+#[doc(hidden)]
+pub use crate::managers::meetings::{MeetingChannel, MeetingsStore};
 use crate::meeting_notes::{build_notes_prompt, parse_notes_reply, NoteKind, PromptSegment};
-use crate::meeting_notes_runner::{generate_meeting_notes, NotesGenerator};
+use crate::meeting_notes_runner::{generate_meeting_notes_with_headings, NotesGenerator};
 
 pub const NOT_COVERED_LINE: &str = "Not covered in this meeting.";
 /// Minimum spoken duration in a catch-up window before summarising (`AC-X18`).
@@ -108,25 +110,67 @@ pub fn parse_template_headings(body: &str) -> Vec<String> {
         .collect()
 }
 
+fn parse_template_extra_instructions(body: &str) -> Option<String> {
+    let extra: Vec<&str> = body
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    if extra.is_empty() {
+        None
+    } else {
+        Some(extra.join("\n"))
+    }
+}
+
 struct GuidedGen<'a, G> {
     inner: &'a mut G,
-    template_body: Option<&'a str>,
+    extra_instructions: Option<String>,
     custom_words: &'a [String],
 }
 
 impl<G: NotesGenerator> NotesGenerator for GuidedGen<'_, G> {
+    fn context_window(&mut self) -> Result<usize> {
+        self.inner.context_window()
+    }
+
+    fn set_job_piece_count(&mut self, pieces: usize) {
+        self.inner.set_job_piece_count(pieces);
+    }
+
+    fn extra_prompt_tokens(&self) -> usize {
+        let mut suffix = String::new();
+        if !self.custom_words.is_empty() {
+            suffix.push_str("\nPreferred spelling of meeting terms and names: ");
+            suffix.push_str(&self.custom_words.join(", "));
+            suffix.push('\n');
+        }
+        if let Some(extra) = self.extra_instructions.as_deref() {
+            suffix.push_str(
+                "\nUser template instructions (keep strict [S<id>] citations; never invent decisions or owners):\n",
+            );
+            suffix.push_str(extra);
+            suffix.push('\n');
+        }
+        crate::meeting_notes_pieces::estimate_tokens(&suffix)
+            .saturating_add(self.inner.extra_prompt_tokens())
+    }
+
     fn generate(&mut self, prompt: &str) -> Result<String> {
+        if self.custom_words.is_empty() && self.extra_instructions.is_none() {
+            return self.inner.generate(prompt);
+        }
         let mut augmented = prompt.to_string();
         if !self.custom_words.is_empty() {
             augmented.push_str("\nPreferred spelling of meeting terms and names: ");
             augmented.push_str(&self.custom_words.join(", "));
             augmented.push('\n');
         }
-        if let Some(tpl) = self.template_body {
+        if let Some(extra) = self.extra_instructions.as_deref() {
             augmented.push_str(
                 "\nUser template instructions (keep strict [S<id>] citations; never invent decisions or owners):\n",
             );
-            augmented.push_str(tpl.trim());
+            augmented.push_str(extra);
             augmented.push('\n');
         }
         self.inner.generate(&augmented)
@@ -159,17 +203,46 @@ pub fn run_notes_with_quality_and_words<G: NotesGenerator>(
     custom_words: &[String],
     generator: &mut G,
 ) -> Result<NotesQualityReport> {
-    let started = Instant::now();
-    let mut first_ms = None;
-    let mut on_prog = |_| {
-        first_ms.get_or_insert_with(|| started.elapsed().as_millis() as u64);
-    };
-    let mut guided = GuidedGen {
-        inner: generator,
+    run_notes_with_quality_and_words_with_progress(
+        store,
+        meeting_id,
         template_body,
         custom_words,
+        generator,
+        &mut |_| {},
+    )
+}
+
+pub fn run_notes_with_quality_and_words_with_progress<G: NotesGenerator>(
+    store: &MeetingsStore,
+    meeting_id: i64,
+    template_body: Option<&str>,
+    custom_words: &[String],
+    generator: &mut G,
+    on_progress: &mut dyn FnMut(crate::meeting_notes_runner::NotesProgress),
+) -> Result<NotesQualityReport> {
+    let started = Instant::now();
+    let mut first_ms = None;
+    let mut on_prog = |prog: crate::meeting_notes_runner::NotesProgress| {
+        first_ms.get_or_insert_with(|| started.elapsed().as_millis() as u64);
+        on_progress(prog);
     };
-    let outcome = generate_meeting_notes(store, meeting_id, &mut guided, &mut on_prog)?;
+    let custom_headings: Vec<String> = template_body
+        .map(parse_template_headings)
+        .unwrap_or_default();
+    let extra_instructions = template_body.and_then(parse_template_extra_instructions);
+    let mut guided = GuidedGen {
+        inner: generator,
+        extra_instructions,
+        custom_words,
+    };
+    let outcome = generate_meeting_notes_with_headings(
+        store,
+        meeting_id,
+        &custom_headings,
+        &mut guided,
+        &mut on_prog,
+    )?;
     let final_ms = started.elapsed().as_millis() as u64;
     mark_notes_ready(store, meeting_id)?;
 
@@ -235,15 +308,25 @@ pub fn run_notes_with_quality_and_words<G: NotesGenerator>(
     }
     let left_out = join_adjacent_left_out_spans(left_out);
 
-    let templated_sections = template_body
-        .map(parse_template_headings)
-        .unwrap_or_default()
+    let has_custom_kind = lines.iter().any(|l| {
+        !matches!(
+            l.kind.as_str(),
+            "summary" | "decision" | "action" | "question" | "notepad"
+        )
+    });
+    let templated_sections = custom_headings
         .into_iter()
         .map(|heading| {
             let hl = heading.to_lowercase();
             let matched: Vec<String> = lines
                 .iter()
-                .filter(|l| heading_matches(&hl, &l.kind, &l.text))
+                .filter(|l| {
+                    if has_custom_kind {
+                        l.kind.eq_ignore_ascii_case(&heading)
+                    } else {
+                        heading_matches(&hl, &l.kind, &l.text)
+                    }
+                })
                 .map(|l| l.text.clone())
                 .collect();
             let not_covered = matched.is_empty();
@@ -289,11 +372,16 @@ fn heading_matches(h_lower: &str, kind: &str, text: &str) -> bool {
     {
         return true;
     }
-    let text_low = text.to_lowercase();
+    let text_words: Vec<String> = text
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
     h_lower
-        .split_whitespace()
+        .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.len() > 3)
-        .any(|w| text_low.contains(w))
+        .any(|w| text_words.iter().any(|tw| tw == w))
 }
 
 pub fn is_small_talk(text: &str) -> bool {
@@ -454,18 +542,39 @@ pub fn generate_left_out_reasons<G: NotesGenerator>(
 
         if !span_oversized && !span_segs.is_empty() {
             if let Some(gen) = generator.as_deref_mut() {
-                let prompt = build_left_out_reason_prompt(&span_segs);
-                if let Ok(reply) = gen.generate(&prompt) {
-                    if let Some(first_line) = reply.lines().map(str::trim).find(|l| !l.is_empty()) {
-                        if let Some((raw_t, raw_r)) = first_line.split_once('|') {
-                            let clean_t = clamp_words(raw_t.trim_matches(['"', '\'', '-', '*']), 5);
-                            let clean_r =
-                                clamp_words(raw_r.trim_matches(['"', '\'', '-', '*']), 10);
-                            if !clean_t.is_empty() {
-                                topic = clean_t;
-                            }
-                            if !clean_r.is_empty() {
-                                reason = clean_r;
+                let n_ctx = gen
+                    .context_window()
+                    .unwrap_or(crate::meeting_notes_runner::DEFAULT_LOCAL_NOTES_N_CTX);
+                let budget =
+                    crate::meeting_notes_pieces::piece_budget(n_ctx, gen.extra_prompt_tokens());
+                let mut bounded_segs: Vec<&MeetingSegment> = Vec::new();
+                for seg in &span_segs {
+                    bounded_segs.push(*seg);
+                    if crate::meeting_notes_pieces::estimate_tokens(&build_left_out_reason_prompt(
+                        &bounded_segs,
+                    )) > budget
+                    {
+                        bounded_segs.pop();
+                        break;
+                    }
+                }
+                if !bounded_segs.is_empty() {
+                    let prompt = build_left_out_reason_prompt(&bounded_segs);
+                    if let Ok(reply) = gen.generate(&prompt) {
+                        if let Some(first_line) =
+                            reply.lines().map(str::trim).find(|l| !l.is_empty())
+                        {
+                            if let Some((raw_t, raw_r)) = first_line.split_once('|') {
+                                let clean_t =
+                                    clamp_words(raw_t.trim_matches(['"', '\'', '-', '*']), 5);
+                                let clean_r =
+                                    clamp_words(raw_r.trim_matches(['"', '\'', '-', '*']), 10);
+                                if !clean_t.is_empty() {
+                                    topic = clean_t;
+                                }
+                                if !clean_r.is_empty() {
+                                    reason = clean_r;
+                                }
                             }
                         }
                     }
@@ -859,5 +968,267 @@ mod tests {
         let _ = catch_up_window_v2(&store, id, 120_000, 300_000, Some(&mut gen)).unwrap();
         assert!(!gen.captured.is_empty());
         assert!(!gen.captured[0].contains("Confidential Planning Title"));
+    }
+
+    #[test]
+    fn heading_matches_whole_words_only() {
+        assert!(
+            !heading_matches(
+                "owners and dates",
+                "action",
+                "Screen 6 candidates next week"
+            ),
+            "'dates' must not match inside 'candidates'"
+        );
+        assert!(heading_matches(
+            "owners and dates",
+            "summary",
+            "Launch dates are confirmed for May 12"
+        ));
+    }
+
+    #[test]
+    fn custom_template_headings_become_prompt_prefixes_and_parse_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let id = store.start_meeting("Sprint", "parakeet").unwrap();
+        let s1 = add_seg(
+            &store,
+            id,
+            10_000,
+            "others",
+            "Waiting on legal sign-off for the contract.",
+        );
+        let s2 = add_seg(
+            &store,
+            id,
+            20_000,
+            "me",
+            "Priya will deliver the deck by Friday.",
+        );
+        let s3 = add_seg(
+            &store,
+            id,
+            30_000,
+            "others",
+            "Vendor quota might slip the pilot by a week.",
+        );
+
+        let mut gen = PromptCapturingGen {
+            captured: Vec::new(),
+            reply: format!(
+                "Blockers: Waiting on legal sign-off [S{s1}]\n\
+                 Owners and dates: Priya will deliver the deck by Friday [S{s2}]\n\
+                 Open risks: Vendor quota might slip the pilot [S{s3}]"
+            ),
+        };
+        let rep = run_notes_with_quality(
+            &store,
+            id,
+            Some("# Blockers\n# Owners and dates\n# Open risks\n"),
+            &mut gen,
+        )
+        .unwrap();
+
+        let prompt = gen.captured.first().expect("prompt captured");
+        assert!(
+            prompt.contains("Blockers:"),
+            "custom template prompt must use template heading prefix: {prompt}"
+        );
+        assert!(
+            prompt.contains("Open risks:"),
+            "custom template prompt must use template heading prefix: {prompt}"
+        );
+        let blockers = rep
+            .templated_sections
+            .iter()
+            .find(|s| s.heading == "Blockers")
+            .unwrap();
+        assert!(
+            !blockers.not_covered && blockers.lines.iter().any(|l| l.contains("legal")),
+            "Blockers section must contain parsed blocker line: {blockers:?}"
+        );
+        let risks = rep
+            .templated_sections
+            .iter()
+            .find(|s| s.heading == "Open risks")
+            .unwrap();
+        assert!(
+            !risks.not_covered && risks.lines.iter().any(|l| l.contains("Vendor quota")),
+            "Open risks section must contain parsed risk line: {risks:?}"
+        );
+    }
+
+    #[test]
+    fn guided_gen_extra_prompt_tokens_grows_with_custom_words_and_template() {
+        struct InnerGen {
+            inner_extra: usize,
+            seen_prompts: Vec<String>,
+        }
+        impl NotesGenerator for InnerGen {
+            fn extra_prompt_tokens(&self) -> usize {
+                self.inner_extra
+            }
+            fn generate(&mut self, prompt: &str) -> Result<String> {
+                self.seen_prompts.push(prompt.to_string());
+                Ok(String::new())
+            }
+        }
+
+        let empty_words: Vec<String> = Vec::new();
+        let custom_words: Vec<String> = (0..30).map(|i| format!("DomainGlossaryTerm{i}")).collect();
+        let template_extra =
+            "Group open risks by release owner and preserve exact milestones. ".repeat(20);
+
+        let mut inner = InnerGen {
+            inner_extra: 0,
+            seen_prompts: Vec::new(),
+        };
+        let base_extra = GuidedGen {
+            inner: &mut inner,
+            extra_instructions: None,
+            custom_words: &empty_words,
+        }
+        .extra_prompt_tokens();
+        assert_eq!(base_extra, 0);
+
+        let words_only = GuidedGen {
+            inner: &mut inner,
+            extra_instructions: None,
+            custom_words: &custom_words,
+        }
+        .extra_prompt_tokens();
+        assert!(
+            words_only > 0,
+            "extra_prompt_tokens must grow when custom words are present"
+        );
+
+        let template_only = GuidedGen {
+            inner: &mut inner,
+            extra_instructions: Some(template_extra.clone()),
+            custom_words: &empty_words,
+        }
+        .extra_prompt_tokens();
+        assert!(
+            template_only > 0,
+            "extra_prompt_tokens must grow when template instructions are present"
+        );
+
+        let mut guided_both = GuidedGen {
+            inner: &mut inner,
+            extra_instructions: Some(template_extra),
+            custom_words: &custom_words,
+        };
+        let both = guided_both.extra_prompt_tokens();
+        assert!(
+            both > words_only && both > template_only,
+            "extra_prompt_tokens must include both words ({words_only}) and template ({template_only}), got {both}"
+        );
+        let probe_base = "BASE PROMPT";
+        let _ = guided_both.generate(probe_base).unwrap();
+        let sent = inner.seen_prompts.last().expect("prompt recorded");
+        let appended = sent
+            .strip_prefix(probe_base)
+            .expect("GuidedGen must append suffix to base prompt");
+        assert_eq!(
+            both,
+            crate::meeting_notes_pieces::estimate_tokens(appended),
+            "extra_prompt_tokens must match the exact suffix GuidedGen appends"
+        );
+
+        let mut inner_with_base = InnerGen {
+            inner_extra: 77,
+            seen_prompts: Vec::new(),
+        };
+        let combined = GuidedGen {
+            inner: &mut inner_with_base,
+            extra_instructions: Some("Keep bullets brief.".to_string()),
+            custom_words: &custom_words,
+        }
+        .extra_prompt_tokens();
+        assert!(combined >= 77 + words_only);
+    }
+
+    #[test]
+    fn generate_left_out_reasons_bounds_long_uncovered_span_inside_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let id = store
+            .start_meeting("Long Uncovered Discussion", "parakeet")
+            .unwrap();
+        // 30 adjacent uncovered segments (~5,400 est. tokens total) merge into one single
+        // left-out span because each consecutive gap is 1 s (<= 15 s).
+        let long_text =
+            "We discussed rollout metrics, latency traces, and packaging tradeoffs. ".repeat(12);
+        let mut all_segs = Vec::new();
+        for i in 0..30i64 {
+            let start_ms = i * 5_000;
+            let end_ms = start_ms + 4_000;
+            store
+                .insert_segment(
+                    id,
+                    start_ms,
+                    end_ms,
+                    crate::managers::meetings::MeetingChannel::Others,
+                    &long_text,
+                )
+                .unwrap();
+        }
+        let stored_segs = store.segments(id).unwrap();
+        for s in &stored_segs {
+            all_segs.push(s);
+        }
+
+        let extra_tokens = 400usize;
+        let budget = crate::meeting_notes_pieces::piece_budget(
+            crate::meeting_notes_runner::DEFAULT_LOCAL_NOTES_N_CTX,
+            extra_tokens,
+        );
+        let unbounded_tokens =
+            crate::meeting_notes_pieces::estimate_tokens(&build_left_out_reason_prompt(&all_segs));
+        assert!(
+            unbounded_tokens > budget,
+            "fixture must exceed budget ({budget}) when unbounded, got {unbounded_tokens}"
+        );
+
+        struct BoundedLeftOutGen {
+            extra: usize,
+            budget: usize,
+            prompts: Vec<String>,
+        }
+        impl NotesGenerator for BoundedLeftOutGen {
+            fn extra_prompt_tokens(&self) -> usize {
+                self.extra
+            }
+            fn generate(&mut self, prompt: &str) -> Result<String> {
+                let est = crate::meeting_notes_pieces::estimate_tokens(prompt);
+                assert!(
+                    est <= self.budget,
+                    "left-out prompt ({est} est. tokens) exceeded budget ({})",
+                    self.budget
+                );
+                self.prompts.push(prompt.to_string());
+                Ok("Rollout tradeoffs | Covered packaging metrics not in main notes.".to_string())
+            }
+        }
+
+        let mut gen = BoundedLeftOutGen {
+            extra: extra_tokens,
+            budget,
+            prompts: Vec::new(),
+        };
+        let records = generate_left_out_reasons(&store, id, &[], Some(&mut gen)).unwrap();
+        assert_eq!(records.len(), 1, "30 adjacent segments merge into one span");
+        assert_eq!(
+            records[0].segment_ids.len(),
+            30,
+            "full span segment ids must stay persisted even when prompt excerpt is bounded"
+        );
+        assert_eq!(
+            gen.prompts.len(),
+            1,
+            "bounded left-out prompt must still call the generator"
+        );
+        assert_eq!(records[0].topic, "Rollout tradeoffs");
     }
 }

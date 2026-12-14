@@ -720,7 +720,9 @@
           "title": "ggml",
           "description": "OpenAI Whisper 自动语音识别模型的高性能推理",
           "details": "Coco Voice 使用 ggml 进行快速的本地语音转文字处理。感谢 Georgi Gerganov 和贡献者们的出色工作。"
-        }
+        },
+        "ccByModelDetails": "采用 CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) 许可。",
+        "ccByModelDetails_changed": "采用 CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) 许可。已更改：由 {{converter}} 转换为 {{format}}。"
       },
       "whatsNewUpdates": {
         "label": "显示新功能",
@@ -732,10 +734,10 @@
       "title": "联网内容说明",
       "intro": "您的语音会在这台 Mac 上转换为文字。以下是此版本 Coco Voice 可能连接的地址，以及各处会收到的数据。",
       "leavesLabel": "离开您 Mac 的内容：",
-      "openHeading": "每次打开应用时",
+      "openHeading": "打开应用时和应用运行期间",
       "githubName": "GitHub（Coco Voice 版本发布）",
-      "githubWhen": "在“设置”中开启更新检查时，应用启动时检查",
-      "githubLeaves": "获取版本列表的请求，以及安装更新时的更新文件。不包含语音，也不包含文字。",
+      "githubWhen": "在“设置”中开启更新检查后，应用会在启动时检查，运行期间约每 6 小时再检查一次",
+      "githubLeaves": "获取版本列表的请求，以及发现新版本时获取更新文件的请求。不包含语音，也不包含文字。",
       "updateChecksOn": "更新检查已开启",
       "updateChecksOff": "更新检查已关闭",
       "clickHeading": "仅在您点击时",
@@ -757,6 +759,7 @@
       "title": "代理可向您提问",
       "label": "允许本地代理通过语音向您提问",
       "description": "开启后，此 Mac 上的本地代理可在胶囊中显示简短问题，供您用语音回答。",
+      "descriptionWithMeetings": "开启后，此 Mac 上的本地代理可在胶囊中显示简短问题，供您用语音回答。如需允许它们读取您的会议内容，请开启“会议 → 智能体访问”。",
       "offByDefault": "默认关闭 · 仅留在此 Mac",
       "connectLabel": "供代理使用的本地 stdio 命令",
       "copyCommand": "复制"
@@ -870,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "已将回答发送给 {{agent}}",
+      "answerSentTo": "已发送回答",
       "manyMoreWaiting": "还有 {{count}} 个问题等待回答",
       "meetingWaitingBadge": "? {{count}} 个等待中",
       "oneMoreWaiting": "还有 1 个问题等待回答",
-      "promptLine": "{{agent}} 提问：“{{question}}” · 按住 {{key}} 回答"
+      "promptLine": "{{agent}} 表示正在询问：“{{question}}” · 按住 {{key}} 回答"
     },
     "meetingPill": {
       "recordingTime": "录制中 {{time}}",
@@ -900,6 +903,8 @@
       "appleOff": "未润色：Apple AI 已关闭",
       "tooLong": "过长，已原样粘贴",
       "stoppedEarly": "已原样粘贴",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "模型未加载，已原样粘贴",
       "fallbackNeedsYou": "未润色",
       "fallbackThisTake": "已原样粘贴"
@@ -913,6 +918,8 @@
       "appleOff": "后处理已关闭：此 Mac 上无法使用 Apple Intelligence。",
       "tooLong": "本次未执行后处理：文本对设备端模型来说太长。",
       "stoppedEarly": "本次未执行后处理：设备端模型提前停止。",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "本次未执行后处理：设备端模型未能加载。"
     },
     "announce": "{{sentence}}已原样粘贴。",
@@ -933,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -1007,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} 分钟",
+      "dateAndUnderOneMin": "{{date}} · < 1 分钟",
       "notesReady": "纪要已就绪",
       "transcriptOnly": "仅转写",
       "exportMarkdown": "Export Markdown",
@@ -1092,6 +1101,7 @@
       "notesSoFarPending": "纪要将在几分钟后显示。",
       "nothingLeftOut": "没有遗漏任何内容。",
       "nothingWasSaid": "没有检测到发言，因此没有纪要。",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "生成纪要时 Coco Voice 已关闭。",
       "reasonNoModel": "未下载润色模型，请在“模型”中下载。",
       "reasonUnavailable": "此系统暂不支持纪要功能。",
@@ -1216,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "允许这台 Mac 上的 AI 智能体（Claude Code、Cursor、Codex）在您工作时读取您的会议。默认关闭，直到您手动开启。开启后，您连接的 AI 智能体可以读取您的会议转写和笔记。您的智能体可能会按照其服务条款将内容发送到自己的云服务。Coco Voice 本身不发送任何内容。是否允许智能体通过语音向你提问，由设置 → 更多设置中的独立开关控制。",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1228,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "要仅共享正在进行的会议，请关闭“{{past}}”和“{{todos}}”。",
+      "disabledSwitchesHint": "关闭智能体访问时，这些开关会显示为灰色且无法更改。",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "已复制",
@@ -1242,7 +1253,15 @@
       "saveError": "保存失败，请重试。",
       "whenDate": "{{month}} {{day}} ({{weekday}}) {{time}}",
       "whenToday": "今天 {{time}}",
-      "whenYesterday": "昨天 {{time}}"
+      "whenYesterday": "昨天 {{time}}",
+      "todosLabel": "决定和待办事项",
+      "todosDescription": "你在会议中的决定和待办事项，不含转录文本",
+      "readAskUser": "{{agent}} 向您提了一个问题 · {{when}}",
+      "readAskMeetings": "{{agent}} 在您的会议中搜索了“{{query}}” · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} 搜索了您的会议 · {{when}}",
+      "readTodos": "{{agent}} 读取了您的待办事项 · {{when}}",
+      "readActions": "{{agent}} 读取了你的决定和待办事项 · {{when}}",
+      "activeBeforeCaptureNotice": "智能体访问已开启：在转写进行时，您的 AI 智能体可以读取本次会议。"
     },
     "upcoming": {
       "title": "Coming up",
@@ -1273,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "已选择 {{count}} 个。",
-      "blockedWorkMarked": "您已标记为工作日程：绝不读取"
+      "blockedWorkMarked": "您已标记为工作日程：绝不读取",
+      "useWorkCalendarForNames": "使用此工作日历获取会议名称",
+      "workOptInOnNote": "{{account}} · 读取仅保留在此 Mac 上",
+      "workOptInOffNote": "{{account}} · 默认阻止，开启后才会读取"
     },
     "files": {
       "chooseFolder": "选择文件夹",
@@ -1373,8 +1395,8 @@
   "v022": {
     "about": {
       "checkForUpdatesButton": "检查更新",
-      "everyLaunchDesc": "github.com（更新检查，可在设置中关闭）",
-      "everyLaunchTitle": "每次启动时",
+      "everyLaunchDesc": "github.com（启动时检查更新，之后约每 6 小时一次；可在设置中关闭）",
+      "everyLaunchTitle": "启动时，之后约每 6 小时一次",
       "heading": "Coco Voice {{version}}",
       "onDeviceContactsNone": "设备端润色（Apple Intelligence 或本地模型）不会联系以上任何地址。",
       "onlineSummaryIntro": "您的语音、会议和笔记都留在此 Mac 上。应用仅会联系以下地址：",

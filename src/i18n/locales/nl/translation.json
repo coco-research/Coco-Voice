@@ -724,7 +724,9 @@
           "title": "ggml",
           "description": "Krachtige tensorbibliotheek voor lokale AI-verwerking",
           "details": "Coco Voice's lokale spraak-naar-tekst is gebouwd op transcribe.cpp en ggml. Met dank aan het geweldige werk van Georgi Gerganov en alle bijdragers."
-        }
+        },
+        "ccByModelDetails": "Gelicentieerd onder CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).",
+        "ccByModelDetails_changed": "Gelicentieerd onder CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Gewijzigd: geconverteerd naar {{format}} door {{converter}}."
       }
     },
     "online": {
@@ -732,10 +734,10 @@
       "title": "Wat online gaat",
       "intro": "Je spraak wordt op deze Mac omgezet in tekst. Dit zijn de plekken waarmee deze versie van Coco Voice verbinding kan maken en wat elke plek ontvangt.",
       "leavesLabel": "Verlaat je Mac:",
-      "openHeading": "Elke keer dat de app opent",
+      "openHeading": "Wanneer de app opent en terwijl de app draait",
       "githubName": "GitHub (Coco Voice-releases)",
-      "githubWhen": "Bij opstarten wanneer updatecontroles aan staan in Instellingen",
-      "githubLeaves": "een verzoek om de lijst met versies en het updatebestand als je er een installeert. Geen spraak en geen tekst.",
+      "githubWhen": "Bij het opstarten en daarna ongeveer elke 6 uur zolang de app draait, als updatecontroles aan staan in Instellingen",
+      "githubLeaves": "een verzoek om de lijst met versies en een verzoek om het updatebestand wanneer een nieuwe versie wordt gevonden. Geen spraak en geen tekst.",
       "updateChecksOn": "Updatecontrole aan",
       "updateChecksOff": "Updatecontrole uit",
       "clickHeading": "Alleen wanneer je klikt",
@@ -757,6 +759,7 @@
       "title": "Agents kunnen het je vragen",
       "label": "Lokale agents toestaan een vraag per spraak te stellen",
       "description": "Indien ingeschakeld kunnen lokale agents op deze Mac een korte vraag in de pil tonen waarop je met spraak antwoordt.",
+      "descriptionWithMeetings": "Indien ingeschakeld kunnen lokale agents op deze Mac een korte vraag in de pil tonen waarop je met spraak antwoordt. Om ze ook je vergaderingen te laten lezen, schakel je Vergaderingen → Agenttoegang in.",
       "offByDefault": "Standaard uit · Blijft op deze Mac",
       "connectLabel": "Lokaal stdio-commando voor je agent",
       "copyCommand": "Kopiëren"
@@ -879,11 +882,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Antwoord verzonden naar {{agent}}",
+      "answerSentTo": "Antwoord verzonden",
       "manyMoreWaiting": "Nog {{count}} vragen wachten",
       "meetingWaitingBadge": "? {{count}} wachtend",
       "oneMoreWaiting": "Nog 1 vraag wacht",
-      "promptLine": "{{agent}} vraagt: \"{{question}}\" · houd {{key}} ingedrukt om te antwoorden"
+      "promptLine": "{{agent}} geeft aan te vragen: \"{{question}}\" · houd {{key}} ingedrukt om te antwoorden"
     },
     "meetingPill": {
       "recordingTime": "Opname {{time}}",
@@ -900,6 +903,8 @@
       "appleOff": "Niet verbeterd: Apple AI uit",
       "tooLong": "Te lang, ongewijzigd geplakt",
       "stoppedEarly": "Ongewijzigd geplakt",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "Model niet geladen, ongewijzigd geplakt",
       "fallbackNeedsYou": "Niet verbeterd",
       "fallbackThisTake": "Ongewijzigd geplakt"
@@ -913,6 +918,8 @@
       "appleOff": "Naverwerking staat uit: Apple Intelligence is niet beschikbaar op deze Mac.",
       "tooLong": "Naverwerking is deze keer niet uitgevoerd: de tekst was te lang voor het lokale model.",
       "stoppedEarly": "Naverwerking is deze keer niet uitgevoerd: het lokale model stopte te vroeg.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "Naverwerking is deze keer niet uitgevoerd: het lokale model is niet geladen."
     },
     "announce": "{{sentence}} Ongewijzigd geplakt.",
@@ -933,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -1007,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} min",
+      "dateAndUnderOneMin": "{{date}} · < 1 min",
       "notesReady": "Notities klaar",
       "transcriptOnly": "Alleen transcript",
       "exportMarkdown": "Export Markdown",
@@ -1092,6 +1101,7 @@
       "notesSoFarPending": "Notities verschijnen na enkele minuten.",
       "nothingLeftOut": "Er is niets weggelaten.",
       "nothingWasSaid": "Er is niets gezegd, dus er zijn geen notities.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice werd afgesloten tijdens het maken van de notities.",
       "reasonNoModel": "Geen opschoonmodel gedownload. Download er een onder Modellen.",
       "reasonUnavailable": "Notities zijn nog niet beschikbaar op dit systeem.",
@@ -1216,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "Laat een AI-agent op deze Mac (Claude Code, Cursor, Codex) je vergaderingen lezen terwijl je werkt. Uit totdat je dit aanzet. Wanneer dit aan staat, kunnen gekoppelde AI-agenten je vergadertranscripten en notities lezen. Je agent kan ze naar zijn eigen clouddienst sturen, onder de voorwaarden van die dienst. Coco Voice zelf verstuurt niets. Of agents je via spraak een vraag mogen stellen, regel je met een aparte schakelaar in Instellingen → Meer instellingen.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1228,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "Wil je alleen de lopende vergadering delen, schakel dan ‘{{past}}’ en ‘{{todos}}’ uit.",
+      "disabledSwitchesHint": "Wanneer Agenttoegang uit staat, worden deze schakelaars grijs weergegeven en kunnen ze niet worden gewijzigd.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Gekopieerd",
@@ -1242,7 +1253,15 @@
       "saveError": "Opslaan mislukt. Probeer het opnieuw.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Vandaag {{time}}",
-      "whenYesterday": "Gisteren {{time}}"
+      "whenYesterday": "Gisteren {{time}}",
+      "todosLabel": "Besluiten en taken",
+      "todosDescription": "Besluiten en taken uit je vergaderingen, zonder transcript",
+      "readAskUser": "{{agent}} stelde je een vraag · {{when}}",
+      "readAskMeetings": "{{agent}} zocht in je vergaderingen naar \"{{query}}\" · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} zocht in je vergaderingen · {{when}}",
+      "readTodos": "{{agent}} las je taken · {{when}}",
+      "readActions": "{{agent}} heeft je besluiten en taken gelezen · {{when}}",
+      "activeBeforeCaptureNotice": "Agenttoegang staat aan: je AI-agent kan deze vergadering lezen terwijl die wordt getranscribeerd."
     },
     "upcoming": {
       "title": "Coming up",
@@ -1273,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "{{count}} gekozen.",
-      "blockedWorkMarked": "Gemarkeerd als werk: wordt nooit gelezen"
+      "blockedWorkMarked": "Gemarkeerd als werk: wordt nooit gelezen",
+      "useWorkCalendarForNames": "Gebruik deze werkagenda voor vergadernamen",
+      "workOptInOnNote": "{{account}} · Lezen blijft op deze Mac",
+      "workOptInOffNote": "{{account}} · Standaard geblokkeerd totdat je dit aanzet"
     },
     "files": {
       "chooseFolder": "Map kiezen",
@@ -1373,8 +1395,8 @@
   "v022": {
     "about": {
       "checkForUpdatesButton": "Controleren op updates",
-      "everyLaunchDesc": "github.com (updatecontrole, uit te schakelen in Instellingen)",
-      "everyLaunchTitle": "Bij elke start",
+      "everyLaunchDesc": "github.com (updatecontrole bij het opstarten en daarna ongeveer elke 6 uur; uit te schakelen in Instellingen)",
+      "everyLaunchTitle": "Bij het opstarten en daarna ongeveer elke 6 uur",
       "heading": "Coco Voice {{version}}",
       "onDeviceContactsNone": "Opschonen op het apparaat (Apple Intelligence of lokaal model) maakt met geen van deze verbinding.",
       "onlineSummaryIntro": "Je spraak, vergaderingen en notities blijven op deze Mac. Dit zijn de enige plekken waarmee de app contact maakt:",

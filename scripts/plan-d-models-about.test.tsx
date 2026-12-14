@@ -83,6 +83,7 @@ function withStores<T>(
   const prevSettingsLoading = useSettingsStore.getState().isLoading;
   const prevSettings = useSettingsStore.getState().settings;
   const prevModels = useModelStore.getState().models;
+  const prevLocalCleanupModel = useModelStore.getState().localCleanupModel;
   const prevModelLoading = useModelStore.getState().loading;
   const prevCurrentModel = useModelStore.getState().currentModel;
   const prevDownloading = useModelStore.getState().downloadingModels;
@@ -95,6 +96,7 @@ function withStores<T>(
   };
   const nextModels = {
     loading: false,
+    localCleanupModel: null,
     downloadingModels: {},
     downloadProgress: {},
     downloadFailures: {},
@@ -119,6 +121,7 @@ function withStores<T>(
     });
     Object.assign(useModelStore.getInitialState(), {
       models: prevModels,
+      localCleanupModel: prevLocalCleanupModel,
       loading: prevModelLoading,
       currentModel: prevCurrentModel,
       downloadingModels: prevDownloading,
@@ -127,6 +130,7 @@ function withStores<T>(
     });
     useModelStore.setState({
       models: prevModels,
+      localCleanupModel: prevLocalCleanupModel,
       loading: prevModelLoading,
       currentModel: prevCurrentModel,
       downloadingModels: prevDownloading,

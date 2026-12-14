@@ -720,7 +720,9 @@
           "title": "ggml",
           "description": "オンデバイス機械学習推論のための高性能テンソルライブラリ",
           "details": "Coco Voice のローカルの音声からテキストへの文字起こしは transcribe.cpp と ggml を基盤としています。Georgi Gerganov 氏と貢献者の皆様の素晴らしい仕事に感謝します。"
-        }
+        },
+        "ccByModelDetails": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) の下でライセンスされています。",
+        "ccByModelDetails_changed": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) の下でライセンスされています。変更点: {{converter}} により {{format}} に変換。"
       },
       "whatsNewUpdates": {
         "label": "新機能を表示",
@@ -732,10 +734,10 @@
       "title": "オンライン通信の内容",
       "intro": "音声はこの Mac 上でテキストに変換されます。以下は、このバージョンの Coco Voice が接続し得る相手と、それぞれに送信される内容です。",
       "leavesLabel": "この Mac から送信されるもの:",
-      "openHeading": "アプリの起動時毎回",
+      "openHeading": "アプリの起動時と実行中",
       "githubName": "GitHub（Coco Voice リリース）",
-      "githubWhen": "設定でアップデート確認がオンの場合、起動時に確認します",
-      "githubLeaves": "リリース一覧のリクエスト、およびインストールする場合は更新ファイル。音声もテキストも送信されません。",
+      "githubWhen": "設定でアップデート確認がオンの場合、起動時と、その後はアプリの実行中に約6時間ごとに確認します",
+      "githubLeaves": "リリース一覧の取得リクエストと、新しいバージョンが見つかったときの更新ファイルの取得リクエスト。音声もテキストも送信されません。",
       "updateChecksOn": "更新確認オン",
       "updateChecksOff": "更新確認オフ",
       "clickHeading": "クリックしたときのみ",
@@ -757,6 +759,7 @@
       "title": "エージェントからの質問",
       "label": "ローカルエージェントが音声で質問することを許可",
       "description": "オンにすると、この Mac 上のローカルエージェントがピルに短い質問を表示し、声で答えられます。",
+      "descriptionWithMeetings": "オンにすると、この Mac 上のローカルエージェントがピルに短い質問を表示し、声で答えられます。ミーティングも読めるようにするには、「ミーティング → エージェント連携」をオンにしてください。",
       "offByDefault": "既定でオフ · この Mac 内に留まります",
       "connectLabel": "エージェント用のローカル stdio コマンド",
       "copyCommand": "コピー"
@@ -870,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "{{agent}} に回答を送信しました",
+      "answerSentTo": "回答を送信しました",
       "manyMoreWaiting": "他に {{count}} 件の質問が待機中",
       "meetingWaitingBadge": "? {{count}} 件待機中",
       "oneMoreWaiting": "他に 1 件の質問が待機中",
-      "promptLine": "{{agent}} からの質問：「{{question}}」 · {{key}} を長押しして回答"
+      "promptLine": "{{agent}} からの質問表示：「{{question}}」 · {{key}} を長押しして回答"
     },
     "meetingPill": {
       "recordingTime": "録音中 {{time}}",
@@ -900,6 +903,8 @@
       "appleOff": "後処理なし: Apple AI オフ",
       "tooLong": "長すぎるためそのまま貼り付け",
       "stoppedEarly": "そのまま貼り付け",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "モデル読み込み失敗、そのまま貼り付け",
       "fallbackNeedsYou": "後処理なし",
       "fallbackThisTake": "そのまま貼り付け"
@@ -913,6 +918,8 @@
       "appleOff": "後処理はオフです: この Mac では Apple Intelligence を利用できません。",
       "tooLong": "今回は後処理を実行しませんでした: テキストがデバイス上のモデルには長すぎました。",
       "stoppedEarly": "今回は後処理を実行しませんでした: デバイス上のモデルが途中で停止しました。",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "今回は後処理を実行しませんでした: デバイス上のモデルを読み込めませんでした。"
     },
     "announce": "{{sentence}} そのまま貼り付けました。",
@@ -933,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -1007,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}}分",
+      "dateAndUnderOneMin": "{{date}} · < 1分",
       "notesReady": "ノート準備完了",
       "transcriptOnly": "文字起こしのみ",
       "exportMarkdown": "Export Markdown",
@@ -1092,6 +1101,7 @@
       "notesSoFarPending": "ノートは数分後に表示されます。",
       "nothingLeftOut": "漏れはありませんでした。",
       "nothingWasSaid": "発言がなかったため、ノートはありません。",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "ノートの作成中に Coco Voice が終了しました。",
       "reasonNoModel": "整形モデルがダウンロードされていません。「モデル」からダウンロードしてください。",
       "reasonUnavailable": "このシステムではノートはまだ利用できません。",
@@ -1216,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "この Mac 上の AI エージェント（Claude Code、Cursor、Codex）が作業中に会議を読み取れるようにします。オンにするまで無効です。オンにすると、接続した AI エージェントが会議の文字起こしとメモを読み取れるようになります。エージェントは独自のクラウドサービスに送信する場合があり、そのサービスの規約が適用されます。Coco Voice 自体は何も送信しません。エージェントから音声で質問を受けるには、設定 → その他の設定にある別のスイッチを使います。",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1228,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "進行中の会議だけを共有するには、「{{past}}」と「{{todos}}」をオフにします。",
+      "disabledSwitchesHint": "エージェント連携がオフの間、これらのスイッチはグレー表示され変更できません。",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "コピーしました",
@@ -1242,7 +1253,15 @@
       "saveError": "保存できませんでした。もう一度お試しください。",
       "whenDate": "{{month}} {{day}} ({{weekday}}) {{time}}",
       "whenToday": "今日 {{time}}",
-      "whenYesterday": "昨日 {{time}}"
+      "whenYesterday": "昨日 {{time}}",
+      "todosLabel": "決定事項とタスク",
+      "todosDescription": "会議の決定事項とタスク（文字起こしは含みません）",
+      "readAskUser": "{{agent}} があなたに質問しました · {{when}}",
+      "readAskMeetings": "{{agent}} が会議から「{{query}}」を検索しました · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} が会議を検索しました · {{when}}",
+      "readTodos": "{{agent}} が To-Do を読み取りました · {{when}}",
+      "readActions": "{{agent}} があなたの決定事項とタスクを読み取りました · {{when}}",
+      "activeBeforeCaptureNotice": "エージェント連携がオンです：文字起こし中に AI エージェントがこの会議を読み取れます。"
     },
     "upcoming": {
       "title": "Coming up",
@@ -1273,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "{{count}} 件選択済み。",
-      "blockedWorkMarked": "仕事用としてマーク済み：読み取りません"
+      "blockedWorkMarked": "仕事用としてマーク済み：読み取りません",
+      "useWorkCalendarForNames": "この仕事用カレンダーを会議名に使用する",
+      "workOptInOnNote": "{{account}} · 読み取りはこのMac上にとどまります",
+      "workOptInOffNote": "{{account}} · オンにするまで既定でブロックされます"
     },
     "files": {
       "chooseFolder": "フォルダを選択",
@@ -1373,8 +1395,8 @@
   "v022": {
     "about": {
       "checkForUpdatesButton": "アップデートを確認",
-      "everyLaunchDesc": "github.com（アップデート確認、設定でオフにできます）",
-      "everyLaunchTitle": "起動ごと",
+      "everyLaunchDesc": "github.com（起動時と、その後は約6時間ごとにアップデートを確認。設定でオフにできます）",
+      "everyLaunchTitle": "起動時と、その後は約6時間ごと",
       "heading": "Coco Voice {{version}}",
       "onDeviceContactsNone": "オンデバイス整形（Apple Intelligence またはローカルモデル）はこれらのいずれにも接続しません。",
       "onlineSummaryIntro": "音声・会議・ノートはこの Mac 内に留まります。アプリが接続するのは以下のみです：",

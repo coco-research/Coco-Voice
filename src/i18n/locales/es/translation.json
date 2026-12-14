@@ -720,7 +720,9 @@
           "title": "ggml",
           "description": "Inferencia de alto rendimiento del modelo de reconocimiento automático de voz Whisper de OpenAI",
           "details": "Coco Voice usa ggml para procesamiento de voz a texto rápido y local. Gracias al increíble trabajo de Georgi Gerganov y colaboradores."
-        }
+        },
+        "ccByModelDetails": "Con licencia CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).",
+        "ccByModelDetails_changed": "Con licencia CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Modificado: convertido a {{format}} por {{converter}}."
       },
       "whatsNewUpdates": {
         "label": "Mostrar novedades",
@@ -732,10 +734,10 @@
       "title": "Qué se conecta a internet",
       "intro": "Tu voz se convierte en texto en este Mac. Estos son los destinos con los que esta versión de Coco Voice puede comunicarse y qué recibe cada uno.",
       "leavesLabel": "Sale de tu Mac:",
-      "openHeading": "Cada vez que se abre la aplicación",
+      "openHeading": "Al abrir la aplicación y mientras está en ejecución",
       "githubName": "GitHub (versiones de Coco Voice)",
-      "githubWhen": "Al iniciar, cuando la búsqueda de actualizaciones está activada en Configuración",
-      "githubLeaves": "una solicitud de la lista de versiones y el archivo de actualización si instalas una. Sin voz ni texto.",
+      "githubWhen": "Al iniciar y luego aproximadamente cada 6 horas mientras la aplicación está en ejecución, cuando la búsqueda de actualizaciones está activada en Configuración",
+      "githubLeaves": "una solicitud de la lista de versiones y otra del archivo de actualización cuando se encuentra una versión nueva. Sin voz ni texto.",
       "updateChecksOn": "Búsqueda de actualizaciones activa",
       "updateChecksOff": "Búsqueda de actualizaciones desactivada",
       "clickHeading": "Solo cuando haces clic",
@@ -757,6 +759,7 @@
       "title": "Los agentes pueden preguntarte",
       "label": "Permitir que agentes locales te pregunten por voz",
       "description": "Al activarlo, los agentes locales en este Mac pueden mostrar una pregunta breve en la píldora para que respondas con tu voz.",
+      "descriptionWithMeetings": "Al activarlo, los agentes locales en este Mac pueden mostrar una pregunta breve en la píldora para que respondas con tu voz. Para que también puedan leer tus reuniones, activa Reuniones → Acceso para agentes.",
       "offByDefault": "Desactivado por defecto · Permanece en este Mac",
       "connectLabel": "Comando stdio local para tu agente",
       "copyCommand": "Copiar"
@@ -870,11 +873,11 @@
     "agentAsk": {
       "asksLabel": "{{agent}} asks",
       "waitingCount": "+{{count}} waiting",
-      "answerSentTo": "Respuesta enviada a {{agent}}",
+      "answerSentTo": "Respuesta enviada",
       "manyMoreWaiting": "{{count}} preguntas más en espera",
       "meetingWaitingBadge": "? {{count}} en espera",
       "oneMoreWaiting": "1 pregunta más en espera",
-      "promptLine": "{{agent}} pregunta: \"{{question}}\" · mantén {{key}} para responder"
+      "promptLine": "{{agent}} dice que pregunta: \"{{question}}\" · mantén {{key}} para responder"
     },
     "meetingPill": {
       "recordingTime": "Grabando {{time}}",
@@ -900,6 +903,8 @@
       "appleOff": "Sin mejorar: Apple AI desactivada",
       "tooLong": "Demasiado largo, pegado tal cual",
       "stoppedEarly": "Pegado tal cual",
+      "timedOut": "Pasted as said",
+      "busy": "Apple Intelligence busy",
       "modelFailed": "El modelo no cargó, pegado tal cual",
       "fallbackNeedsYou": "Sin mejorar",
       "fallbackThisTake": "Pegado tal cual"
@@ -913,6 +918,8 @@
       "appleOff": "El post procesamiento está desactivado: Apple Intelligence no está disponible en este Mac.",
       "tooLong": "El post procesamiento no se ejecutó esta vez: el texto era demasiado largo para el modelo en el dispositivo.",
       "stoppedEarly": "El post procesamiento no se ejecutó esta vez: el modelo en el dispositivo se detuvo antes de tiempo.",
+      "timedOut": "Cleanup took too long, so the original text was pasted.",
+      "busy": "Apple Intelligence was still cleaning up the previous take.",
       "modelFailed": "El post procesamiento no se ejecutó esta vez: el modelo en el dispositivo no se cargó."
     },
     "announce": "{{sentence}} Pegado tal cual.",
@@ -933,6 +940,7 @@
       "reminder": "In many places, including California, Florida, Illinois, Maryland, Massachusetts, Pennsylvania and Washington, everyone in the conversation must agree to being recorded. Tell participants before you start.",
       "copyAnnouncement": "Copy announcement",
       "announcement": "I'm taking notes with an app that records and transcribes on my computer. Tell me if you'd rather I didn't.",
+      "announcementAgentOn": "I'm taking notes with an app that records and transcribes on my computer, and my AI assistant can read the notes. Tell me if you'd rather I didn't.",
       "orgRules": "Check your organisation's rules before using this in work meetings.",
       "toldEveryone": "I've told everyone",
       "start": "Start",
@@ -1007,6 +1015,7 @@
       "searchAria": "Search meetings",
       "untitled": "Meeting",
       "dateAndDuration": "{{date}} · {{minutes}} min",
+      "dateAndUnderOneMin": "{{date}} · < 1 min",
       "notesReady": "Notas listas",
       "transcriptOnly": "Solo transcripción",
       "exportMarkdown": "Export Markdown",
@@ -1092,6 +1101,7 @@
       "notesSoFarPending": "Las notas aparecerán tras unos minutos.",
       "nothingLeftOut": "No se omitió nada.",
       "nothingWasSaid": "No se dijo nada, así que no hay notas.",
+      "reasonTranscriptionFailed": "The audio was recorded, but none of it could be transcribed.",
       "reasonInterrupted": "Coco Voice se cerró mientras creaba las notas.",
       "reasonNoModel": "No hay ningún modelo de limpieza descargado. Descarga uno en Modelos.",
       "reasonUnavailable": "Las notas aún no están disponibles en este sistema.",
@@ -1216,7 +1226,7 @@
       "todosSubtitle": "From your last 14 days of meetings",
       "todosDone": "Done",
       "todosFooter": "Each to-do opens the moment you said it. Found on this Mac; updated after every meeting.",
-      "subtitle": "Let an AI agent on this Mac (Claude Code, Cursor, Codex) read your meetings while you work. Off until you turn it on. Nothing leaves this Mac through Coco Voice.",
+      "accessAndVoiceHint": "Permite que un agente de IA en este Mac (Claude Code, Cursor, Codex) consulte tus reuniones mientras trabajas. Desactivado hasta que lo actives. Cuando está activado, los agentes de IA que conectes pueden leer las transcripciones y notas de tus reuniones. Tu agente puede enviarlas a su propio servicio en la nube, bajo los términos de ese servicio. Coco Voice en sí no envía nada. Hay un interruptor independiente para que los agentes puedan hacerte preguntas por voz, en Configuración → Más ajustes.",
       "masterLabel": "Allow local agents to read meetings",
       "offByDefault": "Off by default",
       "canReadHeading": "What an agent can read",
@@ -1228,7 +1238,8 @@
       "copyCommand": "Copy",
       "recentReadsHeading": "Recent reads",
       "connectSubtitle": "Add this to your agent's MCP settings:",
-      "disabledSwitchesHint": "When Agent access is off, these two switches show greyed out and can't be changed.",
+      "liveOnlyHint": "Para compartir solo la reunión en curso, desactiva «{{past}}» y «{{todos}}».",
+      "disabledSwitchesHint": "Cuando Acceso para agentes está desactivado, estos interruptores aparecen atenuados y no se pueden cambiar.",
       "liveMeetingDescription": "Live transcript, updated every few seconds",
       "pastMeetingsDescription": "Notes and transcripts",
       "copiedCommand": "Copiado",
@@ -1242,7 +1253,15 @@
       "saveError": "No se pudo guardar. Inténtalo de nuevo.",
       "whenDate": "{{weekday}} {{day}} {{month}} {{time}}",
       "whenToday": "Hoy {{time}}",
-      "whenYesterday": "Ayer {{time}}"
+      "whenYesterday": "Ayer {{time}}",
+      "todosLabel": "Decisiones y tareas",
+      "todosDescription": "Decisiones y tareas de tus reuniones, sin la transcripción",
+      "readAskUser": "{{agent}} te hizo una pregunta · {{when}}",
+      "readAskMeetings": "{{agent}} buscó \"{{query}}\" en tus reuniones · {{when}}",
+      "readAskMeetingsNoQuery": "{{agent}} buscó en tus reuniones · {{when}}",
+      "readTodos": "{{agent}} leyó tus tareas · {{when}}",
+      "readActions": "{{agent}} leyó tus decisiones y tareas · {{when}}",
+      "activeBeforeCaptureNotice": "El acceso para agentes está activado: tu agente de IA puede leer esta reunión a medida que se transcribe."
     },
     "upcoming": {
       "title": "Coming up",
@@ -1273,7 +1292,10 @@
       "promptHeading": "The macOS permission prompt",
       "consentNote": "Start notes from Coming up always shows the consent reminder first.",
       "chosenCount": "{{count}} elegidos.",
-      "blockedWorkMarked": "Lo marcaste como trabajo: nunca se lee"
+      "blockedWorkMarked": "Lo marcaste como trabajo: nunca se lee",
+      "useWorkCalendarForNames": "Usar este calendario laboral para los nombres de reuniones",
+      "workOptInOnNote": "{{account}} · La lectura permanece en este Mac",
+      "workOptInOffNote": "{{account}} · Bloqueado de forma predeterminada hasta activarlo"
     },
     "files": {
       "chooseFolder": "Elegir carpeta",
@@ -1373,8 +1395,8 @@
   "v022": {
     "about": {
       "checkForUpdatesButton": "Buscar actualizaciones",
-      "everyLaunchDesc": "github.com (comprobación de actualizaciones, desactívala en Ajustes)",
-      "everyLaunchTitle": "En cada inicio",
+      "everyLaunchDesc": "github.com (comprobación de actualizaciones al iniciar y luego aproximadamente cada 6 horas; desactívala en Configuración)",
+      "everyLaunchTitle": "Al iniciar y luego aproximadamente cada 6 horas",
       "heading": "Coco Voice {{version}}",
       "onDeviceContactsNone": "La limpieza en el dispositivo (Apple Intelligence o modelo local) no contacta ninguno de estos.",
       "onlineSummaryIntro": "Tu voz, reuniones y notas se quedan en este Mac. Estos son los únicos sitios que contacta la app:",

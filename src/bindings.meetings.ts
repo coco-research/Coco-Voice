@@ -30,6 +30,7 @@ export interface MeetingOffer {
   app: "zoom" | "teams" | "meet" | string;
   inCall: boolean;
   startsCapture: boolean;
+  windowTitle?: string | null;
 }
 
 export interface MeetingStatus {
@@ -132,7 +133,15 @@ export interface MeetingTodoItem {
   said_by_me?: boolean;
 }
 
-export type AgentReadKind = "notes" | "transcript" | "live" | "list";
+export type AgentReadKind =
+  | "notes"
+  | "transcript"
+  | "live"
+  | "list"
+  | "ask_user"
+  | "ask_meetings"
+  | "todos"
+  | "actions";
 
 export interface AgentReadAuditEntry {
   id: string;
@@ -146,6 +155,7 @@ export interface AgentAccessSnapshot {
   enabled: boolean;
   allow_live_meeting: boolean;
   allow_past_meetings: boolean;
+  allow_todos: boolean;
   recent_reads: AgentReadAuditEntry[];
 }
 
@@ -156,6 +166,8 @@ export interface CalendarChoice {
   title: string;
   account: string;
   blocked: BlockedReason | null;
+  is_work?: boolean;
+  work_opt_in?: boolean;
 }
 
 export interface UpcomingEvent {
@@ -232,6 +244,7 @@ export interface AskCitationV2 {
 export interface AskMeetingsV2Result {
   answer: string;
   citations: AskCitationV2[];
+  no_model?: boolean;
 }
 
 export interface ImportFailureItem {
@@ -277,7 +290,11 @@ export const commands = {
     callCmd<MeetingOffer | null>("current_meeting_offer"),
   dismissMeetingOffer: (bundleId: string) =>
     callCmd<null>("dismiss_meeting_offer", { bundleId }),
-  openMeetingConsent: () => callCmd<MeetingStatus>("open_meeting_consent"),
+  openMeetingConsent: (templateId?: number | null) =>
+    callCmd<MeetingStatus>(
+      "open_meeting_consent",
+      templateId !== undefined ? { templateId } : undefined,
+    ),
   confirmMeetingStart: () =>
     callCmd<MeetingStatus, MeetingRefusal>("confirm_meeting_start"),
   confirmMeetingStartMicOnly: () =>
@@ -374,10 +391,12 @@ export const commands = {
   setAgentAccessScope: (
     allowLiveMeeting: boolean,
     allowPastMeetings: boolean,
+    allowTodos?: boolean,
   ) =>
     callCmd<AgentAccessSnapshot>("set_agent_access_scope", {
       allowLiveMeeting,
       allowPastMeetings,
+      allowTodos,
     }),
   getMeetingCustomWords: () => callCmd<string[]>("get_meeting_custom_words"),
   setMeetingCustomWords: (words: string[]) =>
@@ -387,6 +406,11 @@ export const commands = {
     callCmd<string[]>("change_selected_calendars_setting", { ids }),
   markCalendarAsWorkSetting: (id: string) =>
     callCmd<string[]>("mark_calendar_as_work_setting", { id }),
+  setWorkCalendarOptInSetting: (id: string, enabled: boolean) =>
+    callCmd<CalendarChoice[]>("set_work_calendar_opt_in_setting", {
+      id,
+      enabled,
+    }),
   listUpcomingMeetings: () =>
     callCmd<UpcomingEvent[]>("list_upcoming_meetings"),
   keepUpcomingForNotes: (start: number, title: string, calendarName: string) =>
@@ -396,6 +420,8 @@ export const commands = {
       calendarName,
     }),
   closeUpcomingMeetings: () => callCmd<null>("close_upcoming_meetings"),
+  applyStartedCalendarToActiveMeeting: () =>
+    callCmd<MeetingStatus>("apply_started_calendar_to_active_meeting"),
   listMeetingSpeakers: (meetingId: number) =>
     import.meta.env.VITE_SPEAKER_SPLIT === "1"
       ? callCmd<MeetingSpeakerSlot[]>("list_meeting_speakers", { meetingId })
