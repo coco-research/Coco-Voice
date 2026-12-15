@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import i18next from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import en from "../src/i18n/locales/en/translation.json";
+import { commands as meetingsCommands } from "../src/bindings.meetings";
 import {
   CatchUpCard,
   filterCitedNoteLines,
@@ -14,6 +15,7 @@ import {
   FoldersAndTemplatesSection,
   sanitizeFlatFolderName,
 } from "../src/components/meetings/FoldersAndTemplatesView";
+import { MeetingsRetention } from "../src/components/settings/MeetingsRetention";
 
 const i18n = i18next.createInstance();
 void i18n
@@ -314,5 +316,245 @@ describe("A2 Meetings screens (Frames 5, 11, 14, 15, 16 + Catch up)", () => {
     expect(foldersHtml).toContain("One-to-one");
     expect(foldersHtml).toContain("Customer call");
     expect(foldersHtml).toContain("Edit templates");
+  });
+
+  test("re-enables the transcript timer and shows an error when the command rejects", async () => {
+    type Elem = React.ReactElement<Record<string, unknown>>;
+    type Bag = {
+      type: unknown;
+      s: unknown[];
+      r: Array<{ current: unknown }>;
+      c: Array<{ fn: unknown; d?: readonly unknown[] }>;
+      m: Array<{ v: unknown; d?: readonly unknown[] }>;
+      e: Array<{ d?: readonly unknown[]; clean?: void | (() => void) }>;
+    };
+    const PROVIDER_TYPE = Symbol.for("react.provider");
+    const bags = new Map<string, Bag>();
+    const contexts = new Map<unknown, unknown>();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const rAny = React as any;
+    const r18 =
+      rAny.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED
+        ?.ReactCurrentDispatcher;
+    const r19 =
+      rAny.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+    const setDisp = (d: unknown) => (r18 ? (r18.current = d) : (r19.H = d));
+    const origDisp = r18 ? r18.current : r19.H;
+    const diff = (a?: readonly unknown[], b?: readonly unknown[]) =>
+      !a ||
+      !b ||
+      a.length !== b.length ||
+      a.some((v, i) => !Object.is(v, b[i]));
+    let tree: React.ReactNode = null;
+
+    const rerender = () => {
+      const alive = new Set<string>();
+      const pending: Array<() => void> = [];
+      const walk = (node: React.ReactNode, path: string): React.ReactNode => {
+        if (node == null || typeof node !== "object") return node;
+        if (Array.isArray(node))
+          return node.map((c, i) => walk(c, `${path}[${i}]`));
+        if (!("type" in node)) return node;
+        const el = node as Elem;
+        if (el.type === React.Fragment)
+          return walk(el.props.children as React.ReactNode, `${path}.F`);
+        if (
+          typeof el.type === "object" &&
+          el.type !== null &&
+          "$$typeof" in el.type &&
+          (el.type as { $$typeof?: unknown }).$$typeof === PROVIDER_TYPE
+        ) {
+          const ctx = (el.type as { _context?: unknown })._context;
+          const had = contexts.has(ctx);
+          const prev = contexts.get(ctx);
+          contexts.set(ctx, el.props.value);
+          try {
+            return walk(el.props.children as React.ReactNode, `${path}.P`);
+          } finally {
+            if (had) contexts.set(ctx, prev);
+            else contexts.delete(ctx);
+          }
+        }
+        if (typeof el.type === "function") {
+          const k = `${path}/${(el.type as { name?: string }).name || "F"}${el.key != null ? `#${String(el.key)}` : ""}`;
+          alive.add(k);
+          let b = bags.get(k);
+          if (!b || b.type !== el.type) {
+            b?.e.forEach((x) => x?.clean?.());
+            b = { type: el.type, s: [], r: [], c: [], m: [], e: [] };
+            bags.set(k, b);
+          }
+          const cur = b;
+          let si = 0,
+            ri = 0,
+            ci = 0,
+            mi = 0,
+            ei = 0;
+          setDisp({
+            useState: <T,>(init: T | (() => T)) => {
+              const i = si++;
+              if (i >= cur.s.length)
+                cur.s[i] =
+                  typeof init === "function" ? (init as () => T)() : init;
+              return [
+                cur.s[i] as T,
+                (n: T | ((p: T) => T)) => {
+                  cur.s[i] =
+                    typeof n === "function"
+                      ? (n as (p: T) => T)(cur.s[i] as T)
+                      : n;
+                },
+              ];
+            },
+            useEffect: (
+              fn: () => void | (() => void),
+              d?: readonly unknown[],
+            ) => {
+              const i = ei++;
+              if (!cur.e[i] || diff(cur.e[i].d, d))
+                pending.push(() => {
+                  cur.e[i]?.clean?.();
+                  cur.e[i] = { d, clean: fn() };
+                });
+            },
+            useRef: <T,>(init: T) => (cur.r[ri++] ??= { current: init }),
+            useCallback: <T,>(fn: T, d?: readonly unknown[]) => {
+              const i = ci++;
+              if (!cur.c[i] || diff(cur.c[i].d, d)) cur.c[i] = { fn, d };
+              return cur.c[i].fn as T;
+            },
+            useMemo: <T,>(fn: () => T, d?: readonly unknown[]) => {
+              const i = mi++;
+              if (!cur.m[i] || diff(cur.m[i].d, d)) cur.m[i] = { v: fn(), d };
+              return cur.m[i].v as T;
+            },
+            useContext: (ctx: { _currentValue?: unknown }) =>
+              contexts.has(ctx) ? contexts.get(ctx) : ctx._currentValue,
+            useSyncExternalStore: <T,>(_s: unknown, snap: () => T) => snap(),
+            useId: () => `id-${k}`,
+            useTransition: () => [false, (fn: () => void) => fn()],
+            useDeferredValue: <T,>(v: T) => v,
+            useLayoutEffect: () => {},
+            useDebugValue: () => {},
+            useInsertionEffect: () => {},
+            useImperativeHandle: () => {},
+          });
+          let out: React.ReactNode;
+          try {
+            out = (el.type as (p: Record<string, unknown>) => React.ReactNode)(
+              el.props,
+            );
+          } finally {
+            setDisp(origDisp);
+          }
+          return walk(out, k);
+        }
+        if (el.props && "children" in el.props) {
+          const w = walk(
+            el.props.children as React.ReactNode,
+            `${path}.${String(el.type)}`,
+          );
+          return Array.isArray(w)
+            ? React.cloneElement(el, undefined, ...w)
+            : React.cloneElement(el, undefined, w);
+        }
+        return el;
+      };
+      tree = walk(
+        <I18nextProvider i18n={i18n}>
+          <MeetingsRetention />
+        </I18nextProvider>,
+        "r",
+      );
+      for (const [k, b] of [...bags.entries()]) {
+        if (!alive.has(k)) {
+          b.e.forEach((x) => x?.clean?.());
+          bags.delete(k);
+        }
+      }
+      pending.forEach((run) => run());
+      return tree;
+    };
+
+    const flush = async () => {
+      for (let i = 0; i < 4; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+        rerender();
+      }
+    };
+
+    const collect = (node: React.ReactNode, out: Elem[] = []): Elem[] => {
+      if (node == null || typeof node !== "object") return out;
+      if (Array.isArray(node)) node.forEach((c) => collect(c, out));
+      else if ("type" in node) {
+        const el = node as Elem;
+        out.push(el);
+        if (el.props && "children" in el.props)
+          collect(el.props.children as React.ReactNode, out);
+      }
+      return out;
+    };
+
+    const textOf = (n: React.ReactNode): string =>
+      n == null || typeof n === "boolean"
+        ? ""
+        : typeof n === "string" || typeof n === "number"
+          ? String(n)
+          : Array.isArray(n)
+            ? n.map(textOf).join("")
+            : typeof n === "object" && "props" in n
+              ? textOf((n as Elem).props.children as React.ReactNode)
+              : "";
+
+    const stateSpy = spyOn(
+      meetingsCommands,
+      "meetingRetentionState",
+    ).mockResolvedValue({
+      delete_audio_after_notes: true,
+      transcript_delete_after_days: null,
+    });
+    const changeSpy = spyOn(
+      meetingsCommands,
+      "changeTranscriptDeleteDaysSetting",
+    ).mockRejectedValue(new Error("ipc failure"));
+
+    try {
+      rerender();
+      await flush();
+
+      const findTimerSelect = () =>
+        collect(tree).find(
+          (e) =>
+            e.type === "select" &&
+            e.props["aria-label"] === "Delete transcripts after",
+        );
+
+      const beforeSelect = findTimerSelect();
+      expect(beforeSelect).toBeDefined();
+      expect(beforeSelect!.props.disabled).toBe(false);
+
+      (
+        beforeSelect!.props.onChange as (e: {
+          target: { value: string };
+        }) => void
+      )({ target: { value: "30" } });
+      await flush();
+
+      expect(changeSpy).toHaveBeenCalledWith(30);
+      const afterSelect = findTimerSelect();
+      expect(afterSelect).toBeDefined();
+      expect(afterSelect!.props.disabled).toBe(false);
+      expect(afterSelect!.props.value).toBe("off");
+
+      const alerts = collect(tree)
+        .filter((e) => e.type === "p" && e.props.role === "alert")
+        .map((e) => textOf(e).trim());
+      expect(alerts).toContain("Could not update meeting retention.");
+    } finally {
+      bags.forEach((b) => b.e.forEach((x) => x?.clean?.()));
+      bags.clear();
+      stateSpy.mockRestore();
+      changeSpy.mockRestore();
+    }
   });
 });

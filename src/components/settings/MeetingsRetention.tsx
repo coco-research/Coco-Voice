@@ -345,21 +345,26 @@ export const MeetingsRetention: React.FC<{
   const handleChangeTranscriptTimer = async (days: number | null) => {
     setTimerBusy(true);
     setTimerFailed(false);
-    const result =
-      await meetingsCommands.changeTranscriptDeleteDaysSetting(days);
-    setTimerBusy(false);
-    if (
-      result.status !== "ok" ||
-      result.data.transcript_delete_after_days !== days
-    ) {
+    try {
+      const result =
+        await meetingsCommands.changeTranscriptDeleteDaysSetting(days);
+      if (
+        result.status !== "ok" ||
+        result.data.transcript_delete_after_days !== days
+      ) {
+        setTimerFailed(true);
+        return;
+      }
+      setTranscriptDays(days);
+      onRetentionChange?.({
+        delete_audio_after_notes: result.data.delete_audio_after_notes,
+        transcript_delete_after_days: days,
+      });
+    } catch {
       setTimerFailed(true);
-      return;
+    } finally {
+      setTimerBusy(false);
     }
-    setTranscriptDays(days);
-    onRetentionChange?.({
-      delete_audio_after_notes: result.data.delete_audio_after_notes,
-      transcript_delete_after_days: days,
-    });
   };
 
   const handleAdvanceStep2 = async () => {

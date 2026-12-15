@@ -417,7 +417,7 @@ pub(crate) fn run_transcript_retention(app: &tauri::AppHandle, store: &MeetingsS
     }) {
         Ok(Ok(0)) => return,
         Ok(Ok(_)) => {}
-        Ok(Err(_)) => log::warn!("transcript retention incomplete"),
+        Ok(Err(e)) => log::warn!("transcript retention incomplete: {e:#}"),
         Err(code) => {
             log::warn!("transcript retention deferred: {code}");
             return;
