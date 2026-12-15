@@ -411,13 +411,36 @@ pub fn delete_transcript_segments_by_ids(
     })
 }
 
+fn retention_error_code(err: &anyhow::Error) -> &'static str {
+    match err.downcast_ref::<rusqlite::Error>() {
+        Some(rusqlite::Error::SqliteFailure(ffi, _)) => match ffi.code {
+            rusqlite::ErrorCode::DatabaseBusy => "sqlite_busy",
+            rusqlite::ErrorCode::DatabaseLocked => "sqlite_locked",
+            rusqlite::ErrorCode::ReadOnly => "sqlite_readonly",
+            rusqlite::ErrorCode::DiskFull => "sqlite_full",
+            rusqlite::ErrorCode::SystemIoFailure => "sqlite_ioerr",
+            rusqlite::ErrorCode::DatabaseCorrupt => "sqlite_corrupt",
+            rusqlite::ErrorCode::CannotOpen => "sqlite_cantopen",
+            rusqlite::ErrorCode::ConstraintViolation => "sqlite_constraint",
+            rusqlite::ErrorCode::OperationAborted => "sqlite_abort",
+            rusqlite::ErrorCode::SchemaChanged => "sqlite_schema",
+            _ => "sqlite_error",
+        },
+        Some(_) => "sqlite_other",
+        None => "retention_error",
+    }
+}
+
 pub(crate) fn run_transcript_retention(app: &tauri::AppHandle, store: &MeetingsStore) {
     match crate::settings::with_transcript_timer(app, |settings| {
         apply_transcript_retention(store, chrono::Utc::now().timestamp(), settings)
     }) {
         Ok(Ok(0)) => return,
         Ok(Ok(_)) => {}
-        Ok(Err(e)) => log::warn!("transcript retention incomplete: {e:#}"),
+        Ok(Err(e)) => log::warn!(
+            "transcript retention incomplete: {}",
+            retention_error_code(&e)
+        ),
         Err(code) => {
             log::warn!("transcript retention deferred: {code}");
             return;
@@ -974,6 +997,13 @@ mod tests {
         let err =
             apply_transcript_retention(&store, now + 7 * SECS_PER_DAY, &mut settings).unwrap_err();
         assert!(err.to_string().contains("second segment"));
+        let code = retention_error_code(&err);
+        assert_eq!(code, "sqlite_constraint");
+        assert!(!code.contains("second segment"));
+        assert_eq!(
+            retention_error_code(&anyhow!("arbitrary transcript text")),
+            "retention_error"
+        );
         assert!(store.segments(first).unwrap().is_empty());
         assert_eq!(store.segments(id).unwrap(), before);
     }
