@@ -33,9 +33,15 @@ Discussion:
 ## Community Feedback
 
 <!--
-For larger changes or new features, linking a related issue or discussion helps reviewers understand the context.
-For bug fixes, link to the issue where the bug was reported:
-https://github.com/coco-research/Coco-Voice/issues
+PRs with community support are much more likely to be merged.
+
+For features: Link to a discussion where community members have expressed interest.
+For bug fixes: Link to the issue where others have confirmed the bug.
+
+If you haven't gathered feedback yet, consider starting a discussion first:
+https://github.com/coco-research/Coco-Voice/discussions
+
+It is not explicitly required to gather feedback, but it certainly helps your PR get merged.
 -->
 
 ## Testing
