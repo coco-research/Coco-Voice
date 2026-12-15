@@ -23,6 +23,40 @@ const wrap = (node: React.ReactNode) =>
   renderToStaticMarkup(<I18nextProvider i18n={i18n}>{node}</I18nextProvider>);
 
 describe("A2 Meetings screens (Frames 5, 11, 14, 15, 16 + Catch up)", () => {
+  test("retained notes open without a fabricated transcript jump", () => {
+    const html = wrap(
+      <MeetingNotesSection
+        recording={false}
+        notepadDraft=""
+        segments={[]}
+        snapshot={{
+          meeting_id: 1,
+          state: "ready",
+          progress_label: null,
+          elapsed_secs: 0,
+          notepad_text: "",
+          oversized_count: 0,
+          notes_without_transcript: true,
+          lines: [
+            {
+              kind: "summary",
+              text: "Kept summary",
+              owner: null,
+              start_ms: null,
+              from_notepad: false,
+            },
+          ],
+        }}
+        onNotepadChange={() => {}}
+        onJumpToSegment={() => {}}
+        onRetry={() => {}}
+      />,
+    );
+    expect(html).toContain("Kept summary");
+    expect(html).not.toContain("Go to ");
+    expect(html).not.toContain("notes-cite-rule");
+  });
+
   test("drops uncited note lines, renders Summary/Decisions/Action items/Open questions, Left out, and scrollTranscriptToSegment", () => {
     const cited = filterCitedNoteLines([
       {
