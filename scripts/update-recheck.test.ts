@@ -85,6 +85,37 @@ describe("scheduled update checks", () => {
     recheck = await import("../src/components/update-checker/updateRecheck");
   });
 
+  test("default timers use the global receiver for setup and cleanup", () => {
+    const clock = fakeTimers();
+    const { setInterval, clearInterval } = globalThis;
+    let calls = 0;
+    try {
+      Object.assign(globalThis, {
+        setInterval(this: unknown, next: () => void, ms: number) {
+          if (this !== globalThis) throw new TypeError("Illegal invocation");
+          return clock.timers.setInterval(next, ms);
+        },
+        clearInterval(this: unknown, timer: typeof clock.handle) {
+          if (this !== globalThis) throw new TypeError("Illegal invocation");
+          clock.timers.clearInterval(timer);
+        },
+      });
+
+      const stop = recheck.startUpdateRechecks(
+        () => calls++,
+        () => true,
+      );
+      clock.tick();
+      stop();
+      clock.tick();
+      expect(clock.delay).toBe(21_600_000);
+      expect(clock.cleared).toBe(clock.handle);
+      expect(calls).toBe(1);
+    } finally {
+      Object.assign(globalThis, { setInterval, clearInterval });
+    }
+  });
+
   test("runs once on each eligible tick without running immediately", () => {
     const clock = fakeTimers();
     let calls = 0;
