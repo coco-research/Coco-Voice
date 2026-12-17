@@ -112,7 +112,6 @@ use signal_hook::consts::{SIGUSR1, SIGUSR2};
 use signal_hook::iterator::Signals;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::image::Image;
 pub use transcription_coordinator::TranscriptionCoordinator;
 
 use tauri::tray::TrayIconBuilder;
@@ -406,31 +405,18 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     #[cfg(unix)]
     signal_handle::setup_signal_handler(app_handle.clone(), signals);
 
-    // Apply macOS Accessory policy if starting hidden and tray is available.
-    // If the tray icon is disabled, keep the dock icon so the user can reopen.
-    #[cfg(target_os = "macos")]
-    {
-        let settings = settings::get_settings(app_handle);
-        if settings.start_hidden && settings.show_tray_icon {
-            let _ = app_handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
-        }
-    }
     // Get the current theme to set the appropriate initial icon
     let initial_theme = tray::get_current_theme(app_handle);
 
     // Choose the appropriate initial icon based on theme
     let initial_icon_path = tray::get_icon_path(initial_theme, tray::TrayIconState::Idle);
 
-    let tray = TrayIconBuilder::new()
-        .icon(
-            Image::from_path(
-                app_handle
-                    .path()
-                    .resolve(initial_icon_path, tauri::path::BaseDirectory::Resource)
-                    .unwrap(),
-            )
-            .unwrap(),
-        )
+    let initial_icon = tray::load_tray_icon(
+        app_handle
+            .path()
+            .resolve(initial_icon_path, tauri::path::BaseDirectory::Resource),
+    );
+    let tray_builder = TrayIconBuilder::new()
         .tooltip(tray::tray_tooltip())
         .show_menu_on_left_click(true)
         .icon_as_template(true)
@@ -504,25 +490,49 @@ fn initialize_core_logic(app_handle: &AppHandle) {
                 });
             }
             _ => {}
-        })
-        .build(app_handle)
-        .unwrap();
-    app_handle.manage(tray);
+        });
 
-    // Initialize tray menu with idle state
-    utils::update_tray_menu(app_handle, None);
+    match initial_icon.and_then(|icon| tray_builder.icon(icon).build(app_handle)) {
+        Ok(tray) => {
+            app_handle.manage(tray);
 
-    // Apply show_tray_icon setting
-    let settings = settings::get_settings(app_handle);
-    if !settings.show_tray_icon {
-        tray::set_tray_visibility(app_handle, false);
+            // Apply macOS Accessory policy only after tray creation succeeds.
+            // If tray init fails or the tray icon is disabled, keep the dock icon so
+            // the user can reopen.
+            #[cfg(target_os = "macos")]
+            {
+                let settings = settings::get_settings(app_handle);
+                let no_tray = app_handle
+                    .try_state::<CliArgs>()
+                    .is_some_and(|args| args.no_tray);
+                if settings.start_hidden
+                    && tray::is_tray_available(settings.show_tray_icon, no_tray, true)
+                {
+                    let _ = app_handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                }
+            }
+
+            // Initialize tray menu with idle state
+            utils::update_tray_menu(app_handle, None);
+
+            // Apply show_tray_icon setting
+            let settings = settings::get_settings(app_handle);
+            if !settings.show_tray_icon {
+                tray::set_tray_visibility(app_handle, false);
+            }
+
+            // Refresh tray menu when model state changes
+            let app_handle_for_listener = app_handle.clone();
+            app_handle.listen("model-state-changed", move |_| {
+                tray::update_tray_menu(&app_handle_for_listener, None);
+            });
+        }
+        Err(err) => {
+            log::warn!(
+                "Tray icon unavailable ({initial_icon_path}); running without system tray: {err}"
+            );
+        }
     }
-
-    // Refresh tray menu when model state changes
-    let app_handle_for_listener = app_handle.clone();
-    app_handle.listen("model-state-changed", move |_| {
-        tray::update_tray_menu(&app_handle_for_listener, None);
-    });
 
     // Get the autostart manager and configure based on user setting
     let autostart_manager = app_handle.autolaunch();
@@ -1583,9 +1593,13 @@ pub fn run(cli_args: CliArgs) {
             let should_hide = settings.start_hidden || cli_args.start_hidden;
             let should_force_show = should_force_show_permissions_window(&app_handle);
 
-            // If start_hidden but tray is disabled, we must show the window
-            // anyway. Without a tray icon, the dock is the only way back in.
-            let tray_available = settings.show_tray_icon && !cli_args.no_tray;
+            // If start_hidden but tray is disabled or unavailable, we must show the
+            // window anyway. Without a tray icon, the dock/window is the only way back in.
+            let tray_available = tray::is_tray_available(
+                settings.show_tray_icon,
+                cli_args.no_tray,
+                tray::has_tray(&app_handle),
+            );
             if should_force_show || !should_hide || !tray_available {
                 show_main_window(&app_handle);
             }
@@ -1594,24 +1608,42 @@ pub fn run(cli_args: CliArgs) {
         })
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
-                api.prevent_close();
-                let _res = window.hide();
+                let app_handle = window.app_handle();
+                let settings = get_settings(app_handle);
+                let no_tray = app_handle
+                    .try_state::<CliArgs>()
+                    .is_some_and(|args| args.no_tray);
+                let tray_available = tray::is_tray_available(
+                    settings.show_tray_icon,
+                    no_tray,
+                    tray::has_tray(app_handle),
+                );
 
                 #[cfg(target_os = "macos")]
                 {
-                    let settings = get_settings(window.app_handle());
-                    let tray_visible =
-                        settings.show_tray_icon && !window.app_handle().state::<CliArgs>().no_tray;
-                    if tray_visible {
+                    api.prevent_close();
+                    let _res = window.hide();
+                    if tray_available {
                         // Tray is available: hide the dock icon, app lives in the tray
-                        let res = window
-                            .app_handle()
-                            .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                        let res =
+                            app_handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
                         if let Err(e) = res {
                             log::error!("Failed to set activation policy: {}", e);
                         }
                     }
                     // No tray: keep the dock icon visible so the user can reopen
+                }
+
+                #[cfg(not(target_os = "macos"))]
+                {
+                    if tray_available {
+                        api.prevent_close();
+                        let _res = window.hide();
+                    } else if window.label() == "main" {
+                        // No tray on Linux/Windows: quit cleanly instead of hiding the
+                        // only visible window behind the hidden overlay window.
+                        app_handle.exit(0);
+                    }
                 }
             }
             tauri::WindowEvent::ThemeChanged(theme) => {
