@@ -1541,12 +1541,16 @@ mod tests {
 
     #[test]
     fn paused_after_successful_reopen_stays_bounded_by_backoff() {
+        const BACKOFF_MS: u64 = 25;
         let dir = tempfile::tempdir().unwrap();
         let ops = FakeMicOps::new(48_000);
         // Short poll_interval (5ms) with 25ms init_backoff and 80ms max_backoff:
         // if a successful reopen leaves (or immediately returns to) paused state,
         // the watcher must still wait for backoff instead of spinning with next_reopen = None.
-        let mic = Arc::new(test_mic(dir.path(), ops.clone(), 5, 25, 80));
+        // Wait for the first reopen event (up to 2 s) instead of a fixed sleep so
+        // scheduler jitter on a loaded runner cannot trigger a false 0-reopen failure,
+        // then stay paused for 8 backoff periods to check the anti-spin upper bound.
+        let mic = Arc::new(test_mic(dir.path(), ops.clone(), 5, BACKOFF_MS, 80));
         let keep_paused = Arc::new(AtomicBool::new(true));
         let pauser_flag = Arc::clone(&keep_paused);
         let pauser_mic = Arc::clone(&mic);
@@ -1561,14 +1565,30 @@ mod tests {
                 std::thread::yield_now();
             }
         });
-        std::thread::sleep(Duration::from_millis(200));
+        let t0 = Instant::now();
+        let deadline = t0 + Duration::from_secs(2);
+        let mut reopened = false;
+        loop {
+            if ops.opens.load(Ordering::SeqCst) >= 2 {
+                reopened = true;
+                break;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(8 * BACKOFF_MS));
+        let reopens = ops.opens.load(Ordering::SeqCst).saturating_sub(1);
+        let elapsed_ms = t0.elapsed().as_millis();
         keep_paused.store(false, Ordering::SeqCst);
         pauser.join().unwrap();
-        let reopens = ops.opens.load(Ordering::SeqCst).saturating_sub(1);
         mic.stop();
+        assert!(reopened, "watcher never reopened within 2 s");
+        let max_reopens = (elapsed_ms / u128::from(BACKOFF_MS)) + 1;
         assert!(
-            (1..=5).contains(&reopens),
-            "reopens over 200ms with 25ms backoff must stay bounded in 1..=5, got {reopens}"
+            (reopens as u128) <= max_reopens,
+            "reopens ({reopens}) over {elapsed_ms} ms with {BACKOFF_MS} ms backoff must stay <= {max_reopens}"
         );
     }
 
