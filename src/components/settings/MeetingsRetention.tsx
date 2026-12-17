@@ -319,10 +319,12 @@ export const MeetingsRetention: React.FC<{
         const nextAudio = res.delete_audio_after_notes ?? true;
         setDeleteAudioAfterNotes(nextAudio);
         setTranscriptDays(res.transcript_delete_after_days ?? null);
-        setTimerBusy(false);
       })
       .catch(() => {
         if (mounted) setTimerFailed(true);
+      })
+      .finally(() => {
+        if (mounted) setTimerBusy(false);
       });
     return () => {
       mounted = false;

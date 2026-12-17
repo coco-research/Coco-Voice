@@ -318,15 +318,19 @@ describe("A2 Meetings screens (Frames 5, 11, 14, 15, 16 + Catch up)", () => {
     expect(foldersHtml).toContain("Edit templates");
   });
 
-  test("re-enables the transcript timer and shows an error when the command rejects", async () => {
+  const mountMeetingsRetention = () => {
     type Elem = React.ReactElement<Record<string, unknown>>;
+    type Slot = {
+      v?: unknown;
+      d?: readonly unknown[];
+      clean?: void | (() => void);
+    };
     type Bag = {
       type: unknown;
       s: unknown[];
       r: Array<{ current: unknown }>;
-      c: Array<{ fn: unknown; d?: readonly unknown[] }>;
-      m: Array<{ v: unknown; d?: readonly unknown[] }>;
-      e: Array<{ d?: readonly unknown[]; clean?: void | (() => void) }>;
+      m: Slot[];
+      e: Slot[];
     };
     const PROVIDER_TYPE = Symbol.for("react.provider");
     const bags = new Map<string, Bag>();
@@ -346,7 +350,6 @@ describe("A2 Meetings screens (Frames 5, 11, 14, 15, 16 + Catch up)", () => {
       a.length !== b.length ||
       a.some((v, i) => !Object.is(v, b[i]));
     let tree: React.ReactNode = null;
-
     const rerender = () => {
       const alive = new Set<string>();
       const pending: Array<() => void> = [];
@@ -361,7 +364,6 @@ describe("A2 Meetings screens (Frames 5, 11, 14, 15, 16 + Catch up)", () => {
         if (
           typeof el.type === "object" &&
           el.type !== null &&
-          "$$typeof" in el.type &&
           (el.type as { $$typeof?: unknown }).$$typeof === PROVIDER_TYPE
         ) {
           const ctx = (el.type as { _context?: unknown })._context;
@@ -381,15 +383,16 @@ describe("A2 Meetings screens (Frames 5, 11, 14, 15, 16 + Catch up)", () => {
           let b = bags.get(k);
           if (!b || b.type !== el.type) {
             b?.e.forEach((x) => x?.clean?.());
-            b = { type: el.type, s: [], r: [], c: [], m: [], e: [] };
+            b = { type: el.type, s: [], r: [], m: [], e: [] };
             bags.set(k, b);
           }
           const cur = b;
-          let si = 0,
-            ri = 0,
-            ci = 0,
-            mi = 0,
-            ei = 0;
+          let [si, ri, mi, ei] = [0, 0, 0, 0];
+          const memo = <T,>(fn: () => T, d?: readonly unknown[]) => {
+            const i = mi++;
+            if (!cur.m[i] || diff(cur.m[i].d, d)) cur.m[i] = { v: fn(), d };
+            return cur.m[i].v as T;
+          };
           setDisp({
             useState: <T,>(init: T | (() => T)) => {
               const i = si++;
@@ -418,26 +421,13 @@ describe("A2 Meetings screens (Frames 5, 11, 14, 15, 16 + Catch up)", () => {
                 });
             },
             useRef: <T,>(init: T) => (cur.r[ri++] ??= { current: init }),
-            useCallback: <T,>(fn: T, d?: readonly unknown[]) => {
-              const i = ci++;
-              if (!cur.c[i] || diff(cur.c[i].d, d)) cur.c[i] = { fn, d };
-              return cur.c[i].fn as T;
-            },
-            useMemo: <T,>(fn: () => T, d?: readonly unknown[]) => {
-              const i = mi++;
-              if (!cur.m[i] || diff(cur.m[i].d, d)) cur.m[i] = { v: fn(), d };
-              return cur.m[i].v as T;
-            },
+            useCallback: <T,>(fn: T, d?: readonly unknown[]) =>
+              memo(() => fn, d),
+            useMemo: memo,
             useContext: (ctx: { _currentValue?: unknown }) =>
               contexts.has(ctx) ? contexts.get(ctx) : ctx._currentValue,
             useSyncExternalStore: <T,>(_s: unknown, snap: () => T) => snap(),
             useId: () => `id-${k}`,
-            useTransition: () => [false, (fn: () => void) => fn()],
-            useDeferredValue: <T,>(v: T) => v,
-            useLayoutEffect: () => {},
-            useDebugValue: () => {},
-            useInsertionEffect: () => {},
-            useImperativeHandle: () => {},
           });
           let out: React.ReactNode;
           try {
@@ -473,16 +463,13 @@ describe("A2 Meetings screens (Frames 5, 11, 14, 15, 16 + Catch up)", () => {
         }
       }
       pending.forEach((run) => run());
-      return tree;
     };
-
     const flush = async () => {
       for (let i = 0; i < 4; i += 1) {
         await new Promise((r) => setTimeout(r, 0));
         rerender();
       }
     };
-
     const collect = (node: React.ReactNode, out: Elem[] = []): Elem[] => {
       if (node == null || typeof node !== "object") return out;
       if (Array.isArray(node)) node.forEach((c) => collect(c, out));
@@ -494,18 +481,37 @@ describe("A2 Meetings screens (Frames 5, 11, 14, 15, 16 + Catch up)", () => {
       }
       return out;
     };
+    const timerSelect = () =>
+      collect(tree).find(
+        (e) =>
+          e.type === "select" &&
+          e.props["aria-label"] === "Delete transcripts after",
+      );
+    const pickTimer = async (value: string) => {
+      (
+        timerSelect()!.props.onChange as (e: {
+          target: { value: string };
+        }) => void
+      )({ target: { value } });
+      await flush();
+    };
+    const alerts = () =>
+      collect(tree)
+        .filter((e) => e.type === "p" && e.props.role === "alert")
+        .map((e) =>
+          renderToStaticMarkup(e)
+            .replace(/<[^>]+>/g, "")
+            .trim(),
+        );
+    const cleanup = () => {
+      bags.forEach((b) => b.e.forEach((x) => x?.clean?.()));
+      bags.clear();
+    };
+    return { rerender, flush, timerSelect, pickTimer, alerts, cleanup };
+  };
 
-    const textOf = (n: React.ReactNode): string =>
-      n == null || typeof n === "boolean"
-        ? ""
-        : typeof n === "string" || typeof n === "number"
-          ? String(n)
-          : Array.isArray(n)
-            ? n.map(textOf).join("")
-            : typeof n === "object" && "props" in n
-              ? textOf((n as Elem).props.children as React.ReactNode)
-              : "";
-
+  test("re-enables the transcript timer and shows an error when the command rejects", async () => {
+    const view = mountMeetingsRetention();
     const stateSpy = spyOn(
       meetingsCommands,
       "meetingRetentionState",
@@ -517,42 +523,49 @@ describe("A2 Meetings screens (Frames 5, 11, 14, 15, 16 + Catch up)", () => {
       meetingsCommands,
       "changeTranscriptDeleteDaysSetting",
     ).mockRejectedValue(new Error("ipc failure"));
-
     try {
-      rerender();
-      await flush();
-
-      const findTimerSelect = () =>
-        collect(tree).find(
-          (e) =>
-            e.type === "select" &&
-            e.props["aria-label"] === "Delete transcripts after",
-        );
-
-      const beforeSelect = findTimerSelect();
-      expect(beforeSelect).toBeDefined();
-      expect(beforeSelect!.props.disabled).toBe(false);
-
-      (
-        beforeSelect!.props.onChange as (e: {
-          target: { value: string };
-        }) => void
-      )({ target: { value: "30" } });
-      await flush();
-
+      view.rerender();
+      await view.flush();
+      expect(view.timerSelect()?.props.disabled).toBe(false);
+      await view.pickTimer("30");
       expect(changeSpy).toHaveBeenCalledWith(30);
-      const afterSelect = findTimerSelect();
-      expect(afterSelect).toBeDefined();
-      expect(afterSelect!.props.disabled).toBe(false);
-      expect(afterSelect!.props.value).toBe("off");
-
-      const alerts = collect(tree)
-        .filter((e) => e.type === "p" && e.props.role === "alert")
-        .map((e) => textOf(e).trim());
-      expect(alerts).toContain("Could not update meeting retention.");
+      expect(view.timerSelect()?.props.disabled).toBe(false);
+      expect(view.timerSelect()?.props.value).toBe("off");
+      expect(view.alerts()).toContain("Could not update meeting retention.");
     } finally {
-      bags.forEach((b) => b.e.forEach((x) => x?.clean?.()));
-      bags.clear();
+      view.cleanup();
+      stateSpy.mockRestore();
+      changeSpy.mockRestore();
+    }
+  });
+
+  test("re-enables the transcript timer and shows an error when the initial state load rejects", async () => {
+    const view = mountMeetingsRetention();
+    const stateSpy = spyOn(
+      meetingsCommands,
+      "meetingRetentionState",
+    ).mockRejectedValue(new Error("ipc load failure"));
+    const changeSpy = spyOn(
+      meetingsCommands,
+      "changeTranscriptDeleteDaysSetting",
+    ).mockResolvedValue({
+      status: "ok",
+      data: {
+        delete_audio_after_notes: true,
+        transcript_delete_after_days: 30,
+      },
+    });
+    try {
+      view.rerender();
+      await view.flush();
+      expect(view.timerSelect()?.props.disabled).toBe(false);
+      expect(view.alerts()).toContain("Could not update meeting retention.");
+      await view.pickTimer("30");
+      expect(changeSpy).toHaveBeenCalledWith(30);
+      expect(view.timerSelect()?.props.disabled).toBe(false);
+      expect(view.timerSelect()?.props.value).toBe("30");
+    } finally {
+      view.cleanup();
       stateSpy.mockRestore();
       changeSpy.mockRestore();
     }
