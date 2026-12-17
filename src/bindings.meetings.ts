@@ -118,6 +118,18 @@ export interface MeetingRetentionState {
   transcript_delete_after_days?: number | null;
 }
 
+export interface MeetingLanguagePlanView {
+  language: string;
+  model_name: string | null;
+}
+
+export interface MeetingsAppSettingsFields {
+  meeting_language?: string;
+  save_notes_as_markdown?: boolean;
+  notes_markdown_folder?: string | null;
+  selected_calendars?: string[];
+}
+
 export interface DeleteAllMeetingsResult {
   deleted_count: number;
   audio_left_count: number;
@@ -444,6 +456,12 @@ export const commands = {
       enabled,
       folder,
     }),
+  changeMeetingLanguageSetting: (language: string) =>
+    callCmd<null>("change_meeting_language_setting", { language }),
+  setMeetingLanguageOverrideCmd: (language: string | null) =>
+    callCmd<null>("set_meeting_language_override_cmd", { language }),
+  meetingLanguagePlan: () =>
+    callCmd<MeetingLanguagePlanView>("meeting_language_plan"),
   trashMeeting: (id: number) => callCmd<null>("trash_meeting", { id }),
   deleteMeetingForever: (id: number) =>
     callCmd<boolean>("delete_meeting_forever", { id }),

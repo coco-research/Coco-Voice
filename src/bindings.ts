@@ -29,6 +29,14 @@ async changePttSetting(enabled: boolean) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async changeDoubleTapHandsFreeSetting(enabled: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_double_tap_hands_free_setting", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async changeAudioFeedbackSetting(enabled: boolean) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_audio_feedback_setting", { enabled }) };
@@ -88,38 +96,6 @@ async changeTranslateToEnglishSetting(enabled: boolean) : Promise<Result<null, s
 async changeSelectedLanguageSetting(language: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_selected_language_setting", { language }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async changeDoubleTapHandsFreeSetting(enabled: boolean) : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("change_double_tap_hands_free_setting", { enabled }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async changeMeetingLanguageSetting(language: string) : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("change_meeting_language_setting", { language }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async setMeetingLanguageOverrideCmd(language: string | null) : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("set_meeting_language_override_cmd", { language }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async meetingLanguagePlan() : Promise<Result<MeetingLanguagePlanView, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("meeting_language_plan") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -632,7 +608,9 @@ async initializeEnigo() : Promise<Result<null, string>> {
 /**
  * Initialize keyboard shortcuts.
  * On macOS, this should be called after accessibility permissions are granted.
- * This is idempotent - calling it multiple times is safe.
+ * A pass where every binding registers is idempotent. If any binding fails,
+ * the set stays in `Registration::Failed` so a later call tries again. Bindings
+ * that already registered are skipped on that retry.
  */
 async initializeShortcuts() : Promise<Result<null, string>> {
     try {
@@ -753,6 +731,14 @@ async openMicrophonePrivacySettings() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async openSystemAudioPrivacySettings() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_system_audio_privacy_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getAvailableMicrophones() : Promise<Result<AudioDevice[], string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_available_microphones") };
@@ -826,6 +812,22 @@ async getClamshellMicrophone() : Promise<Result<string, string>> {
 async isRecording() : Promise<boolean> {
     return await TAURI_INVOKE("is_recording");
 },
+async setMicrophonePriority(priority: string[]) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_microphone_priority", { priority }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getMicrophonePriority() : Promise<Result<string[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_microphone_priority") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async setModelUnloadTimeout(timeout: ModelUnloadTimeout) : Promise<void> {
     await TAURI_INVOKE("set_model_unload_timeout", { timeout });
 },
@@ -893,6 +895,20 @@ async updateHistoryLimit(limit: number) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Persist a user edit to a history entry's transcription text.
+ * 
+ * Backs the auto-learn flow: when the user corrects a transcription in the
+ * history view, the new text is saved here (reusing `update_transcription`,
+ * which also emits the `Updated` event so the list stays in sync) and the
+ * word-level diff is turned into correction pairs on the frontend.
+ * 
+ * The edit is written back to whichever field the history view displayed: the
+ * post-processed text when post-processing produced output, otherwise the raw
+ * transcript. This mirrors the frontend `displayTextFor` helper and keeps the
+ * displayed value, the persisted value, and the text auto-learn diffs against
+ * consistent. The other field and the post-process prompt are preserved as-is.
+ */
 async updateHistoryEntryText(id: number, text: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_history_entry_text", { id, text }) };
@@ -941,48 +957,32 @@ async changeKeepDictationAudioSetting(enabled: boolean) : Promise<Result<null, s
     else return { status: "error", error: e  as any };
 }
 },
-async checkAccessibilityStale() : Promise<boolean> {
-    return await TAURI_INVOKE("check_accessibility_stale");
-},
-async homeHealthStatus() : Promise<Result<HomeHealthStatusView, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("home_health_status") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async evaluateTryItTake(raw: string, finalText: string) : Promise<TryItTake> {
-    return await TAURI_INVOKE("evaluate_try_it_take", { raw, finalText });
-},
-async evaluateUpdateNoticeAndAdvance() : Promise<Result<UpdateNoticeState, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("evaluate_update_notice_and_advance") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
 /**
- * Checks if the Mac is a laptop by detecting battery presence
+ * Checks if this machine is a laptop by detecting battery presence.
  * 
- * This uses pmset to check for battery information.
- * Returns true if a battery is detected (laptop), false otherwise (desktop)
+ * On macOS this uses `pmset` to check for an internal battery; on other
+ * platforms it returns `false`.
  */
-async getActiveAppInfo() : Promise<Result<ActiveAppInfo, string>> {
+async isLaptop() : Promise<Result<boolean, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_active_app_info") };
+    return { status: "ok", data: await TAURI_INVOKE("is_laptop") };
 } catch (e) {
     if(e instanceof Error) throw e;
-    else return { status: "error", error: e as any };
+    else return { status: "error", error: e  as any };
 }
+},
+async getActiveAppInfo() : Promise<ActiveAppInfo | null> {
+    return await TAURI_INVOKE("get_active_app_info");
+},
+async appDisplayNames(ids: string[]) : Promise<AppDisplayName[]> {
+    return await TAURI_INVOKE("app_display_names", { ids });
 },
 async updateAppProfiles(profiles: AppProfile[]) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_app_profiles", { profiles }) };
 } catch (e) {
     if(e instanceof Error) throw e;
-    else return { status: "error", error: e as any };
+    else return { status: "error", error: e  as any };
 }
 },
 async updateBlockedApps(apps: string[]) : Promise<Result<null, string>> {
@@ -990,7 +990,7 @@ async updateBlockedApps(apps: string[]) : Promise<Result<null, string>> {
     return { status: "ok", data: await TAURI_INVOKE("update_blocked_apps", { apps }) };
 } catch (e) {
     if(e instanceof Error) throw e;
-    else return { status: "error", error: e as any };
+    else return { status: "error", error: e  as any };
 }
 },
 async updateSavedBlocks(blocks: SavedBlock[]) : Promise<Result<null, string>> {
@@ -998,7 +998,7 @@ async updateSavedBlocks(blocks: SavedBlock[]) : Promise<Result<null, string>> {
     return { status: "ok", data: await TAURI_INVOKE("update_saved_blocks", { blocks }) };
 } catch (e) {
     if(e instanceof Error) throw e;
-    else return { status: "error", error: e as any };
+    else return { status: "error", error: e  as any };
 }
 },
 async setReadFocusedTextEnabled(enabled: boolean) : Promise<Result<null, string>> {
@@ -1006,7 +1006,7 @@ async setReadFocusedTextEnabled(enabled: boolean) : Promise<Result<null, string>
     return { status: "ok", data: await TAURI_INVOKE("set_read_focused_text_enabled", { enabled }) };
 } catch (e) {
     if(e instanceof Error) throw e;
-    else return { status: "error", error: e as any };
+    else return { status: "error", error: e  as any };
 }
 },
 async setReadFocusedWindowContextEnabled(enabled: boolean) : Promise<Result<null, string>> {
@@ -1014,7 +1014,7 @@ async setReadFocusedWindowContextEnabled(enabled: boolean) : Promise<Result<null
     return { status: "ok", data: await TAURI_INVOKE("set_read_focused_window_context_enabled", { enabled }) };
 } catch (e) {
     if(e instanceof Error) throw e;
-    else return { status: "error", error: e as any };
+    else return { status: "error", error: e  as any };
 }
 },
 async rememberSpellingFix(wrong: string, right: string) : Promise<Result<null, string>> {
@@ -1022,7 +1022,7 @@ async rememberSpellingFix(wrong: string, right: string) : Promise<Result<null, s
     return { status: "ok", data: await TAURI_INVOKE("remember_spelling_fix", { wrong, right }) };
 } catch (e) {
     if(e instanceof Error) throw e;
-    else return { status: "error", error: e as any };
+    else return { status: "error", error: e  as any };
 }
 },
 async changeOfferRememberFixSetting(enabled: boolean) : Promise<Result<null, string>> {
@@ -1030,7 +1030,7 @@ async changeOfferRememberFixSetting(enabled: boolean) : Promise<Result<null, str
     return { status: "ok", data: await TAURI_INVOKE("change_offer_remember_fix_setting", { enabled }) };
 } catch (e) {
     if(e instanceof Error) throw e;
-    else return { status: "error", error: e as any };
+    else return { status: "error", error: e  as any };
 }
 },
 async changeRepoWordsSetting(enabled: boolean) : Promise<Result<null, string>> {
@@ -1038,7 +1038,7 @@ async changeRepoWordsSetting(enabled: boolean) : Promise<Result<null, string>> {
     return { status: "ok", data: await TAURI_INVOKE("change_repo_words_setting", { enabled }) };
 } catch (e) {
     if(e instanceof Error) throw e;
-    else return { status: "error", error: e as any };
+    else return { status: "error", error: e  as any };
 }
 },
 async changeFillerWordRemovalSetting(enabled: boolean) : Promise<Result<null, string>> {
@@ -1046,7 +1046,7 @@ async changeFillerWordRemovalSetting(enabled: boolean) : Promise<Result<null, st
     return { status: "ok", data: await TAURI_INVOKE("change_filler_word_removal_setting", { enabled }) };
 } catch (e) {
     if(e instanceof Error) throw e;
-    else return { status: "error", error: e as any };
+    else return { status: "error", error: e  as any };
 }
 },
 async changeAgentsCanAskSetting(enabled: boolean) : Promise<Result<null, string>> {
@@ -1062,7 +1062,7 @@ async updateBlockedSites(sites: BlockedSite[]) : Promise<Result<null, string>> {
     return { status: "ok", data: await TAURI_INVOKE("update_blocked_sites", { sites }) };
 } catch (e) {
     if(e instanceof Error) throw e;
-    else return { status: "error", error: e as any };
+    else return { status: "error", error: e  as any };
 }
 },
 async dismissFixOffer(id: string) : Promise<Result<null, string>> {
@@ -1070,24 +1070,40 @@ async dismissFixOffer(id: string) : Promise<Result<null, string>> {
     return { status: "ok", data: await TAURI_INVOKE("dismiss_fix_offer", { id }) };
 } catch (e) {
     if(e instanceof Error) throw e;
-    else return { status: "error", error: e as any };
+    else return { status: "error", error: e  as any };
 }
 },
-async appDisplayNames(ids: string[]) : Promise<Result<AppDisplayName[], string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("app_display_names", { ids }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e as any };
-}
+async checkAccessibilityStale() : Promise<boolean> {
+    return await TAURI_INVOKE("check_accessibility_stale");
 },
-async isLaptop() : Promise<Result<boolean, string>> {
+async homeHealthStatus() : Promise<Result<HomeHealthStatusView, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("is_laptop") };
+    return { status: "ok", data: await TAURI_INVOKE("home_health_status") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Inspects a live "Try it" dictation take (`raw` vs `final_text`) using the
+ * same retraction cue list as `first_run_and_updates::evaluate_try_it_sample`
+ * ("scratch that", "i mean", "no wait"). Returns the dropped prefix + cue
+ * (e.g. `"Monday, scratch that"`) only when `final_text` no longer contains
+ * the retracted words; returns `None` if no cue matched or the words stayed.
+ */
+async evaluateTryItTake(raw: string, finalText: string) : Promise<TryItTake> {
+    return await TAURI_INVOKE("evaluate_try_it_take", { raw, finalText });
+},
+async evaluateUpdateNoticeAndAdvance() : Promise<Result<UpdateNoticeState, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("evaluate_update_notice_and_advance") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async debugSetFailNextPaste(enabled: boolean) : Promise<void> {
+    await TAURI_INVOKE("debug_set_fail_next_paste", { enabled });
 }
 }
 
@@ -1114,6 +1130,9 @@ streamTextEvent: "stream-text-event"
 
 /** user-defined types **/
 
+export type ActiveAppInfo = { app_name: string; bundle_id: string | null; process_stem: string | null }
+export type AppDisplayName = { id: string; name: string }
+export type AppProfile = { id: string; name: string; app_identifier: string; blocked?: boolean; tone?: AppTone; capitalization?: CapitalizationStyle; punctuation?: PunctuationStyle; cleanup?: CleanupLevel; repo_words?: boolean | null; post_process_enabled?: boolean | null; prompt_id?: string | null; provider_id?: string | null; model?: string | null; corrections?: CorrectionPair[] }
 /**
  * The container-level `serde(default)` (backed by the `Default` impl below)
  * guarantees every field — including ones added in the future — falls back to
@@ -1139,33 +1158,61 @@ bindings?: Partial<{ [key in string]: ShortcutBinding }>; push_to_talk?: boolean
  * upgrading from before this key existed are blanked by the migration so they
  * see the current release's notes — see `apply_settings_migrations`.
  */
-whats_new_last_seen_version?: string; selected_model?: string; onboarding_completed?: boolean; always_on_microphone?: boolean; selected_microphone?: string | null; clamshell_microphone?: string | null; selected_output_device?: string | null; translate_to_english?: boolean; selected_language?: string; overlay_position?: OverlayPosition; debug_mode?: boolean; log_level?: LogLevel; custom_words?: string[]; corrections?: CorrectionPair[]; model_unload_timeout?: ModelUnloadTimeout; word_correction_threshold?: number; history_limit?: number; recording_retention_period?: RecordingRetentionPeriod; paste_method?: PasteMethod; clipboard_handling?: ClipboardHandling; clipboard_handling_user_set?: boolean; clipboard_default_notice_pending?: boolean; auto_submit?: boolean; auto_submit_key?: AutoSubmitKey; post_process_enabled?: boolean; post_process_provider_id?: string; post_process_providers?: PostProcessProvider[]; post_process_api_keys?: SecretMap; post_process_models?: Partial<{ [key in string]: string }>; post_process_prompts?: LLMPrompt[]; post_process_selected_prompt_id?: string | null; iterative_correction_enabled?: boolean; mute_while_recording?: boolean; append_trailing_space?: boolean; app_language?: string; theme?: Theme; experimental_enabled?: boolean; lazy_stream_close?: boolean; keyboard_implementation?: KeyboardImplementation; show_tray_icon?: boolean; paste_delay_ms?: number; paste_delay_after_ms?: number; typing_tool?: TypingTool; external_script_path?: string | null; custom_filler_words?: string[] | null; transcribe_accelerator?: TranscribeAcceleratorSetting; ort_accelerator?: OrtAcceleratorSetting; transcribe_gpu_device?: number; extra_recording_buffer_ms?: number; vad_enabled?: boolean; 
+whats_new_last_seen_version?: string; selected_model?: string; onboarding_completed?: boolean; always_on_microphone?: boolean; selected_microphone?: string | null; clamshell_microphone?: string | null; selected_output_device?: string | null; translate_to_english?: boolean; selected_language?: string; overlay_position?: OverlayPosition; debug_mode?: boolean; log_level?: LogLevel; 
+/**
+ * One-time wipe of log files that may contain dictated text. Missing means not yet.
+ */
+old_logs_cleared?: boolean; custom_words?: string[]; 
+/**
+ * Deterministic user correction map applied as the final output pass. Empty
+ * by default; each pair is a case-insensitive, whole-word `from` → `to`.
+ */
+corrections?: CorrectionPair[]; model_unload_timeout?: ModelUnloadTimeout; word_correction_threshold?: number; history_limit?: number; recording_retention_period?: RecordingRetentionPeriod; paste_method?: PasteMethod; clipboard_handling?: ClipboardHandling; 
+/**
+ * Set when the user picks a clipboard handling. Migration must not overwrite it.
+ */
+clipboard_handling_user_set?: boolean; 
+/**
+ * One-time notice after the macOS default moves to copy-to-clipboard.
+ */
+clipboard_default_notice_pending?: boolean; auto_submit?: boolean; auto_submit_key?: AutoSubmitKey; post_process_enabled?: boolean; post_process_provider_id?: string; post_process_providers?: PostProcessProvider[]; post_process_api_keys?: SecretMap; post_process_models?: Partial<{ [key in string]: string }>; post_process_prompts?: LLMPrompt[]; post_process_selected_prompt_id?: string | null; 
+/**
+ * Enables the explicit iterative-correction feature. When on, the dedicated
+ * "correction" hotkey (empty by default; assigned in settings) lets the user
+ * speak a follow-up correction of the last dictation: the utterance is run
+ * through post-processing as an *edit* of the previous output and the result
+ * REPLACES that output at the cursor. Triggered only by the hotkey — never
+ * inferred from the words spoken — and requires post-processing to be
+ * configured so the LLM can apply the edit.
+ */
+iterative_correction_enabled?: boolean; mute_while_recording?: boolean; append_trailing_space?: boolean; app_language?: string; theme?: Theme; experimental_enabled?: boolean; lazy_stream_close?: boolean; keyboard_implementation?: KeyboardImplementation; show_tray_icon?: boolean; paste_delay_ms?: number; paste_delay_after_ms?: number; typing_tool?: TypingTool; external_script_path?: string | null; custom_filler_words?: string[] | null; transcribe_accelerator?: TranscribeAcceleratorSetting; ort_accelerator?: OrtAcceleratorSetting; transcribe_gpu_device?: number; extra_recording_buffer_ms?: number; vad_enabled?: boolean; 
 /**
  * Which recording overlay to show: None / Minimal / Live. Streaming mode is
  * not gated on this — that follows model capability. Migrated from the old
  * `overlay_position` (position `none` → style `None`).
  */
-overlay_style?: OverlayStyle; app_profiles?: AppProfile[]; blocked_apps?: string[]; blocked_sites?: BlockedSite[]; never_dictate_apps?: string[]; voice_pages_seeded?: boolean; saved_blocks?: SavedBlock[]; double_tap_hands_free?: boolean; hands_free_enabled?: boolean; never_store_history?: boolean; keep_dictation_audio?: boolean; pill_placement?: string; meeting_language?: string; agent_ask_enabled?: boolean; agents_can_ask_enabled?: boolean; offer_remember_fix_enabled?: boolean; filler_word_removal_enabled?: boolean; repo_words_enabled?: boolean; code_editor_mode_enabled?: boolean; save_notes_as_markdown?: boolean; notes_markdown_folder?: string | null; read_focused_text_enabled?: boolean; read_focused_window_context_enabled?: boolean; meeting_templates_seeded?: boolean }
+overlay_style?: OverlayStyle; agents_can_ask_enabled?: boolean; app_profiles?: AppProfile[]; blocked_apps?: string[]; blocked_sites?: BlockedSite[]; never_dictate_apps?: string[]; voice_pages_seeded?: boolean; saved_blocks?: SavedBlock[]; double_tap_hands_free?: boolean; hands_free_enabled?: boolean; never_store_history?: boolean; keep_dictation_audio?: boolean; pill_placement?: string | null; microphone_priority?: string[]; agent_ask_enabled?: boolean; offer_remember_fix_enabled?: boolean; filler_word_removal_enabled?: boolean; repo_words_enabled?: boolean; code_editor_mode_enabled?: boolean; read_focused_text_enabled?: boolean; read_focused_window_context_enabled?: boolean; meeting_templates_seeded?: boolean }
+export type AppTone = "default" | "auto" | "casual" | "direct" | "formal" | "code"
 export type AudioDevice = { index: string; name: string; is_default: boolean }
 export type AutoSubmitKey = "enter" | "ctrl_enter" | "cmd_enter"
 export type AvailableAccelerators = { transcribe: string[]; ort: string[]; gpu_devices: GpuDeviceOption[] }
 export type BindingResponse = { success: boolean; binding: ShortcutBinding | null; error: string | null }
-/** Cleaned text so far while the on-device model runs. `done` is the last snapshot. */
+export type BlockedSite = { name: string; browser_identifier: string; domain: string }
+export type CapitalizationStyle = "default" | "sentence" | "lowercase"
+export type CleanupLevel = "default" | "on" | "light" | "off"
+/**
+ * Live cleaned text while the on-device model runs. Cloud providers do not emit it.
+ * `done` is the last snapshot of a run whose text will be pasted.
+ */
 export type CleanupProgress = { text: string; done: boolean }
 export type CleanupStatus = { reason: CleanupStatusReason; needs_action: boolean }
 export type CleanupStatusReason = "no_provider_selected" | "no_model_configured" | "no_prompt_selected" | "prompt_not_found" | "prompt_empty" | "no_api_key" | "provider_unavailable_in_this_build" | "apple_intelligence_unavailable" | "local_model_not_downloaded" | "provider_not_found" | "too_long" | "stopped_early" | "timed_out" | "busy" | "model_load_failed"
 export type ClipboardHandling = "dont_modify" | "copy_to_clipboard"
+export type CorrectionPair = { from: string; to: string }
 export type CustomSounds = { start: boolean; stop: boolean }
-export type SavedBlock = { name?: string; trigger?: string; content?: string; expansion?: string }
-export type ActiveAppInfo = { app_name: string; bundle_id: string | null; process_stem: string | null }
-export type AppTone = "default" | "auto" | "casual" | "direct" | "formal" | "code"
-export type CapitalizationStyle = "default" | "sentence" | "lowercase"
-export type PunctuationStyle = "default" | "full" | "drop_trailing_period"
-export type CleanupLevel = "default" | "on" | "light" | "off"
-export type BlockedSite = { name: string; browser_identifier: string; domain: string }
-export type AppDisplayName = { id: string; name: string }
-export type AppProfile = { id: string; name: string; app_identifier: string; blocked?: boolean; tone?: AppTone; capitalization?: CapitalizationStyle; punctuation?: PunctuationStyle; cleanup?: CleanupLevel; repo_words?: boolean | null; post_process_enabled?: boolean | null; prompt_id?: string | null; provider_id?: string | null; model?: string | null; corrections?: CorrectionPair[] }
-/** Why a model download failed, so the UI can say what to do next. */
+/**
+ * Why a model download failed, so the UI can say what to do next.
+ */
 export type DownloadFailureCause = "network" | "disk_space" | "checksum" | "other"
 export type EngineType = 
 /**
@@ -1182,6 +1229,7 @@ export type EngineType =
 export type GpuDeviceOption = { id: number; name: string; total_vram_mb: number }
 export type HistoryEntry = { id: number; file_name: string; timestamp: number; saved: boolean; title: string; transcription_text: string; post_processed_text: string | null; post_process_prompt: string | null; post_process_requested: boolean; app_name?: string | null; detected_language?: string | null }
 export type HistoryUpdatePayload = { action: "added"; entry: HistoryEntry } | { action: "updated"; entry: HistoryEntry } | { action: "deleted"; id: number } | { action: "toggled"; id: number }
+export type HomeHealthStatusView = { staleAccessibility: boolean; shortcutUnset: boolean; shortcutFailureCause: string | null; typingOff: boolean; cleanupEnabledWithoutLocalModel: boolean; cleanupNoticeAlreadyShown: boolean; updateReadyVersion: string | null; rolledBackFromVersion: string | null }
 /**
  * Result of changing keyboard implementation
  */
@@ -1190,15 +1238,28 @@ export type ImplementationChangeResult = { success: boolean;
  * List of binding IDs that were reset to defaults due to incompatibility
  */
 reset_bindings: string[] }
+export type KeepDictationsChoice = { kind: "never" } | { kind: "hours_24" } | { kind: "days_30" } | { kind: "forever" } | { kind: "keep_latest"; count: number } | { kind: "days_3" } | { kind: "weeks_2" } | { kind: "months_3" }
 export type KeyboardImplementation = "tauri" | "coco_voice_keys"
-export type CorrectionPair = { from: string; to: string }
 export type LLMPrompt = { id: string; name: string; prompt: string }
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
-export type MeasuredReason = { clip_set: string; words_wrong_per_100: number; speed_x_realtime: number; peak_memory_mb: number; models_compared: number }
-export type MeetingLanguagePlanView = { language: string; model_name: string | null }
-export type ModelInfo = { id: string; name: string; description: string; filename: string; source: ModelSource; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; is_directory: boolean; engine_type: EngineType; accuracy_score: number; speed_score: number; supports_translation: boolean; is_recommended: boolean; measured_best?: MeasuredReason | null; supported_languages: string[]; supports_language_selection: boolean; is_custom: boolean; supports_streaming: boolean; supports_language_detection: boolean }
-/** Payload of the `model-download-failed` event. */
+/**
+ * Why a model is tagged: the numbers from its measured run.
+ */
+export type MeasuredReason = { clip_set: string; words_wrong_per_100: number; speed_x_realtime: number; peak_memory_mb: number; 
+/**
+ * How many models were measured on the clip set (always at least 2).
+ */
+models_compared: number }
+/**
+ * Payload of the `model-download-failed` event.
+ */
 export type ModelDownloadFailed = { model_id: string; error: string; cause: DownloadFailureCause }
+export type ModelInfo = { id: string; name: string; description: string; filename: string; source: ModelSource; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; is_directory: boolean; engine_type: EngineType; accuracy_score: number; speed_score: number; supports_translation: boolean; is_recommended: boolean; 
+/**
+ * Set only when the model was measured best in the bundled benchmark
+ * records; this alone decides the "Recommended" tag in the UI.
+ */
+measured_best: MeasuredReason | null; supported_languages: string[]; supports_language_selection: boolean; is_custom: boolean; supports_streaming: boolean; supports_language_detection: boolean }
 export type ModelLoadStatus = { is_loaded: boolean; current_model: string | null }
 /**
  * Where a model comes from and how Coco Voice obtains it — the routing discriminant
@@ -1241,12 +1302,21 @@ export type OverlayStyle = "none" | "minimal" | "live"
 export type PaginatedHistory = { entries: HistoryEntry[]; has_more: boolean }
 export type PasteMethod = "ctrl_v" | "direct" | "none" | "shift_insert" | "ctrl_shift_v" | "external_script"
 export type PermissionAccess = "allowed" | "denied" | "unknown"
-export type PostProcessProvider = { id: string; label: string; base_url: string; allow_base_url_edit?: boolean; models_endpoint?: string | null; supports_structured_output?: boolean }
-export type RecordingRetentionPeriod = "never" | "preserve_limit" | "hours24" | "hours_24" | "days3" | "days_3" | "weeks2" | "weeks_2" | "days30" | "days_30" | "months3" | "months_3"
-export type KeepDictationsChoice = { kind: "never" } | { kind: "hours24" } | { kind: "days30" } | { kind: "forever" } | { kind: "keep_latest"; count: number } | { kind: "days3" } | { kind: "weeks2" } | { kind: "months3" }
-export type HomeHealthStatusView = { staleAccessibility: boolean; shortcutUnset: boolean; shortcutFailureCause: string | null; typingOff: boolean; cleanupEnabledWithoutLocalModel: boolean; cleanupNoticeAlreadyShown: boolean; updateReadyVersion: string | null; rolledBackFromVersion: string | null }
-export type TryItTake = { dropped: string | null }
-export type UpdateNoticeState = { kind: "none" } | { kind: "whats_new"; version: string; previous_version: string } | { kind: "went_back"; rolled_back_from: string; current_version: string; message: string }
+export type PostProcessProvider = { id: string; label: string; maker?: string; country?: string; base_url: string; allow_base_url_edit?: boolean; models_endpoint?: string | null; supports_structured_output?: boolean }
+export type PunctuationStyle = "default" | "full" | "drop_trailing_period"
+export type RecordingRetentionPeriod = 
+/**
+ * Legacy "never auto-delete" (keep forever). Stored as `"never"` for
+ * backward compatibility with existing settings files; `"Never"` (never
+ * store anything to disk) is controlled by `AppSettings::never_store_history`.
+ */
+"never" | "preserve_limit" | "hours_24" | "days_3" | "weeks_2" | "days_30" | "months_3"
+/**
+ * A single user-defined text correction. Every occurrence of `from` in the
+ * output is replaced with `to` as a case-insensitive, whole-word match. Applied
+ * as a deterministic final pass, after LLM post-processing and custom words.
+ */
+export type SavedBlock = { id?: string; cue?: string; content?: string }
 export type SecretMap = Partial<{ [key in string]: string }>
 export type ShortcutBinding = { id: string; name: string; description: string; default_binding: string; current_binding: string }
 export type SoundTheme = "marimba" | "pop" | "custom"
@@ -1288,7 +1358,9 @@ export type StreamWorkKind = "transcribing" | "polishing"
  */
 export type Theme = "system" | "light" | "dark"
 export type TranscribeAcceleratorSetting = "auto" | "cpu" | "gpu"
+export type TryItTake = { dropped: string | null }
 export type TypingTool = "auto" | "wtype" | "kwtype" | "dotool" | "ydotool" | "xdotool"
+export type UpdateNoticeState = { kind: "none" } | { kind: "whats_new"; version: string; previous_version: string } | { kind: "went_back"; rolled_back_from: string; current_version: string; message: string }
 export type WindowsMicrophonePermissionStatus = { supported: boolean; overall_access: PermissionAccess; device_access: PermissionAccess; app_access: PermissionAccess; desktop_app_access: PermissionAccess }
 
 /** tauri-specta globals **/
