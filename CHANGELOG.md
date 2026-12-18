@@ -6,6 +6,15 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.28.1](https://github.com/coco-research/Coco-Voice/compare/v0.28.0...v0.28.1) (2026-12-15)
+
+
+### Fixed
+
+* **meetings:** bound a stopping meeting's waits for transcription ([#477](https://github.com/coco-research/Coco-Voice/issues/477)) ([87a8724](https://github.com/coco-research/Coco-Voice/commit/87a87243b43ce35e9a11d620cedd7f58ca3d3bda))
+* **meetings:** make "Delete transcripts after" delete old transcripts ([#498](https://github.com/coco-research/Coco-Voice/issues/498)) ([d12e27f](https://github.com/coco-research/Coco-Voice/commit/d12e27fbea8f5684ef223e4ce129fa66d69cab0a))
+* **updater:** bind default recheck timers to globalThis to prevent Illegal invocation ([#519](https://github.com/coco-research/Coco-Voice/issues/519)) ([f9d0e04](https://github.com/coco-research/Coco-Voice/commit/f9d0e049fe4fff1e3a6e87de57bacc5d7ce9c56a))
+
 ## [0.28.0](https://github.com/coco-research/Coco-Voice/compare/v0.27.0...v0.28.0) (2026-12-14)
 
 
