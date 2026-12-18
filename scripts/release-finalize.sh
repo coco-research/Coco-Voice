@@ -502,7 +502,7 @@ apply_edit() {
     done
   fi
   if [[ "$has_latest" -ne 1 ]]; then
-    printf 'release %s: refusing edit without a --latest or --latest=false flag\n' "$tag" >&2
+    printf 'release %s: refusing edit; needs exactly one --latest or --latest=false flag\n' "$tag" >&2
     return 1
   fi
   if [[ "${DRY:-0}" -eq 1 ]]; then
@@ -751,9 +751,12 @@ PY
   fi
 
   # Fail-closed checks: resolve_publish_flags must propagate a failing
-  # resolve_latest_flag inside command substitution, and apply_edit must
-  # refuse to run without an explicit --latest or --latest=false flag.
-  local bad_flags="" edit_err="" edit_ran="$WORK/apply-edit-ran"
+  # resolve_latest_flag inside command substitution and reject unexpected
+  # latest flags, and apply_edit must require exactly one --latest or
+  # --latest=false flag.
+  local bad_flags="" edit_err="" edit_out="" edit_ran="$WORK/apply-edit-ran"
+  # Passing an empty channel ('') exercises the default push path, which calls
+  # resolve_latest_flag before emitting publish flags.
   rc=0
   bad_flags=$(
     resolve_latest_flag() { return 1; }
@@ -773,6 +776,15 @@ PY
     exit 1
   fi
   rc=0
+  bad_flags=$(
+    resolve_latest_flag() { printf '%s\n' '--latest=true'; return 0; }
+    resolve_publish_flags v0.28.1 0 '' 2>/dev/null
+  ) || rc=$?
+  if [[ "$rc" -eq 0 || -n "$bad_flags" ]]; then
+    printf 'FAIL: resolve_publish_flags accepted unexpected --latest=true (rc=%s out=%q)\n' "$rc" "$bad_flags" >&2
+    exit 1
+  fi
+  rc=0
   edit_err=$(
     DRY=0
     gh() {
@@ -781,7 +793,7 @@ PY
     }
     apply_edit v0.28.1 '' 0 --draft=false 2>&1
   ) || rc=$?
-  if [[ "$rc" -eq 0 || -e "$edit_ran" || "$edit_err" != *'without a --latest or --latest=false flag'* ]]; then
+  if [[ "$rc" -eq 0 || -e "$edit_ran" || "$edit_err" != *'needs exactly one --latest or --latest=false flag'* ]]; then
     printf 'FAIL: apply_edit ran without a latest flag (rc=%s err=%s)\n' "$rc" "$edit_err" >&2
     exit 1
   fi
@@ -790,7 +802,7 @@ PY
     DRY=1
     apply_edit v0.28.1 '' 0 --draft=false 2>&1
   ) || rc=$?
-  if [[ "$rc" -eq 0 || "$edit_err" != *'without a --latest or --latest=false flag'* ]]; then
+  if [[ "$rc" -eq 0 || "$edit_err" != *'needs exactly one --latest or --latest=false flag'* ]]; then
     printf 'FAIL: apply_edit dry-run accepted missing latest flag (rc=%s err=%s)\n' "$rc" "$edit_err" >&2
     exit 1
   fi
@@ -799,8 +811,17 @@ PY
     DRY=1
     apply_edit v0.28.1 '' 0 2>&1
   ) || rc=$?
-  if [[ "$rc" -eq 0 || "$edit_err" != *'without a --latest or --latest=false flag'* ]]; then
+  if [[ "$rc" -eq 0 || "$edit_err" != *'needs exactly one --latest or --latest=false flag'* ]]; then
     printf 'FAIL: apply_edit accepted empty flags (rc=%s err=%s)\n' "$rc" "$edit_err" >&2
+    exit 1
+  fi
+  rc=0
+  edit_out=$(
+    DRY=1
+    apply_edit v0.28.1 '' 0 --draft=false --latest 2>&1
+  ) || rc=$?
+  if [[ "$rc" -ne 0 || "$edit_out" != 'gh release edit v0.28.1 --draft=false --latest' ]]; then
+    printf 'FAIL: apply_edit rejected valid single --latest flag (rc=%s out=%s)\n' "$rc" "$edit_out" >&2
     exit 1
   fi
 
