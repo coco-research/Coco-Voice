@@ -10,3 +10,9 @@ Models under a non-commercial, custom or uncleared license are not offered. They
 cidre (https://github.com/yury/cidre): Copyright (c) Yury Korolev, used under the MIT License.
 
 DTLN-aec: Copyright (c) 2020 Nils L. Westhausen (MIT). Weights are not shipped.
+
+Speaker split models (opt-in runtime download, not bundled)
+
+WeSpeaker speaker embedding model (wespeaker_en_voxceleb_resnet34.onnx): pretrained speaker embedding checkpoint trained on VoxCeleb, from WeSpeaker (https://github.com/wenet-e2e/wespeaker), licensed under Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/. Converted to ONNX by k2-fsa/sherpa-onnx.
+
+pyannote segmentation-3.0: MIT License, Copyright (c) 2022 CNRS. Packaged as ONNX by k2-fsa/sherpa-onnx.
