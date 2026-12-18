@@ -532,6 +532,9 @@ async triggerUpdateCheck() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async reportUpdateQuit(message: UpdateQuitMessage) : Promise<boolean> {
+    return await TAURI_INVOKE("report_update_quit", { message });
+},
 async showMainWindowCommand() : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("show_main_window_command") };
@@ -1246,6 +1249,7 @@ export type RecordingRetentionPeriod = "never" | "preserve_limit" | "hours24" | 
 export type KeepDictationsChoice = { kind: "never" } | { kind: "hours24" } | { kind: "days30" } | { kind: "forever" } | { kind: "keep_latest"; count: number } | { kind: "days3" } | { kind: "weeks2" } | { kind: "months3" }
 export type HomeHealthStatusView = { staleAccessibility: boolean; shortcutUnset: boolean; shortcutFailureCause: string | null; typingOff: boolean; cleanupEnabledWithoutLocalModel: boolean; cleanupNoticeAlreadyShown: boolean; updateReadyVersion: string | null; rolledBackFromVersion: string | null }
 export type TryItTake = { dropped: string | null }
+export type UpdateQuitMessage = "ready" | "cleared" | "claim" | "finished"
 export type UpdateNoticeState = { kind: "none" } | { kind: "whats_new"; version: string; previous_version: string } | { kind: "went_back"; rolled_back_from: string; current_version: string; message: string }
 export type SecretMap = Partial<{ [key in string]: string }>
 export type ShortcutBinding = { id: string; name: string; description: string; default_binding: string; current_binding: string }
