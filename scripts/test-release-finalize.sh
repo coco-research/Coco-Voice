@@ -109,4 +109,68 @@ if grep -nE '(^|[^[:alnum:]_])gh[[:space:]]+api([^[:alnum:]_]|$)' "$script" >/de
   exit 1
 fi
 
+# Checked-in release-channel.txt and 0.28.1 notes + offline dry-run paths.
+if [[ "$(cd "$root" && read_release_channel)" != "pre-release" ]]; then
+  printf 'FAIL: checked-in release-channel.txt must read as pre-release\n' >&2
+  exit 1
+fi
+if [[ ! -s "$root/src/content/release-notes/0.28.1.md" ]]; then
+  printf 'FAIL: missing src/content/release-notes/0.28.1.md\n' >&2
+  exit 1
+fi
+body_0281=$(cd "$root" && assemble_body 0.28.1 '### Fixed')
+para_count=$(printf '%s\n' "$body_0281" | grep -cF "$PARAGRAPH" || true)
+if [[ "$para_count" -ne 1 ]]; then
+  printf 'FAIL: expected unsigned-builds paragraph once in 0.28.1 body, got %s\n' "$para_count" >&2
+  exit 1
+fi
+if ! printf '%s\n' "$body_0281" | grep -q 'SHA256SUMS'; then
+  printf 'FAIL: 0.28.1 release notes missing SHA256SUMS\n' >&2
+  exit 1
+fi
+
+dry_tmp=$(mktemp -d)
+trap 'rm -rf "$dry_tmp"; cleanup' EXIT
+cat <<'STUB' >"$dry_tmp/gh"
+#!/usr/bin/env bash
+if [[ "${MOCK_PUBLISHED:-0}" == "1" ]]; then
+  printf '{"isDraft":false,"body":"already published"}\n'
+else
+  printf '{"isDraft":true,"body":"### Fixed\\n* item ([#1](https://example.invalid/1))"}\n'
+fi
+STUB
+chmod +x "$dry_tmp/gh"
+
+dry_pre=$(cd "$root" && PATH="$dry_tmp:$PATH" bash "$script" --tag v0.28.1 --dry-run)
+if ! printf '%s\n' "$dry_pre" | grep -q -- '--draft=false --prerelease --latest=false$'; then
+  printf 'FAIL: pre-release dry-run did not emit --draft=false --prerelease --latest=false\n%s\n' "$dry_pre" >&2
+  exit 1
+fi
+if printf '%s\n' "$dry_pre" | grep -qE -- '--latest($|[[:space:]])'; then
+  printf 'FAIL: pre-release dry-run passed bare --latest\n%s\n' "$dry_pre" >&2
+  exit 1
+fi
+
+dry_default=$(cd "$root" && RELEASE_CHANNEL_FILE="$dry_tmp/none.txt" PATH="$dry_tmp:$PATH" bash "$script" --tag v0.28.1 --dry-run)
+if ! printf '%s\n' "$dry_default" | grep -q -- '--draft=false --latest$'; then
+  printf 'FAIL: unset-channel dry-run did not emit --draft=false --latest\n%s\n' "$dry_default" >&2
+  exit 1
+fi
+if printf '%s\n' "$dry_default" | grep -q -- '--prerelease'; then
+  printf 'FAIL: unset-channel dry-run unexpectedly passed --prerelease\n%s\n' "$dry_default" >&2
+  exit 1
+fi
+
+pub_err=$(cd "$root" && MOCK_PUBLISHED=1 PATH="$dry_tmp:$PATH" bash "$script" --tag v0.28.1 --dry-run 2>&1)
+if [[ "$pub_err" != 'release v0.28.1 is already published; skipping edit' ]]; then
+  printf 'FAIL: already-published push path mismatch: %s\n' "$pub_err" >&2
+  exit 1
+fi
+
+printf 'invalid-channel\n' >"$dry_tmp/bad.txt"
+if (cd "$root" && RELEASE_CHANNEL_FILE="$dry_tmp/bad.txt" PATH="$dry_tmp:$PATH" bash "$script" --tag v0.28.1 --dry-run >/dev/null 2>&1); then
+  printf 'FAIL: invalid release-channel file should fail closed\n' >&2
+  exit 1
+fi
+
 printf 'test-release-finalize: ok\n'
