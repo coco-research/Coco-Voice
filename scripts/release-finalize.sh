@@ -401,7 +401,11 @@ resolve_publish_flags() {
     printf 'invalid release channel: %s\n' "$channel" >&2
     return 1
   fi
-  latest_flag=$(resolve_latest_flag "$tag" "$verify")
+  latest_flag=$(resolve_latest_flag "$tag" "$verify") || return 1
+  if [[ "$latest_flag" != "--latest" && "$latest_flag" != "--latest=false" ]]; then
+    printf 'resolve_publish_flags: invalid latest flag: %s\n' "${latest_flag:-(empty)}" >&2
+    return 1
+  fi
   printf '%s\n' '--draft=false' "$latest_flag"
 }
 
@@ -488,8 +492,20 @@ apply_edit() {
   local verify=$3
   shift 3
   local publish_flags=("$@")
+  local flag has_latest=0
   local rel rc=0
-  if [[ "${DRY}" -eq 1 ]]; then
+  if [[ ${#publish_flags[@]} -gt 0 ]]; then
+    for flag in "${publish_flags[@]}"; do
+      case "$flag" in
+        --latest | --latest=false) has_latest=$((has_latest + 1)) ;;
+      esac
+    done
+  fi
+  if [[ "$has_latest" -ne 1 ]]; then
+    printf 'release %s: refusing edit without a --latest or --latest=false flag\n' "$tag" >&2
+    return 1
+  fi
+  if [[ "${DRY:-0}" -eq 1 ]]; then
     if [[ -n "$notes_file" ]]; then
       cat "$notes_file"
       printf 'gh release edit %q --notes-file %q' "$tag" "$notes_file"
@@ -731,6 +747,60 @@ PY
   fi
   if (check_draft_or_skip v0.28.1 '{"isDraft":false}' 1 >/dev/null 2>&1); then
     printf 'FAIL: dispatch published should exit non-zero\n' >&2
+    exit 1
+  fi
+
+  # Fail-closed checks: resolve_publish_flags must propagate a failing
+  # resolve_latest_flag inside command substitution, and apply_edit must
+  # refuse to run without an explicit --latest or --latest=false flag.
+  local bad_flags="" edit_err="" edit_ran="$WORK/apply-edit-ran"
+  rc=0
+  bad_flags=$(
+    resolve_latest_flag() { return 1; }
+    resolve_publish_flags v0.28.1 0 '' 2>/dev/null
+  ) || rc=$?
+  if [[ "$rc" -eq 0 || -n "$bad_flags" ]]; then
+    printf 'FAIL: resolve_publish_flags swallowed failing resolve_latest_flag (rc=%s out=%q)\n' "$rc" "$bad_flags" >&2
+    exit 1
+  fi
+  rc=0
+  bad_flags=$(
+    resolve_latest_flag() { printf '%s\n' --latest; return 1; }
+    resolve_publish_flags v0.28.1 0 '' 2>/dev/null
+  ) || rc=$?
+  if [[ "$rc" -eq 0 || -n "$bad_flags" ]]; then
+    printf 'FAIL: resolve_publish_flags ignored non-zero resolve_latest_flag (rc=%s out=%q)\n' "$rc" "$bad_flags" >&2
+    exit 1
+  fi
+  rc=0
+  edit_err=$(
+    DRY=0
+    gh() {
+      printf '{"isDraft":true}\n'
+      printf 'unexpected gh call: %s\n' "$*" >"$edit_ran"
+    }
+    apply_edit v0.28.1 '' 0 --draft=false 2>&1
+  ) || rc=$?
+  if [[ "$rc" -eq 0 || -e "$edit_ran" || "$edit_err" != *'without a --latest or --latest=false flag'* ]]; then
+    printf 'FAIL: apply_edit ran without a latest flag (rc=%s err=%s)\n' "$rc" "$edit_err" >&2
+    exit 1
+  fi
+  rc=0
+  edit_err=$(
+    DRY=1
+    apply_edit v0.28.1 '' 0 --draft=false 2>&1
+  ) || rc=$?
+  if [[ "$rc" -eq 0 || "$edit_err" != *'without a --latest or --latest=false flag'* ]]; then
+    printf 'FAIL: apply_edit dry-run accepted missing latest flag (rc=%s err=%s)\n' "$rc" "$edit_err" >&2
+    exit 1
+  fi
+  rc=0
+  edit_err=$(
+    DRY=1
+    apply_edit v0.28.1 '' 0 2>&1
+  ) || rc=$?
+  if [[ "$rc" -eq 0 || "$edit_err" != *'without a --latest or --latest=false flag'* ]]; then
+    printf 'FAIL: apply_edit accepted empty flags (rc=%s err=%s)\n' "$rc" "$edit_err" >&2
     exit 1
   fi
 
