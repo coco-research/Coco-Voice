@@ -35,8 +35,10 @@ import {
 import { AddAudioControl } from "./MeetingHistoryExtras";
 import {
   MEETING_SPLIT_GRID_CLASS,
+  MEETING_SPLIT_LEFT_FOLLOWUP_CLASS,
   MEETING_SPLIT_NOTES_SCROLL_CLASS,
   MEETING_SPLIT_STICKY_COLUMN_CLASS,
+  MEETING_SPLIT_STICKY_SPAN_CLASS,
   MEETING_SPLIT_TRANSCRIPT_SCROLL_CLASS,
 } from "./meetingSplitLayout";
 import {
@@ -279,6 +281,13 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
   if (activeSession) {
     const hasNotesSoFar = (notesSnapshot?.lines?.length ?? 0) > 0;
     const handleRetry = onRetryNotes ?? (() => {});
+    const showCatchUp =
+      status.state === "recording" && Boolean(onRequestCatchUp);
+    const showNotesSection = Boolean(
+      onNotepadChange && (!isRecording || hasNotesSoFar || !isPaused),
+    );
+    const showAddAudio = Boolean(isPaused && onAppendAudio);
+    const hasLeftColumnContent = showCatchUp || showNotesSection;
     return (
       <PageContainer
         data-testid="page-2-record-meeting"
@@ -401,41 +410,45 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
         ) : null}
 
         <div className={MEETING_SPLIT_GRID_CLASS}>
-          <div className={`${MEETING_SPLIT_NOTES_SCROLL_CLASS} space-y-3.5`}>
-            {status.state === "recording" && onRequestCatchUp ? (
-              <CatchUpCard
-                lines={catchUpLines}
-                open={catchUpOpen}
-                minutes={catchUpMinutes}
-                notEnoughSaid={catchUpNotEnoughSaid}
-                onSelectMinutes={onChangeCatchUpMinutes}
-                onRequestCatchUp={onRequestCatchUp}
-                onJumpToSegment={handleJumpToSegment}
-              />
-            ) : null}
+          {hasLeftColumnContent ? (
+            <div className={`${MEETING_SPLIT_NOTES_SCROLL_CLASS} space-y-3.5`}>
+              {showCatchUp && onRequestCatchUp ? (
+                <CatchUpCard
+                  lines={catchUpLines}
+                  open={catchUpOpen}
+                  minutes={catchUpMinutes}
+                  notEnoughSaid={catchUpNotEnoughSaid}
+                  onSelectMinutes={onChangeCatchUpMinutes}
+                  onRequestCatchUp={onRequestCatchUp}
+                  onJumpToSegment={handleJumpToSegment}
+                />
+              ) : null}
 
-            {onNotepadChange && (!isRecording || hasNotesSoFar || !isPaused) ? (
-              <MeetingNotesSection
-                recording={isRecording}
-                stopping={isStopping}
-                snapshot={notesSnapshot}
-                notepadDraft={notepadDraft}
-                retrying={retryingNotes}
-                segments={segments}
-                hasSpokenSegments={hasSpokenSegments}
-                showNotesSoFarCard={isRecording}
-                onNotepadChange={onNotepadChange}
-                onJumpToSegment={handleJumpToSegment}
-                onRetry={handleRetry}
-              />
-            ) : null}
+              {showNotesSection && onNotepadChange ? (
+                <MeetingNotesSection
+                  recording={isRecording}
+                  stopping={isStopping}
+                  snapshot={notesSnapshot}
+                  notepadDraft={notepadDraft}
+                  retrying={retryingNotes}
+                  segments={segments}
+                  hasSpokenSegments={hasSpokenSegments}
+                  showNotesSoFarCard={isRecording}
+                  onNotepadChange={onNotepadChange}
+                  onJumpToSegment={handleJumpToSegment}
+                  onRetry={handleRetry}
+                />
+              ) : null}
+            </div>
+          ) : null}
 
-            {isPaused && onAppendAudio ? (
-              <AddAudioControl onConfirmAppendAudio={onAppendAudio} />
-            ) : null}
-          </div>
-
-          <div className={MEETING_SPLIT_STICKY_COLUMN_CLASS}>
+          <div
+            className={
+              showAddAudio
+                ? `${MEETING_SPLIT_STICKY_COLUMN_CLASS} ${MEETING_SPLIT_STICKY_SPAN_CLASS}`
+                : MEETING_SPLIT_STICKY_COLUMN_CLASS
+            }
+          >
             <LiveTranscriptSection
               status={status}
               segments={segments}
@@ -459,6 +472,18 @@ export const RecordMeetingSection: React.FC<RecordMeetingSectionProps> = ({
               transcriptScrollClassName={MEETING_SPLIT_TRANSCRIPT_SCROLL_CLASS}
             />
           </div>
+
+          {showAddAudio && onAppendAudio ? (
+            <div
+              className={
+                hasLeftColumnContent
+                  ? MEETING_SPLIT_LEFT_FOLLOWUP_CLASS
+                  : `${MEETING_SPLIT_LEFT_FOLLOWUP_CLASS} @[1080px]/page:row-start-1`
+              }
+            >
+              <AddAudioControl onConfirmAppendAudio={onAppendAudio} />
+            </div>
+          ) : null}
         </div>
       </PageContainer>
     );
