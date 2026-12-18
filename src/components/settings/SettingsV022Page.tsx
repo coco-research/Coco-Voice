@@ -4,7 +4,10 @@ import { useTranslation } from "react-i18next";
 import { LANGUAGES } from "../../lib/constants/languages";
 import { applyTheme, THEME_OPTIONS } from "@/lib/utils/theme";
 import type { Theme } from "@/bindings";
-import { commands as meetingsCommands } from "../../bindings.meetings";
+import {
+  commands as meetingsCommands,
+  type MeetingsAppSettingsFields,
+} from "../../bindings.meetings";
 import { useSettings } from "../../hooks/useSettings";
 import type { ShellSectionId } from "../layout/shellNavigation";
 import { CalendarPicker } from "./CalendarPicker";
@@ -264,7 +267,9 @@ export const SettingsV022Page: React.FC<{
       ? t("meetings.storage.autoDetect")
       : LANGUAGES.find((l) => l.value === selectedLang)?.label || selectedLang;
 
-  const meetingLang = settings?.meeting_language || "auto";
+  const meetingSettings = settings as
+    (typeof settings & MeetingsAppSettingsFields) | null;
+  const meetingLang = meetingSettings?.meeting_language || "auto";
   const meetingLangSummary =
     meetingLang === "auto"
       ? t("meetings.storage.autoDetect")
@@ -278,11 +283,9 @@ export const SettingsV022Page: React.FC<{
   const keepClipboardAfterPasting =
     (settings?.clipboard_handling || "dont_modify") === "copy_to_clipboard";
 
-  const saveNotesAsMd = Boolean(settings?.save_notes_as_markdown);
-  const notesFolder = settings?.notes_markdown_folder || "";
-  const selectedCalendars =
-    ((settings as Record<string, unknown> | null)?.selected_calendars as
-      string[] | undefined) ?? [];
+  const saveNotesAsMd = Boolean(meetingSettings?.save_notes_as_markdown);
+  const notesFolder = meetingSettings?.notes_markdown_folder || "";
+  const selectedCalendars = meetingSettings?.selected_calendars ?? [];
 
   const autostartEnabled = Boolean(settings?.autostart_enabled);
   const showTrayIcon = settings?.show_tray_icon ?? true;

@@ -97,7 +97,7 @@ pub mod v020_commands;
 mod y7_privacy_guards;
 
 pub use cli::CliArgs;
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, test))]
 use specta_typescript::{BigIntExportBehavior, Typescript};
 use tauri_specta::{collect_commands, collect_events, Builder};
 
@@ -1122,30 +1122,8 @@ macro_rules! collect_app_commands {
     };
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run(cli_args: CliArgs) {
-    if cli_args.mcp_ask_user {
-        std::process::exit(mcp::run_cli_with_tool_set(mcp::McpToolSet::AskUserOnly));
-    }
-    if matches!(cli_args.command, Some(crate::cli::CliCommand::Mcp)) {
-        std::process::exit(mcp::run_cli());
-    }
-
-    // --cleanup-eval scores the on-device cleanup model and exits before any
-    // window, tray, or single-instance plugin exists: that plugin would hand
-    // the flag to a running app and show its window.
-    if let Some(set) = &cli_args.cleanup_eval {
-        std::process::exit(cleanup_eval::run_eval(set, &cli_args));
-    }
-
-    // Detect portable mode before anything else
-    portable::init();
-
-    // Parse console logging directives from RUST_LOG, falling back to info-level logging
-    // when the variable is unset
-    let console_filter = build_console_filter();
-
-    let specta_builder = Builder::<tauri::Wry>::new()
+fn build_specta_builder() -> Builder<tauri::Wry> {
+    Builder::<tauri::Wry>::new()
         .commands(collect_app_commands![
             shortcut::change_binding,
             shortcut::reset_binding,
@@ -1292,22 +1270,65 @@ pub fn run(cli_args: CliArgs) {
             cleanup_resolver::CleanupStatus,
             actions::CleanupProgress,
         ])
-        .typ::<managers::model::ModelDownloadFailed>();
+        .typ::<managers::model::ModelDownloadFailed>()
+}
 
-    #[cfg(debug_assertions)] // <- Only export on non-release builds
-    {
-        // A meetings build writes its own bindings file so `src/bindings.ts` stays the default build's.
-        #[cfg(feature = "meetings")]
-        let bindings_path = "../src/bindings.meetings.ts";
-        #[cfg(not(feature = "meetings"))]
-        let bindings_path = "../src/bindings.ts";
-        specta_builder
-            .export(
-                Typescript::default().bigint(BigIntExportBehavior::Number),
-                bindings_path,
-            )
-            .expect("Failed to export typescript bindings");
+#[cfg(any(debug_assertions, test))]
+fn typescript_exporter() -> Typescript {
+    Typescript::default().bigint(BigIntExportBehavior::Number)
+}
+
+#[cfg(any(debug_assertions, test))]
+fn export_bindings_if_parent_exists(
+    specta_builder: &Builder<tauri::Wry>,
+    bindings_path: &std::path::Path,
+) -> bool {
+    if !bindings_path.parent().is_some_and(|p| p.is_dir()) {
+        log::warn!(
+            "Skipping TypeScript bindings export ({}): parent directory does not exist",
+            bindings_path.display()
+        );
+        return false;
     }
+    if let Err(err) = specta_builder.export(typescript_exporter(), bindings_path) {
+        log::warn!(
+            "Failed to export TypeScript bindings to {}: {err}",
+            bindings_path.display()
+        );
+        return false;
+    }
+    true
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run(cli_args: CliArgs) {
+    if cli_args.mcp_ask_user {
+        std::process::exit(mcp::run_cli_with_tool_set(mcp::McpToolSet::AskUserOnly));
+    }
+    if matches!(cli_args.command, Some(crate::cli::CliCommand::Mcp)) {
+        std::process::exit(mcp::run_cli());
+    }
+
+    // --cleanup-eval scores the on-device cleanup model and exits before any
+    // window, tray, or single-instance plugin exists: that plugin would hand
+    // the flag to a running app and show its window.
+    if let Some(set) = &cli_args.cleanup_eval {
+        std::process::exit(cleanup_eval::run_eval(set, &cli_args));
+    }
+
+    // Detect portable mode before anything else
+    portable::init();
+
+    // Parse console logging directives from RUST_LOG, falling back to info-level logging
+    // when the variable is unset
+    let console_filter = build_console_filter();
+
+    let specta_builder = build_specta_builder();
+
+    // Only export on default non-release builds; `src/bindings.meetings.ts` is a
+    // hand-maintained wrapper module and must not be overwritten by a meetings build.
+    #[cfg(all(debug_assertions, not(feature = "meetings")))]
+    export_bindings_if_parent_exists(&specta_builder, std::path::Path::new("../src/bindings.ts"));
 
     let invoke_handler = specta_builder.invoke_handler();
 
@@ -1679,6 +1700,117 @@ mod meetings_gate_tests {
                 assert!(names.contains(&"list_meeting_speakers"));
                 assert!(names.contains(&"rename_meeting_speaker_slot"));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod bindings_freshness_tests {
+    use super::{build_specta_builder, export_bindings_if_parent_exists, typescript_exporter};
+
+    fn non_test_lib_source() -> String {
+        let src = include_str!("lib.rs");
+        let mut out = String::with_capacity(src.len());
+        let lines: Vec<&str> = src.lines().collect();
+        let mut i = 0;
+        while i < lines.len() {
+            if lines[i].trim() == "#[cfg(test)]"
+                && lines
+                    .get(i + 1)
+                    .is_some_and(|l| l.trim_start().starts_with("mod ") && l.contains('{'))
+            {
+                let mut depth = 0i32;
+                i += 1;
+                while i < lines.len() {
+                    depth +=
+                        lines[i].matches('{').count() as i32 - lines[i].matches('}').count() as i32;
+                    i += 1;
+                    if depth <= 0 {
+                        break;
+                    }
+                }
+                continue;
+            }
+            out.push_str(lines[i]);
+            out.push('\n');
+            i += 1;
+        }
+        out
+    }
+
+    #[test]
+    fn export_bindings_skips_missing_parent_without_panicking() {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let missing_path = dir.path().join("nonexistent-dir").join("bindings.ts");
+        let builder = build_specta_builder();
+        assert!(
+            !export_bindings_if_parent_exists(&builder, &missing_path),
+            "export should skip cleanly when parent directory does not exist"
+        );
+        assert!(!missing_path.exists());
+    }
+
+    #[test]
+    fn debug_bindings_export_does_not_expect_panic() {
+        let prod = non_test_lib_source();
+        assert!(prod.contains("fn export_bindings_if_parent_exists("));
+        assert!(
+            !prod.contains("Failed to export typescript bindings"),
+            "debug bindings export must warn and continue instead of panicking with .expect()"
+        );
+    }
+
+    #[test]
+    fn export_bindings_is_up_to_date() {
+        let rendered = build_specta_builder()
+            .export_str(typescript_exporter())
+            .expect("specta export_str failed")
+            .replace("\r\n", "\n");
+
+        #[cfg(not(feature = "meetings"))]
+        {
+            let committed = include_str!("../../src/bindings.ts").replace("\r\n", "\n");
+            if rendered != committed {
+                let first_diff = rendered
+                    .lines()
+                    .zip(committed.lines())
+                    .enumerate()
+                    .find(|(_, (a, b))| a != b)
+                    .map(|(i, (a, b))| {
+                        format!("line {}: generated={a:?} vs committed={b:?}", i + 1)
+                    })
+                    .unwrap_or_else(|| {
+                        format!(
+                            "line count mismatch: generated={} vs committed={}",
+                            rendered.lines().count(),
+                            committed.lines().count()
+                        )
+                    });
+                panic!(
+                    "src/bindings.ts is out of date with Rust #[specta::specta] commands/types ({first_diff}); regenerate from a default (non-meetings) build"
+                );
+            }
+        }
+
+        #[cfg(feature = "meetings")]
+        {
+            for name in super::meetings_command_names() {
+                assert!(
+                    rendered.contains(&format!("\"{name}\"")),
+                    "meetings command `{name}` missing from specta export"
+                );
+            }
+            // `src/bindings.meetings.ts` is a hand-maintained wrapper module; guard
+            // against accidental overwrite by a tauri-specta dump.
+            let committed = include_str!("../../src/bindings.meetings.ts");
+            assert!(
+                committed.contains("import { invoke } from \"@tauri-apps/api/core\""),
+                "src/bindings.meetings.ts must remain the hand-maintained invoke wrapper"
+            );
+            assert!(
+                !committed.contains("This file was generated by [tauri-specta]"),
+                "src/bindings.meetings.ts must not be overwritten by a tauri-specta dump"
+            );
         }
     }
 }

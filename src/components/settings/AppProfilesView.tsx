@@ -511,8 +511,11 @@ export const AppProfilesView: React.FC<{
         }
       }}
       onReadFrontApp={async () => {
-        const res = await commands.getActiveAppInfo();
-        return res.status === "ok" ? res.data : null;
+        try {
+          return (await commands.getActiveAppInfo()) ?? null;
+        } catch {
+          return null;
+        }
       }}
       onNavigate={onNavigate}
     />
