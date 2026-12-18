@@ -6,6 +6,14 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.28.2](https://github.com/coco-research/Coco-Voice/compare/v0.28.1...v0.28.2) (2026-12-18)
+
+
+### Fixed
+
+* **release:** fail closed in resolve_publish_flags and apply_edit ([#525](https://github.com/coco-research/Coco-Voice/issues/525)) ([8e685ab](https://github.com/coco-research/Coco-Voice/commit/8e685abd8e607183b0c24c090fbb4f38d18c7eac))
+* **release:** support pre-release channel, skip published on push, add 0.28.1 notes ([#522](https://github.com/coco-research/Coco-Voice/issues/522)) ([6c4c4fa](https://github.com/coco-research/Coco-Voice/commit/6c4c4fa49c48ac552b4aa60c6aadfb5f62a249d8))
+
 ## [0.28.1](https://github.com/coco-research/Coco-Voice/compare/v0.28.0...v0.28.1) (2026-12-15)
 
 
