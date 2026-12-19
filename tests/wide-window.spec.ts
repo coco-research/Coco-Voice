@@ -1,11 +1,13 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 const SHOTS_DIR = process.env.WIDE_WINDOW_SHOTS_DIR ?? "";
 
+// Stubs Tauri internals/invoke for Chromium: startup (event, os, app, permissions,
+// recording/model/sounds), settings (get_app_settings, get_default_settings), and
+// meetings (list, status, notes snapshot, segments, retention; [] for other list_/get_).
 function initTauriMock(theme: "light" | "dark") {
-  const callbacks = new Map<number, (d: unknown) => void>();
   let cbSeq = 1;
   const w = window as unknown as Record<string, unknown>;
   w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
@@ -69,13 +71,7 @@ function initTauriMock(theme: "light" | "dark") {
       currentWindow: { label: "main" },
       currentWebview: { label: "main", windowLabel: "main" },
     },
-    transformCallback: (fn: (d: unknown) => void) => {
-      const id = cbSeq++;
-      callbacks.set(id, fn);
-      return id;
-    },
-    unregisterCallback: (id: number) => callbacks.delete(id),
-    runCallback: (id: number, payload: unknown) => callbacks.get(id)?.(payload),
+    transformCallback: () => cbSeq++,
     convertFileSrc: (s: string) => s,
     invoke: async (cmd: string) => {
       if (cmd.startsWith("plugin:event|")) return 1;
@@ -141,13 +137,8 @@ for (const theme of ["light", "dark"] as const) {
     const notesInnerGrid = page.locator(
       '[data-testid="meeting-detail-view"] .\\@container\\/notes > div.grid',
     );
-    const cols = () =>
-      grid.evaluate(
-        (el) =>
-          getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length,
-      );
-    const notesCols = () =>
-      notesInnerGrid.evaluate(
+    const gridCols = (locator: Locator) =>
+      locator.evaluate(
         (el) =>
           getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length,
       );
@@ -163,6 +154,15 @@ for (const theme of ["light", "dark"] as const) {
           ),
       );
 
+    if (SHOTS_DIR) mkdirSync(SHOTS_DIR, { recursive: true });
+    const maybeShot = async (width: number, height: number) => {
+      if (!SHOTS_DIR) return;
+      await page.screenshot({
+        path: join(SHOTS_DIR, `meeting-${width}x${height}-${theme}.png`),
+        fullPage: false,
+      });
+    };
+
     for (const [width, height] of [
       [1512, 900],
       [1440, 900],
@@ -172,19 +172,16 @@ for (const theme of ["light", "dark"] as const) {
       expect(
         await page.locator("main").evaluate((el) => el.clientWidth),
       ).toBeGreaterThanOrEqual(1080);
-      expect(await cols()).toBe(2);
-      expect(await notesCols()).toBe(1);
+      expect(await gridCols(grid)).toBe(2);
+      expect(await gridCols(notesInnerGrid)).toBe(1);
       expect(await fitsViewport()).toBe(true);
       const notesBox = await page.getByTestId("frame-14-notes").boundingBox();
       const logBox = await page.getByRole("log").boundingBox();
-      expect(notesBox!.x).toBeLessThan(logBox!.x);
-      if (SHOTS_DIR) {
-        mkdirSync(SHOTS_DIR, { recursive: true });
-        await page.screenshot({
-          path: join(SHOTS_DIR, `meeting-${width}x${height}-${theme}.png`),
-          fullPage: false,
-        });
-      }
+      expect(notesBox).not.toBeNull();
+      expect(logBox).not.toBeNull();
+      if (!notesBox || !logBox) throw new Error("missing bounding box");
+      expect(notesBox.x).toBeLessThan(logBox.x);
+      await maybeShot(width, height);
     }
 
     for (const [width, height] of [
@@ -193,14 +190,9 @@ for (const theme of ["light", "dark"] as const) {
     ] as const) {
       await page.setViewportSize({ width, height });
       await settle();
-      expect(await cols()).toBe(1);
+      expect(await gridCols(grid)).toBe(1);
       expect(await fitsViewport()).toBe(true);
-      if (SHOTS_DIR) {
-        await page.screenshot({
-          path: join(SHOTS_DIR, `meeting-${width}x${height}-${theme}.png`),
-          fullPage: false,
-        });
-      }
+      await maybeShot(width, height);
     }
   });
 }
