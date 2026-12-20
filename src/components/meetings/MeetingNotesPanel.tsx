@@ -105,6 +105,11 @@ export function failureReasonMessage(
         "meetings.notes.reasonUnavailable",
         "Notes aren't available on this system yet.",
       );
+    case "transcription_failed":
+      return t(
+        "meetings.notes.reasonTranscriptionFailed",
+        "The audio was recorded, but none of it could be transcribed.",
+      );
     case "interrupted":
       return t(
         "meetings.notes.reasonInterrupted",
@@ -115,8 +120,7 @@ export function failureReasonMessage(
   }
 }
 
-// Every displayed note line must link to a real transcript timestamp;
-// uncited lines are dropped before rendering.
+// Live notes and meetings with transcripts require a real timestamp.
 export function filterCitedNoteLines(
   lines: MeetingNoteLineView[],
 ): Array<MeetingNoteLineView & { start_ms: number }> {
@@ -281,6 +285,11 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
   );
   const [segmentsLoadFailed, setSegmentsLoadFailed] = useState(false);
   const citedLines = filterCitedNoteLines(snapshot?.lines ?? []);
+  const notesOnly =
+    !recording &&
+    snapshot?.state === "ready" &&
+    snapshot.notes_without_transcript === true;
+  const displayLines = notesOnly ? snapshot.lines : citedLines;
   const leftOut: LeftOutSegmentView[] = snapshot?.left_out ?? [];
   const totalSteps = Math.max(1, snapshot?.progress_total ?? 5);
   const doneSteps = Math.min(
@@ -320,7 +329,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
     headingKey: string,
     rawHeading = false,
   ) => {
-    const items = citedLines.filter((l) =>
+    const items = displayLines.filter((l) =>
       rawHeading
         ? l.kind === kind
         : normalizeNoteKind(l.kind) === normalizeNoteKind(kind),
@@ -331,10 +340,10 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
         <h4 className="text-[12px] font-semibold text-mid-gray">
           {rawHeading ? headingKey : t(headingKey)}
         </h4>
-        <ul className="space-y-0.5 text-[12.5px] text-text">
+        <ul className="prose-measure space-y-0.5 text-[12.5px] text-text">
           {items.map((item, idx) => {
-            const timeLabel = formatNoteTime(item.start_ms);
-            const cite = `[${timeLabel}]`;
+            const start = notesOnly ? null : item.start_ms;
+            const timeLabel = start === null ? null : formatNoteTime(start);
             const ownerPrefix = item.owner ? `${item.owner}: ` : "";
             return (
               <li
@@ -355,17 +364,19 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
                     </span>
                   ) : null}
                 </span>
-                <button
-                  type="button"
-                  aria-label={t("meetings.notes.goToTime", {
-                    defaultValue: "Go to {{time}}",
-                    time: timeLabel,
-                  })}
-                  onClick={() => onJumpToSegment(item.start_ms)}
-                  className={TIME_CHIP_CLASS}
-                >
-                  {cite}
-                </button>
+                {start !== null && (
+                  <button
+                    type="button"
+                    aria-label={t("meetings.notes.goToTime", {
+                      defaultValue: "Go to {{time}}",
+                      time: timeLabel,
+                    })}
+                    onClick={() => onJumpToSegment(start)}
+                    className={TIME_CHIP_CLASS}
+                  >
+                    {`[${timeLabel}]`}
+                  </button>
+                )}
               </li>
             );
           })}
@@ -390,7 +401,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
   ]);
   const customGroups = Array.from(
     new Set(
-      citedLines
+      displayLines
         .filter((l) => !standardKinds.has(normalizeNoteKind(l.kind)))
         .map((l) => l.kind),
     ),
@@ -562,7 +573,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
               {t("meetings.notes.failed")}
             </p>
             {failureReasonMessage(snapshot.failure_reason, t) ? (
-              <p className="text-[12px] text-mid-gray">
+              <p className="prose-measure text-[12px] text-mid-gray">
                 {failureReasonMessage(snapshot.failure_reason, t)}
               </p>
             ) : null}
@@ -601,7 +612,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
           </span>
         </div>
         {citedLines.length > 0 ? (
-          <ul className="space-y-1.5 text-[13.5px] text-text">
+          <ul className="prose-measure space-y-1.5 text-[13.5px] text-text">
             {citedLines.map((item, idx) => {
               const timeLabel = formatNoteTime(item.start_ms);
               const cite = `[${timeLabel}]`;
@@ -708,7 +719,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
             )}
           </div>
         </div>
-        <p className="text-[12px] text-mid-gray">
+        <p className="prose-measure text-[12px] text-mid-gray">
           {t(
             "meetings.notes.leftOutRule",
             "Ideas that were rejected or left as maybe are not notes. They stay in the transcript.",
@@ -718,7 +729,7 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
     );
 
     return (
-      <div className="!mt-0">
+      <div className="!mt-0 @container/notes">
         <div className="my-4 flex items-center justify-start">
           <div
             role="group"
@@ -729,36 +740,38 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
             <button
               type="button"
               data-testid="notes-tab-notes"
-              aria-pressed={activeView === "both"}
+              aria-pressed={notesOnly || activeView === "both"}
               onClick={() => setActiveView("both")}
               className={`rounded-[6px] px-2.5 py-0.5 text-[12px] font-medium transition-colors cursor-pointer ${
-                activeView === "both"
+                notesOnly || activeView === "both"
                   ? "bg-background text-text shadow-xs dark:bg-surface-elevated dark:text-text"
                   : "text-mid-gray hover:text-text"
               }`}
             >
               {t("meetings.notes.viewYourNotes", "Your notes")}
             </button>
-            <button
-              type="button"
-              data-testid="notes-tab-left-out"
-              aria-pressed={activeView === "left_out"}
-              onClick={() => setActiveView("left_out")}
-              className={`rounded-[6px] px-2.5 py-0.5 text-[12px] font-medium transition-colors cursor-pointer ${
-                activeView === "left_out"
-                  ? "bg-background text-text shadow-xs dark:bg-surface-elevated dark:text-text"
-                  : "text-mid-gray hover:text-text"
-              }`}
-            >
-              {t("meetings.notes.leftOutHeading", "Left out")}
-            </button>
+            {!notesOnly && (
+              <button
+                type="button"
+                data-testid="notes-tab-left-out"
+                aria-pressed={activeView === "left_out"}
+                onClick={() => setActiveView("left_out")}
+                className={`rounded-[6px] px-2.5 py-0.5 text-[12px] font-medium transition-colors cursor-pointer ${
+                  activeView === "left_out"
+                    ? "bg-background text-text shadow-xs dark:bg-surface-elevated dark:text-text"
+                    : "text-mid-gray hover:text-text"
+                }`}
+              >
+                {t("meetings.notes.leftOutHeading", "Left out")}
+              </button>
+            )}
           </div>
         </div>
 
-        {activeView === "left_out" ? (
+        {!notesOnly && activeView === "left_out" ? (
           leftOutSection
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
+          <div className="grid grid-cols-1 @[640px]/notes:grid-cols-2 gap-3 items-stretch">
             {notepadCard(5)}
             <section
               data-testid="frame-14-notes"
@@ -771,21 +784,25 @@ export const MeetingNotesSection: React.FC<MeetingNotesSectionProps> = ({
                 <h3 className="text-[14.5px] font-semibold text-text">
                   {t("meetings.notes.heading")}
                 </h3>
-                <p className="text-[11.5px] text-mid-gray">
-                  {t("meetings.notes.subtitle")}
-                </p>
+                {!notesOnly && (
+                  <p className="text-[11.5px] text-mid-gray">
+                    {t("meetings.notes.subtitle")}
+                  </p>
+                )}
               </div>
               {summaryGroup}
               {decisionsGroup}
               {actionsGroup}
               {questionsGroup}
               {customGroups}
-              <p
-                data-testid="notes-cite-rule"
-                className="pt-0.5 text-[11px] leading-[15px] text-mid-gray"
-              >
-                {t("meetings.notes.citeRule")}
-              </p>
+              {!notesOnly && (
+                <p
+                  data-testid="notes-cite-rule"
+                  className="prose-measure pt-0.5 text-[11px] leading-[15px] text-mid-gray"
+                >
+                  {t("meetings.notes.citeRule")}
+                </p>
+              )}
             </section>
           </div>
         )}

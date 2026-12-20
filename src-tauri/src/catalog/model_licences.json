@@ -457,6 +457,12 @@
       "format": "ONNX",
       "converter": "istupakov/onnx-asr"
     },
+    "ggml-org/gemma-4-E4B-it-GGUF": {
+      "licence": "Apache-2.0",
+      "publisher": "ggml-org/gemma-4-E4B-it-GGUF",
+      "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",
+      "url": "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF/tree/8903cb408c7df39cde2ed15fac397e6d7be92951"
+    },
     "openbmb/MiniCPM5-2B-GGUF": {
       "licence": "Apache-2.0",
       "publisher": "openbmb/MiniCPM5-2B-GGUF",

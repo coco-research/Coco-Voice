@@ -42,7 +42,7 @@ const {
   SHELL_ROUTES: ROUTE_SHELL_ROUTES,
   Sidebar: RoutesSidebar,
 } = await import("../src/components/layout/shellRoutes");
-const { AgentAccessView } =
+const { AgentAccessView, formatAgentReadLine, normalizeAgentReadRow } =
   await import("../src/components/meetings/AgentAccessView");
 const { AgentsCanAskCard } =
   await import("../src/components/settings/AgentsCanAskCard");
@@ -50,6 +50,65 @@ const { useSettingsStore } = await import("../src/stores/settingsStore");
 
 const wrap = (node: React.ReactNode) =>
   renderToStaticMarkup(<I18nextProvider i18n={i18n}>{node}</I18nextProvider>);
+
+test("Agent access explains live-only sharing and the separate voice switch", () => {
+  const html = wrap(<AgentAccessView />);
+  expect(html).toContain(
+    "To share only the meeting happening now, turn off Past meetings and Decisions and to-dos.",
+  );
+  const subtitle = renderToStaticMarkup(
+    <>{en.meetings.agent.accessAndVoiceHint}</>,
+  );
+  expect(html).toContain(subtitle + "</p>");
+  const settingsPath =
+    en.sidebar.settings + " → " + en.v022.settings.moreSettingsHeading;
+  expect(settingsPath).toBe("Settings → More settings");
+});
+
+test("Agent access renders its subtitle from one translation key", async () => {
+  const hint = "Synthetic combined Agent access hint.";
+  const instance = i18next.createInstance();
+  await instance.init({
+    lng: "en",
+    resources: {
+      en: {
+        translation: {
+          ...en,
+          meetings: {
+            ...en.meetings,
+            agent: { ...en.meetings.agent, accessAndVoiceHint: hint },
+          },
+        },
+      },
+    },
+  });
+  const html = renderToStaticMarkup(
+    <I18nextProvider i18n={instance}>
+      <AgentAccessView />
+    </I18nextProvider>,
+  );
+  expect(html).toContain(`>${hint}</p>`);
+});
+
+test("Agent access identifies the decisions and to-dos switch and audit row", () => {
+  const html = wrap(<AgentAccessView />);
+  expect(html).toContain("Decisions and to-dos");
+  expect(html).toContain(
+    "Decisions and to-dos from your meetings, without the transcript",
+  );
+  const ts = 1_700_000_000;
+  const row = normalizeAgentReadRow({
+    id: "fixture",
+    client: "Fixture agent",
+    kind: "actions",
+    target_title: "",
+    ts,
+  });
+  expect(row.kind).toBe("actions");
+  expect(formatAgentReadLine(row, i18n.t, ts * 1000)).toContain(
+    "Fixture agent read your decisions and to-dos · ",
+  );
+});
 
 describe("Agent access page is restored with V1-V4 copy and default-off guards", () => {
   test("both route tables include meetings-agent", () => {

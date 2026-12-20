@@ -82,14 +82,18 @@ pub mod meetings_tap;
 mod overlay;
 pub mod portable;
 mod repo_words;
+#[cfg(any(target_os = "macos", test))]
+mod secret_store;
 mod settings;
 mod shortcut;
 mod signal_handle;
+mod take_eval;
 mod transcription_coordinator;
 mod tray;
 mod tray_i18n;
 mod utils;
 pub mod v020_commands;
+mod window_state;
 #[cfg(test)]
 mod y7_privacy_guards;
 
@@ -330,6 +334,8 @@ fn initialize_core_logic(app_handle: &AppHandle) {
         // prior crash. Later `open_app` calls during a live meeting do not sweep.
         match managers::meetings::MeetingsStore::open_app(app_handle) {
             Ok(store) => {
+                // Check eligibility before crash recovery can mark a recording finished.
+                meeting_history_ops::run_transcript_retention(app_handle, &store);
                 if let Err(err) = store.recover_unfinished() {
                     log::warn!("meetings store recovery failed: {err}");
                 }
@@ -340,10 +346,9 @@ fn initialize_core_logic(app_handle: &AppHandle) {
                 if let Ok(data_dir) = portable::app_data_dir(app_handle) {
                     meeting_ask_index::sync_or_defer(&data_dir, true, "startup");
                 }
-                let mut s = settings::get_settings(app_handle);
+                let s = settings::get_settings(app_handle);
                 if let Ok(true) = store.seed_stock_templates_once(s.meeting_templates_seeded) {
-                    s.meeting_templates_seeded = true;
-                    settings::write_settings(app_handle, s);
+                    settings::update_settings(app_handle, |s| s.meeting_templates_seeded = true);
                 }
             }
             Err(err) => {
@@ -749,34 +754,10 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
         return 0;
     };
 
-    // read_wav_samples reads 16-bit int samples and does no validation; the app
-    // only ever saves 16 kHz mono 16-bit PCM, so reject anything else rather than
-    // transcribe garbage / mis-time / mis-decode.
-    match hound::WavReader::open(&wav) {
-        Ok(reader) => {
-            let spec = reader.spec();
-            if spec.sample_rate != 16_000
-                || spec.channels != 1
-                || spec.bits_per_sample != 16
-                || spec.sample_format != hound::SampleFormat::Int
-            {
-                eprintln!(
-                    "error: expected 16 kHz mono 16-bit PCM WAV, got {} Hz / {} ch / {}-bit {:?}",
-                    spec.sample_rate, spec.channels, spec.bits_per_sample, spec.sample_format
-                );
-                return 2;
-            }
-        }
-        Err(e) => {
-            eprintln!("error: cannot open {}: {}", wav.display(), e);
-            return 2;
-        }
-    }
-
-    let samples = match crate::audio_toolkit::read_wav_samples(&wav) {
+    let samples = match crate::take_eval::read_validated_wav_16k_mono(&wav) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("error: failed to read {}: {}", wav.display(), e);
+            eprintln!("error: {}", e);
             return 2;
         }
     };
@@ -1458,6 +1439,7 @@ pub fn run(cli_args: CliArgs) {
     // The headless path must run as its own instance (see the single-instance
     // note below), not forward to an already-running app.
     let headless_mode = cli_args.transcribe_file.is_some()
+        || cli_args.take_eval.is_some()
         || cli_args.list_devices
         || cli_args.list_models
         || cli_args.print_app_data_dir;
@@ -1558,6 +1540,16 @@ pub fn run(cli_args: CliArgs) {
             // Setup runs on the UI thread. Paste guards compare against this id.
             input::record_ui_thread();
 
+            #[cfg(target_os = "macos")]
+            {
+                use tauri_plugin_fs::FsExt;
+
+                let path = portable::resolve_app_data(app.handle(), settings::SETTINGS_STORE_PATH)?;
+                app.fs_scope()
+                    .forbid_directory(path.with_file_name(settings::SETTINGS_WRITE_DIR), true)?;
+                app.fs_scope().forbid_file(path)?;
+            }
+
             specta_builder.mount_events(app);
 
             // Before the headless return, so both GUI and one-shot runs wipe once.
@@ -1611,13 +1603,19 @@ pub fn run(cli_args: CliArgs) {
                 let handle = app_handle.clone();
                 let args = cli_args.clone();
                 std::thread::spawn(move || {
-                    let code = run_headless_transcription(&handle, &args);
-                    // Drop the loaded engine before teardown: ggml-metal's global
+                    let code = if let Some(target) = &args.take_eval {
+                        take_eval::run_take_eval(&handle, target, &args)
+                    } else {
+                        run_headless_transcription(&handle, &args)
+                    };
+                    // Drop the loaded engines before teardown: ggml-metal's global
                     // device free asserts (SIGABRT) if a model's Metal resources
                     // are still alive at C++ static-destructor time.
                     if let Some(tm) = handle.try_state::<Arc<TranscriptionManager>>() {
                         let _ = tm.unload_model();
                     }
+                    #[cfg(target_os = "macos")]
+                    crate::local_llm::release_model();
                     // process::exit (not app.exit, which exits 0 regardless) so the
                     // exit code propagates to the shell for CI gating. Flush first
                     // since process::exit runs no destructors / buffer flushes.
@@ -1632,22 +1630,34 @@ pub fn run(cli_args: CliArgs) {
             #[cfg(feature = "meetings")]
             meetings::install(app.handle());
 
+            let geom = window_state::resolve_initial_geometry(app.handle());
+            app.manage(window_state::MainWindowStateTracker::from_geometry(&geom));
+
             // Create main window programmatically so we can set data_directory
             // for portable mode (redirects WebView2 cache to portable Data dir)
             let mut win_builder =
                 tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("/".into()))
                     .title("Coco Voice")
-                    .inner_size(960.0, 640.0)
-                    .min_inner_size(680.0, 570.0)
+                    .inner_size(geom.width, geom.height)
+                    .min_inner_size(window_state::MIN_WIDTH, window_state::MIN_HEIGHT)
                     .resizable(true)
-                    .maximizable(false)
+                    .maximizable(true)
                     .visible(false);
+
+            if let Some((x, y)) = geom.position {
+                win_builder = win_builder.position(x, y);
+            }
 
             if let Some(data_dir) = portable::data_dir() {
                 win_builder = win_builder.data_directory(data_dir.join("webview"));
             }
 
-            win_builder.build()?;
+            let main_win = win_builder.build()?;
+            if geom.maximized {
+                if let Err(e) = main_win.maximize() {
+                    log::warn!("could not maximize the main window: {e}");
+                }
+            }
 
             let mut settings = get_settings(app.handle());
 
@@ -1720,34 +1730,37 @@ pub fn run(cli_args: CliArgs) {
 
             Ok(())
         })
-        .on_window_event(|window, event| match event {
-            tauri::WindowEvent::CloseRequested { api, .. } => {
-                api.prevent_close();
-                let _res = window.hide();
+        .on_window_event(|window, event| {
+            window_state::record_main_window_event(window.app_handle(), window, event);
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _res = window.hide();
 
-                #[cfg(target_os = "macos")]
-                {
-                    let settings = get_settings(window.app_handle());
-                    let tray_visible =
-                        settings.show_tray_icon && !window.app_handle().state::<CliArgs>().no_tray;
-                    if tray_visible {
-                        // Tray is available: hide the dock icon, app lives in the tray
-                        let res = window
-                            .app_handle()
-                            .set_activation_policy(tauri::ActivationPolicy::Accessory);
-                        if let Err(e) = res {
-                            log::error!("Failed to set activation policy: {}", e);
+                    #[cfg(target_os = "macos")]
+                    {
+                        let settings = get_settings(window.app_handle());
+                        let tray_visible = settings.show_tray_icon
+                            && !window.app_handle().state::<CliArgs>().no_tray;
+                        if tray_visible {
+                            // Tray is available: hide the dock icon, app lives in the tray
+                            let res = window
+                                .app_handle()
+                                .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                            if let Err(e) = res {
+                                log::error!("Failed to set activation policy: {}", e);
+                            }
                         }
+                        // No tray: keep the dock icon visible so the user can reopen
                     }
-                    // No tray: keep the dock icon visible so the user can reopen
                 }
+                tauri::WindowEvent::ThemeChanged(theme) => {
+                    log::info!("Theme changed to: {:?}", theme);
+                    // Re-apply the current tray state with the new theme's icon set
+                    utils::refresh_tray_icon(window.app_handle());
+                }
+                _ => {}
             }
-            tauri::WindowEvent::ThemeChanged(theme) => {
-                log::info!("Theme changed to: {:?}", theme);
-                // Re-apply the current tray state with the new theme's icon set
-                utils::refresh_tray_icon(window.app_handle());
-            }
-            _ => {}
         })
         .invoke_handler(invoke_handler)
         .build(tauri::generate_context!())
@@ -1787,6 +1800,7 @@ pub fn run(cli_args: CliArgs) {
             }
             // Teardown transcribe.cpp before exit
             tauri::RunEvent::Exit => {
+                window_state::flush_window_state(app);
                 #[cfg(feature = "meetings")]
                 meetings::stop_offer_poll();
                 if let Some(tm) = app.try_state::<Arc<TranscriptionManager>>() {

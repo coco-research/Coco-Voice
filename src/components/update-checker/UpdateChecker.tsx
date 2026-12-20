@@ -14,6 +14,7 @@ import {
   useUpdateStore,
   type PendingUpdateHandle,
 } from "../../stores/updateStore";
+import { shouldRecheckNow, startUpdateRechecks } from "./updateRecheck";
 
 export function shouldRunUpdateCheck(
   updateChecksEnabled: boolean,
@@ -160,6 +161,7 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
 
   const upToDateTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
   const isManualCheckRef = useRef(false);
+  const busyRef = useRef(false);
   const downloadedBytesRef = useRef(0);
   const contentLengthRef = useRef(0);
 
@@ -223,6 +225,10 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
     }
 
     void checkForUpdates();
+    const stopRechecks = startUpdateRechecks(
+      () => void checkForUpdates(),
+      () => shouldRecheckNow(useUpdateStore.getState(), busyRef.current),
+    );
 
     // Listen for update check events
     const updateUnlisten = listen("check-for-updates", () => {
@@ -230,6 +236,7 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
     });
 
     return () => {
+      stopRechecks();
       if (upToDateTimeoutRef.current) {
         clearTimeout(upToDateTimeoutRef.current);
       }
@@ -238,9 +245,11 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
   }, [settingsLoaded, updateChecksEnabled]);
 
   // Update checking functions
-  const checkForUpdates = async () => {
-    if (!shouldRunUpdateCheck(updateChecksEnabled, isChecking)) return;
+  const checkForUpdates = async (manual = false) => {
+    if (!shouldRunUpdateCheck(updateChecksEnabled, busyRef.current)) return;
 
+    busyRef.current = true;
+    isManualCheckRef.current = manual;
     try {
       setIsChecking(true);
       const outcome = await runGuardedUpdateCheck({
@@ -281,32 +290,37 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
     } catch (error) {
       console.error("Failed to check for updates:", error);
     } finally {
+      busyRef.current = false;
       setIsChecking(false);
       isManualCheckRef.current = false;
     }
   };
 
   const handleManualUpdateCheck = () => {
-    if (!updateChecksEnabled) return;
-    isManualCheckRef.current = true;
-    void checkForUpdates();
+    void checkForUpdates(true);
   };
 
   const installUpdate = async () => {
-    if (!updateChecksEnabled || useUpdateStore.getState().isInstalling) return;
-
-    const portable = await resolvePortableConservatively(() =>
-      commands.isPortable(),
-    );
-    if (portable) {
-      setShowPortableUpdateDialog(true);
+    if (
+      !updateChecksEnabled ||
+      busyRef.current ||
+      useUpdateStore.getState().isInstalling
+    )
       return;
-    }
 
-    const epoch = useUpdateStore.getState().beginCheckEpoch();
-    if (epoch === null) return;
-
+    busyRef.current = true;
     try {
+      const portable = await resolvePortableConservatively(() =>
+        commands.isPortable(),
+      );
+      if (portable) {
+        setShowPortableUpdateDialog(true);
+        return;
+      }
+
+      const epoch = useUpdateStore.getState().beginCheckEpoch();
+      if (epoch === null) return;
+
       setDownloadProgress(0);
       downloadedBytesRef.current = 0;
       contentLengthRef.current = 0;
@@ -355,6 +369,7 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
     } catch (error) {
       console.error("Failed to install update:", error);
     } finally {
+      busyRef.current = false;
       setDownloadProgress(0);
       downloadedBytesRef.current = 0;
       contentLengthRef.current = 0;

@@ -1,4 +1,4 @@
-use crate::audio_toolkit::{apply_custom_words, filter_transcription_output};
+use crate::audio_toolkit::apply_custom_words;
 use crate::managers::audio::AudioRecordingManager;
 use crate::managers::model::{EngineType, ModelManager};
 use crate::settings::{
@@ -37,6 +37,8 @@ use transcribe_rs::{
 
 const STREAM_PERF_LOG_INTERVAL: Duration = Duration::from_secs(5);
 const STREAM_FINALIZE_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(feature = "meetings")]
+pub(crate) const MEETING_STOP_WAIT: Duration = Duration::from_secs(60);
 /// How long one round of a meeting chunk's lease wait lasts. Test builds use a
 /// short bound so a test can outlast it.
 #[cfg(all(feature = "meetings", not(test)))]
@@ -371,6 +373,8 @@ pub struct TranscriptionManager<R: tauri::Runtime = tauri::Wry> {
     /// queue here instead of both calling `transcribe()` while the engine is out.
     #[cfg(feature = "meetings")]
     meeting_lock: Arc<Mutex<()>>,
+    #[cfg(feature = "meetings")]
+    meeting_stop_deadline: Arc<Mutex<Option<Instant>>>,
     /// Speech model pinned for the meeting. `None` when no meeting is pinned.
     #[cfg(feature = "meetings")]
     meeting_pin: Arc<Mutex<Option<String>>>,
@@ -437,6 +441,8 @@ impl<R: tauri::Runtime> Clone for TranscriptionManager<R> {
             #[cfg(feature = "meetings")]
             meeting_lock: Arc::clone(&self.meeting_lock),
             #[cfg(feature = "meetings")]
+            meeting_stop_deadline: Arc::clone(&self.meeting_stop_deadline),
+            #[cfg(feature = "meetings")]
             meeting_pin: Arc::clone(&self.meeting_pin),
             #[cfg(feature = "meetings")]
             meeting_load_pending: Arc::clone(&self.meeting_load_pending),
@@ -484,6 +490,8 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
             active_engine_lease: Arc::new(AtomicU64::new(0)),
             #[cfg(feature = "meetings")]
             meeting_lock: Arc::new(Mutex::new(())),
+            #[cfg(feature = "meetings")]
+            meeting_stop_deadline: Arc::new(Mutex::new(None)),
             #[cfg(feature = "meetings")]
             meeting_pin: Arc::new(Mutex::new(None)),
             #[cfg(feature = "meetings")]
@@ -564,6 +572,7 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
             active_stream_worker: Arc::new(AtomicU64::new(0)),
             active_engine_lease: Arc::new(AtomicU64::new(0)),
             meeting_lock: Arc::new(Mutex::new(())),
+            meeting_stop_deadline: Arc::new(Mutex::new(None)),
             meeting_pin: Arc::new(Mutex::new(None)),
             meeting_load_pending: Arc::new(AtomicBool::new(false)),
             meeting_language_override: Arc::new(Mutex::new(None)),
@@ -627,6 +636,10 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
     #[cfg(feature = "meetings")]
     pub fn pin_meeting_model(&self, model_id: &str) {
         *self
+            .meeting_stop_deadline
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        *self
             .meeting_pin
             .lock()
             .unwrap_or_else(|err| err.into_inner()) = Some(model_id.to_string());
@@ -660,6 +673,10 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
 
     #[cfg(feature = "meetings")]
     pub fn clear_meeting_pin(&self) {
+        *self
+            .meeting_stop_deadline
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         let old_pin = self
             .meeting_pin
             .lock()
@@ -699,16 +716,60 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
         TranscriptionCancelled.into()
     }
 
+    #[cfg(feature = "meetings")]
+    pub(crate) fn begin_meeting_stop(&self, wait: Duration) {
+        // Publish under the same mutex as the load condvar to wake chunks
+        // that entered its unbounded wait before Stop.
+        let deadline = Instant::now() + wait;
+        let _loading = self.is_loading.lock().unwrap_or_else(|e| e.into_inner());
+        self.meeting_stop_deadline
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert(deadline);
+        self.loading_condvar.notify_all();
+    }
+
+    #[cfg(feature = "meetings")]
+    fn meeting_stop_remaining(&self) -> Option<Duration> {
+        self.meeting_stop_deadline
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+    }
+
+    #[cfg(feature = "meetings")]
+    fn meeting_stop_expired(&self) -> bool {
+        self.meeting_stop_remaining()
+            .is_some_and(|wait| wait.is_zero())
+    }
+
+    #[cfg(feature = "meetings")]
+    fn meeting_stop_timeout() -> anyhow::Error {
+        anyhow::anyhow!("meeting stop deadline reached while waiting for transcription")
+    }
+
     /// The shared body of both locked entry points. The caller hands over the
     /// held meeting lock; this waits for a stream lease, then transcribes.
     #[cfg(feature = "meetings")]
     fn transcribe_holding_meeting_lock(
         &self,
-        _guard: MutexGuard<'_, ()>,
+        guard: MutexGuard<'_, ()>,
         audio: Vec<f32>,
         is_meeting_chunk: bool,
         cancelled: Option<&dyn Fn() -> bool>,
     ) -> Result<String> {
+        self.transcribe_holding_meeting_lock_timed(guard, audio, is_meeting_chunk, cancelled)
+            .map(|t| t.text)
+    }
+
+    #[cfg(feature = "meetings")]
+    fn transcribe_holding_meeting_lock_timed(
+        &self,
+        _guard: MutexGuard<'_, ()>,
+        audio: Vec<f32>,
+        is_meeting_chunk: bool,
+        cancelled: Option<&dyn Fn() -> bool>,
+    ) -> Result<TimedTranscription> {
         if self.availability() == EngineAvailability::LeasedToStream {
             match cancelled {
                 Some(cancelled) => {
@@ -718,6 +779,17 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
                     });
                     if cancelled() {
                         return Err(Self::meeting_wait_cancelled());
+                    }
+                    if !ready {
+                        return Err(EngineLeased.into());
+                    }
+                }
+                None if is_meeting_chunk => {
+                    let ready = poll_until(MEETING_LEASE_WAIT, Self::MEETING_LOCK_POLL, || {
+                        self.is_engine_available() || self.meeting_stop_expired()
+                    });
+                    if self.meeting_stop_expired() {
+                        return Err(Self::meeting_stop_timeout());
                     }
                     if !ready {
                         return Err(EngineLeased.into());
@@ -749,9 +821,9 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
         // engine that runs this chunk is the one observed now, not before.
         #[cfg(test)]
         if self.engine_is_fake() {
-            return self.transcribe_fake(audio, is_meeting_chunk);
+            return self.transcribe_fake_timed(audio, is_meeting_chunk);
         }
-        self.transcribe_for_caller(audio, is_meeting_chunk)
+        self.transcribe_for_caller_timed(audio, is_meeting_chunk)
     }
 
     /// Meeting chunks and dictation both enter here. The meeting path does not
@@ -782,6 +854,16 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
         audio: Vec<f32>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<String> {
+        self.transcribe_with_meeting_lock_unless_timed(audio, cancelled)
+            .map(|t| t.text)
+    }
+
+    #[cfg(feature = "meetings")]
+    pub(crate) fn transcribe_with_meeting_lock_unless_timed(
+        &self,
+        audio: Vec<f32>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<TimedTranscription> {
         let guard = loop {
             match self.meeting_lock.try_lock() {
                 Ok(guard) => break guard,
@@ -797,23 +879,28 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
         if cancelled() {
             return Err(Self::meeting_wait_cancelled());
         }
-        self.transcribe_holding_meeting_lock(guard, audio, false, Some(cancelled))
+        self.transcribe_holding_meeting_lock_timed(guard, audio, false, Some(cancelled))
     }
 
     /// A meeting chunk. Never calls `transcribe()` without the meeting lock.
     ///
     /// A live stream can hold the engine when a chunk closes, and can take it
     /// again between attempts. The chunk retries only while the engine reports
-    /// itself leased, and is never dropped while its meeting is active; a
-    /// meeting that ends mid-wait, or any other engine failure, stops it with
-    /// that error.
+    /// itself leased. While recording it keeps retrying as before; after Stop,
+    /// both the retry and any load wait share the meeting's stop deadline.
     #[cfg(feature = "meetings")]
     pub fn transcribe_meeting_chunk(&self, audio: Vec<f32>) -> Result<String> {
         loop {
-            let guard = self
-                .meeting_lock
-                .lock()
-                .unwrap_or_else(|err| err.into_inner());
+            let guard = loop {
+                if self.meeting_stop_expired() {
+                    return Err(Self::meeting_stop_timeout());
+                }
+                match self.meeting_lock.try_lock() {
+                    Ok(guard) => break guard,
+                    Err(TryLockError::Poisoned(err)) => break err.into_inner(),
+                    Err(TryLockError::WouldBlock) => thread::sleep(Self::MEETING_LOCK_POLL),
+                }
+            };
             match self.transcribe_holding_meeting_lock(guard, audio.clone(), true, None) {
                 Err(err) if err.is::<EngineLeased>() => {
                     if !crate::managers::meetings::meeting_is_active() {
@@ -937,7 +1024,12 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
     }
 
     #[cfg(all(test, feature = "meetings"))]
-    fn transcribe_fake(&self, audio: Vec<f32>, is_meeting_chunk: bool) -> Result<String> {
+    fn transcribe_fake_timed(
+        &self,
+        audio: Vec<f32>,
+        is_meeting_chunk: bool,
+    ) -> Result<TimedTranscription> {
+        let speech_start = Instant::now();
         if self.fake_fails_under_lease.swap(false, Ordering::SeqCst) {
             self.active_engine_lease.store(1, Ordering::Release);
             let _ = self.lock_engine().take();
@@ -960,6 +1052,7 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
         // meeting lock, observes it gone.
         thread::sleep(Duration::from_millis(40));
         *self.lock_engine() = Some(engine);
+        let speech_ms = u64::try_from(speech_start.elapsed().as_millis()).unwrap_or(u64::MAX);
         let n = self.fake_seq.fetch_add(1, Ordering::SeqCst);
         let _ = audio;
         if let Some(raw) = self
@@ -969,18 +1062,32 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
             .clone()
         {
             let settings = get_settings(&self.app_handle);
-            return Ok(if is_meeting_chunk {
+            let rules_start = Instant::now();
+            let text = if is_meeting_chunk {
                 apply_words_unless_prompted(
-                    raw,
+                    raw.clone(),
                     active_words(&settings, true),
                     settings.word_correction_threshold,
                     false,
                 )
             } else {
-                post_process_transcription_text(raw, &settings, false)
+                post_process_transcription_text(raw.clone(), &settings, false)
+            };
+            let rules_ms = u64::try_from(rules_start.elapsed().as_millis()).unwrap_or(u64::MAX);
+            return Ok(TimedTranscription {
+                text_raw: raw,
+                text,
+                speech_ms,
+                rules_ms,
             });
         }
-        Ok(format!("chunk-{n}"))
+        let chunk = format!("chunk-{n}");
+        Ok(TimedTranscription {
+            text_raw: chunk.clone(),
+            text: chunk,
+            speech_ms,
+            rules_ms: 0,
+        })
     }
 
     pub fn is_model_loaded(&self) -> bool {
@@ -2020,10 +2127,11 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
     /// to batch transcription. `Err` means finalize itself failed or timed out.
     /// A timeout may still leave the worker holding the engine, so callers
     /// should only fall back to batch once `wait_for_engine()` succeeds.
-    pub fn finalize_stream(&self) -> Result<Option<String>> {
+    pub(crate) fn finalize_stream_timed(&self) -> Result<Option<TimedTranscription>> {
         let Some(tx) = self.router.take() else {
             return Ok(None);
         };
+        let speech_start = Instant::now();
         let (reply_tx, reply_rx) = mpsc::channel();
         if tx.send(StreamCmd::Finalize(reply_tx)).is_err() {
             return Ok(None);
@@ -2046,14 +2154,22 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
                 ));
             }
         };
+        let speech_ms = u64::try_from(speech_start.elapsed().as_millis()).unwrap_or(u64::MAX);
 
         let settings = get_settings(&self.app_handle);
+        let rules_start = Instant::now();
         // Streaming models do not receive a decode prompt, so custom words
         // always go through the shared fuzzy post-correction path.
-        let filtered = post_process_transcription_text(raw, &settings, false);
+        let filtered = post_process_transcription_text(raw.clone(), &settings, false);
+        let rules_ms = u64::try_from(rules_start.elapsed().as_millis()).unwrap_or(u64::MAX);
 
         self.maybe_unload_immediately("streaming transcription");
-        Ok(Some(filtered))
+        Ok(Some(TimedTranscription {
+            text_raw: raw,
+            text: filtered,
+            speech_ms,
+            rules_ms,
+        }))
     }
 
     /// Abandon any active stream without producing text (e.g. on cancel).
@@ -2082,10 +2198,19 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
     }
 
     pub fn transcribe(&self, audio: Vec<f32>) -> Result<String> {
-        self.transcribe_for_caller(audio, false)
+        self.transcribe_for_caller_timed(audio, false)
+            .map(|t| t.text)
     }
 
-    fn transcribe_for_caller(&self, audio: Vec<f32>, is_meeting_chunk: bool) -> Result<String> {
+    pub(crate) fn transcribe_timed(&self, audio: Vec<f32>) -> Result<TimedTranscription> {
+        self.transcribe_for_caller_timed(audio, false)
+    }
+
+    fn transcribe_for_caller_timed(
+        &self,
+        audio: Vec<f32>,
+        is_meeting_chunk: bool,
+    ) -> Result<TimedTranscription> {
         #[cfg(debug_assertions)]
         if std::env::var("HANDY_FORCE_TRANSCRIPTION_FAILURE").is_ok() {
             return Err(anyhow::anyhow!(
@@ -2104,7 +2229,12 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
         if audio.is_empty() {
             debug!("Empty audio vector");
             self.maybe_unload_immediately("empty audio");
-            return Ok(String::new());
+            return Ok(TimedTranscription {
+                text_raw: String::new(),
+                text: String::new(),
+                speech_ms: 0,
+                rules_ms: 0,
+            });
         }
 
         // Check if model is loaded, if not try to load it
@@ -2113,7 +2243,25 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
             // wait for it to complete. Dictation's wait is unchanged.
             let mut is_loading = self.is_loading.lock().unwrap();
             while *is_loading || self.should_wait_for_meeting_load(is_meeting_chunk) {
+                #[cfg(feature = "meetings")]
+                if is_meeting_chunk {
+                    if let Some(remaining) = self.meeting_stop_remaining() {
+                        if remaining.is_zero() {
+                            return Err(Self::meeting_stop_timeout());
+                        }
+                        is_loading = self
+                            .loading_condvar
+                            .wait_timeout(is_loading, remaining)
+                            .unwrap()
+                            .0;
+                        continue;
+                    }
+                }
                 is_loading = self.loading_condvar.wait(is_loading).unwrap();
+            }
+            #[cfg(feature = "meetings")]
+            if is_meeting_chunk && self.meeting_stop_expired() {
+                return Err(Self::meeting_stop_timeout());
             }
 
             match self.availability() {
@@ -2382,21 +2530,26 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
             }
         };
 
+        let speech_ms = u64::try_from(st.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let text_raw = result;
+
         // Apply fuzzy word correction if custom words are configured — UNLESS the
         // words were already handed to the model as an initial prompt (whisper
         // family). We don't pass a prompt to non-whisper models (it requires the
         // whisper-kind run extension), so they still get fuzzy correction here,
         // same as the ONNX engines.
+        let rules_start = std::time::Instant::now();
         let filtered_result = if is_meeting_chunk {
             apply_words_unless_prompted(
-                result,
+                text_raw.clone(),
                 active_words(&settings, true),
                 settings.word_correction_threshold,
                 model_is_whisper,
             )
         } else {
-            post_process_transcription_text(result, &settings, model_is_whisper)
+            post_process_transcription_text(text_raw.clone(), &settings, model_is_whisper)
         };
+        let rules_ms = u64::try_from(rules_start.elapsed().as_millis()).unwrap_or(u64::MAX);
 
         let et = std::time::Instant::now();
         let translation_note = if translate_to_english {
@@ -2428,8 +2581,23 @@ impl<R: tauri::Runtime> TranscriptionManager<R> {
 
         self.maybe_unload_immediately("transcription");
 
-        Ok(final_result)
+        Ok(TimedTranscription {
+            text_raw,
+            text: final_result,
+            speech_ms,
+            rules_ms,
+        })
     }
+}
+
+/// Output of speech inference + post-transcription text rules (`custom_words`,
+/// fillers, stutter collapse) with separate stage timings.
+#[derive(Debug, Clone)]
+pub(crate) struct TimedTranscription {
+    pub text_raw: String,
+    pub text: String,
+    pub speech_ms: u64,
+    pub rules_ms: u64,
 }
 
 struct StreamPerf {
@@ -2663,7 +2831,7 @@ pub(crate) fn apply_words_unless_prompted(
     }
 }
 
-fn post_process_transcription_text(
+pub(crate) fn post_process_transcription_text(
     raw: String,
     settings: &AppSettings,
     custom_words_already_prompted: bool,
@@ -3440,6 +3608,35 @@ mod tests {
             "dictation kickoffs must remain zero during a pinned meeting"
         );
         tm.clear_meeting_pin();
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn stopping_wakes_a_meeting_chunk_waiting_for_model_load() {
+        let _lock = crate::managers::meetings::test_lock();
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let tm = TranscriptionManager::new_for_test(app.handle().clone());
+        let loading = tm.try_start_loading().unwrap();
+        let (sent, result) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let tm = &tm;
+            scope.spawn(move || {
+                let transcribed = tm
+                    .transcribe_for_caller_timed(vec![0.5; 160], true)
+                    .map(|t| t.text);
+                let _ = sent.send(transcribed);
+            });
+            assert!(result.recv_timeout(Duration::from_millis(20)).is_err());
+            tm.begin_meeting_stop(Duration::from_millis(30));
+            let completed = result.recv_timeout(Duration::from_secs(1));
+            drop(loading);
+            assert_eq!(
+                completed.unwrap().unwrap_err().to_string(),
+                "meeting stop deadline reached while waiting for transcription"
+            );
+        });
     }
 
     /// T-mc7 (M-c1, F3): meeting load behavior when another load (`LoadingGuard`)
