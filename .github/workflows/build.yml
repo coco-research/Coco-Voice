@@ -139,18 +139,6 @@ jobs:
           # Those targets are only used on macos runners so it's in an `if` to slightly speed up windows and linux builds.
           targets: ${{ contains(inputs.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
-      - name: Rust cache
-        # Release builds skip the cache (no-cache: true) so the artifact is
-        # always compiled clean — no risk of a stale cached native lib being
-        # linked. PR/test builds keep caching for speed.
-        if: ${{ !inputs.no-cache }}
-        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "./src-tauri -> target"
-          key: ${{ inputs.platform }}-${{ inputs.target }}
-          # Separate caches per runner image: a CMake build dir from an older image can't regenerate on a newer one.
-          env-vars: "ImageVersion"
-
       - name: install dependencies (ubuntu 24.04 x64)
         if: contains(inputs.platform, 'ubuntu-24.04') && !contains(inputs.platform, 'arm')
         run: |
