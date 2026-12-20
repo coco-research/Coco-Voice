@@ -1529,7 +1529,9 @@ pub fn run(cli_args: CliArgs) {
 
             let main_win = win_builder.build()?;
             if geom.maximized {
-                let _ = main_win.maximize();
+                if let Err(e) = main_win.maximize() {
+                    log::warn!("could not maximize the main window: {e}");
+                }
             }
 
             let mut settings = get_settings(app.handle());
