@@ -6,6 +6,37 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.28.2](https://github.com/coco-research/Coco-Voice/compare/v0.28.1...v0.28.2) (2026-12-18)
+
+
+### Fixed
+
+* **release:** fail closed in resolve_publish_flags and apply_edit ([#525](https://github.com/coco-research/Coco-Voice/issues/525)) ([8e685ab](https://github.com/coco-research/Coco-Voice/commit/8e685abd8e607183b0c24c090fbb4f38d18c7eac))
+* **release:** support pre-release channel, skip published on push, add 0.28.1 notes ([#522](https://github.com/coco-research/Coco-Voice/issues/522)) ([6c4c4fa](https://github.com/coco-research/Coco-Voice/commit/6c4c4fa49c48ac552b4aa60c6aadfb5f62a249d8))
+
+## [0.28.1](https://github.com/coco-research/Coco-Voice/compare/v0.28.0...v0.28.1) (2026-12-15)
+
+
+### Fixed
+
+* **meetings:** bound a stopping meeting's waits for transcription ([#477](https://github.com/coco-research/Coco-Voice/issues/477)) ([87a8724](https://github.com/coco-research/Coco-Voice/commit/87a87243b43ce35e9a11d620cedd7f58ca3d3bda))
+* **meetings:** make "Delete transcripts after" delete old transcripts ([#498](https://github.com/coco-research/Coco-Voice/issues/498)) ([d12e27f](https://github.com/coco-research/Coco-Voice/commit/d12e27fbea8f5684ef223e4ce129fa66d69cab0a))
+* **updater:** bind default recheck timers to globalThis to prevent Illegal invocation ([#519](https://github.com/coco-research/Coco-Voice/issues/519)) ([f9d0e04](https://github.com/coco-research/Coco-Voice/commit/f9d0e049fe4fff1e3a6e87de57bacc5d7ce9c56a))
+
+## [0.28.0](https://github.com/coco-research/Coco-Voice/compare/v0.27.0...v0.28.0) (2026-12-14)
+
+
+### Added
+
+* **meetings:** two-column notes and transcript split at &gt;=1080px page container ([#428](https://github.com/coco-research/Coco-Voice/issues/428)) ([7b6aeb5](https://github.com/coco-research/Coco-Voice/commit/7b6aeb5bdff35296c897948cfe610d2883bdb458))
+
+
+### Fixed
+
+* **meetings:** read the mic stream state under the gate before a probe ([#509](https://github.com/coco-research/Coco-Voice/issues/509)) ([25d97f8](https://github.com/coco-research/Coco-Voice/commit/25d97f8e7ec0124ab0a71c2240bc12d6c991b6fe))
+* **meetings:** show error alerts on retry-notes and add-audio failures and unify split layout ([#510](https://github.com/coco-research/Coco-Voice/issues/510)) ([9f4cb0d](https://github.com/coco-research/Coco-Voice/commit/9f4cb0d8fa0a1ff125905e1777688767c58683c1))
+* **updater:** check for updates every six hours while the app runs ([#462](https://github.com/coco-research/Coco-Voice/issues/462)) ([76d90ce](https://github.com/coco-research/Coco-Voice/commit/76d90ce9c6c4b7eda628fe58fa17f7f0f48dbc0c))
+
 ## [0.27.0](https://github.com/coco-research/Coco-Voice/compare/v0.26.1...v0.27.0) (2026-12-14)
 
 
