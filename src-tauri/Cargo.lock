@@ -874,7 +874,7 @@ dependencies = [
 
 [[package]]
 name = "coco-voice"
-version = "0.28.0"
+version = "0.28.2"
 dependencies = [
  "anyhow",
  "block2",

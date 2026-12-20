@@ -1284,7 +1284,7 @@
       "title": "Calendars for Coming up",
       "noneChosen": "None chosen yet. Pick the calendars Coming up may read.",
       "description": "Only checked calendars are read on this Mac.",
-      "empty": "No test calendars available yet on this Mac.",
+      "empty": "No calendars available yet on this Mac.",
       "blockedWork": "Work calendar: never read",
       "readAria": "Read calendar",
       "markWorkButton": "Mark a calendar as work",

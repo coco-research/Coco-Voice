@@ -8,11 +8,17 @@ type RecheckTimers = {
   clearInterval: (timer: ReturnType<typeof setInterval>) => void;
 };
 
+const DEFAULT_RECHECK_TIMERS: RecheckTimers = {
+  setInterval: (callback, intervalMs) =>
+    globalThis.setInterval(callback, intervalMs),
+  clearInterval: (timer) => globalThis.clearInterval(timer),
+};
+
 export function startUpdateRechecks(
   run: () => void,
   shouldRun: () => boolean,
   intervalMs = UPDATE_RECHECK_INTERVAL_MS,
-  timers: RecheckTimers = { setInterval, clearInterval },
+  timers: RecheckTimers = DEFAULT_RECHECK_TIMERS,
 ): () => void {
   const timer = timers.setInterval(() => {
     if (shouldRun()) run();
