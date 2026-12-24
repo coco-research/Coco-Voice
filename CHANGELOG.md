@@ -6,6 +6,38 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.29.0](https://github.com/coco-research/Coco-Voice/compare/v0.28.2...v0.29.0) (2026-12-21)
+
+
+### Added
+
+* **window:** enable maximize, 1200x800 default size, and bounds persistence ([#426](https://github.com/coco-research/Coco-Voice/issues/426)) ([bbed644](https://github.com/coco-research/Coco-Voice/commit/bbed64475bc30fbfb4ed2279390e587d18ab733f))
+
+
+### Fixed
+
+* log a failed main window maximize ([#518](https://github.com/coco-research/Coco-Voice/issues/518)) ([d8222f3](https://github.com/coco-research/Coco-Voice/commit/d8222f33380718f5aab649c86e08f6943a94d42c))
+* **meetings:** clear the transcript timer busy state on error and log retention failures ([#517](https://github.com/coco-research/Coco-Voice/issues/517)) ([85f7def](https://github.com/coco-research/Coco-Voice/commit/85f7deffc50abc6ab1e0a7722a7c5562faead12f))
+* **updater:** register install-on-quit command in backend ([#531](https://github.com/coco-research/Coco-Voice/issues/531)) ([1a1b808](https://github.com/coco-research/Coco-Voice/commit/1a1b808c8a82515bd6ff4a283afa296b8ec6e3ff))
+* **updater:** wire install-on-quit UI and store flow ([#532](https://github.com/coco-research/Coco-Voice/issues/532)) ([2ac8db2](https://github.com/coco-research/Coco-Voice/commit/2ac8db2d121f084873f45b1f8a036ca422d1c0c8))
+
+## [0.28.2](https://github.com/coco-research/Coco-Voice/compare/v0.28.1...v0.28.2) (2026-12-18)
+
+
+### Fixed
+
+* **release:** fail closed in resolve_publish_flags and apply_edit ([#525](https://github.com/coco-research/Coco-Voice/issues/525)) ([8e685ab](https://github.com/coco-research/Coco-Voice/commit/8e685abd8e607183b0c24c090fbb4f38d18c7eac))
+* **release:** support pre-release channel, skip published on push, add 0.28.1 notes ([#522](https://github.com/coco-research/Coco-Voice/issues/522)) ([6c4c4fa](https://github.com/coco-research/Coco-Voice/commit/6c4c4fa49c48ac552b4aa60c6aadfb5f62a249d8))
+
+## [0.28.1](https://github.com/coco-research/Coco-Voice/compare/v0.28.0...v0.28.1) (2026-12-15)
+
+
+### Fixed
+
+* **meetings:** bound a stopping meeting's waits for transcription ([#477](https://github.com/coco-research/Coco-Voice/issues/477)) ([87a8724](https://github.com/coco-research/Coco-Voice/commit/87a87243b43ce35e9a11d620cedd7f58ca3d3bda))
+* **meetings:** make "Delete transcripts after" delete old transcripts ([#498](https://github.com/coco-research/Coco-Voice/issues/498)) ([d12e27f](https://github.com/coco-research/Coco-Voice/commit/d12e27fbea8f5684ef223e4ce129fa66d69cab0a))
+* **updater:** bind default recheck timers to globalThis to prevent Illegal invocation ([#519](https://github.com/coco-research/Coco-Voice/issues/519)) ([f9d0e04](https://github.com/coco-research/Coco-Voice/commit/f9d0e049fe4fff1e3a6e87de57bacc5d7ce9c56a))
+
 ## [0.28.0](https://github.com/coco-research/Coco-Voice/compare/v0.27.0...v0.28.0) (2026-12-14)
 
 

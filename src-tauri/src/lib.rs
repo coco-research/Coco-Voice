@@ -93,6 +93,7 @@ mod tray;
 mod tray_i18n;
 mod utils;
 pub mod v020_commands;
+mod window_state;
 #[cfg(test)]
 mod y7_privacy_guards;
 
@@ -112,6 +113,7 @@ use signal_hook::consts::{SIGUSR1, SIGUSR2};
 use signal_hook::iterator::Signals;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::image::Image;
 pub use transcription_coordinator::TranscriptionCoordinator;
 
@@ -332,6 +334,8 @@ fn initialize_core_logic(app_handle: &AppHandle) {
         // prior crash. Later `open_app` calls during a live meeting do not sweep.
         match managers::meetings::MeetingsStore::open_app(app_handle) {
             Ok(store) => {
+                // Check eligibility before crash recovery can mark a recording finished.
+                meeting_history_ops::run_transcript_retention(app_handle, &store);
                 if let Err(err) = store.recover_unfinished() {
                     log::warn!("meetings store recovery failed: {err}");
                 }
@@ -342,10 +346,9 @@ fn initialize_core_logic(app_handle: &AppHandle) {
                 if let Ok(data_dir) = portable::app_data_dir(app_handle) {
                     meeting_ask_index::sync_or_defer(&data_dir, true, "startup");
                 }
-                let mut s = settings::get_settings(app_handle);
+                let s = settings::get_settings(app_handle);
                 if let Ok(true) = store.seed_stock_templates_once(s.meeting_templates_seeded) {
-                    s.meeting_templates_seeded = true;
-                    settings::write_settings(app_handle, s);
+                    settings::update_settings(app_handle, |s| s.meeting_templates_seeded = true);
                 }
             }
             Err(err) => {
@@ -539,6 +542,128 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     utils::create_recording_overlay(app_handle);
     #[cfg(feature = "meetings")]
     meeting_offer_panel::create_meeting_offer_panel(app_handle);
+}
+
+const UPDATE_QUIT_LIMIT: Duration = Duration::from_secs(15);
+const INSTALL_ON_QUIT_EVENT: &str = "install-ready-update-on-quit";
+
+#[derive(Default)]
+struct UpdateQuitGate {
+    ready: bool,
+    phase: UpdateQuitPhase,
+}
+
+#[derive(Default)]
+enum UpdateQuitPhase {
+    #[default]
+    Idle,
+    Waiting {
+        deadline: Instant,
+        claimed: bool,
+    },
+    ExitAllowed,
+    Exiting,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum QuitRequest {
+    Pass,
+    Start(Instant),
+    Hold,
+}
+
+impl UpdateQuitGate {
+    fn request(&mut self, now: Instant, limit: Duration) -> QuitRequest {
+        match self.phase {
+            UpdateQuitPhase::Idle if self.ready => {
+                let deadline = now + limit;
+                self.phase = UpdateQuitPhase::Waiting {
+                    deadline,
+                    claimed: false,
+                };
+                QuitRequest::Start(deadline)
+            }
+            UpdateQuitPhase::Idle | UpdateQuitPhase::ExitAllowed => {
+                self.phase = UpdateQuitPhase::Exiting;
+                QuitRequest::Pass
+            }
+            UpdateQuitPhase::Waiting { .. } | UpdateQuitPhase::Exiting => QuitRequest::Hold,
+        }
+    }
+
+    fn claim(&mut self, now: Instant) -> bool {
+        if let UpdateQuitPhase::Waiting { deadline, claimed } = &mut self.phase {
+            if now < *deadline && !*claimed {
+                *claimed = true;
+                return true;
+            }
+        }
+        false
+    }
+
+    fn finish(&mut self, reply: bool) -> bool {
+        if matches!(self.phase, UpdateQuitPhase::Waiting { claimed, .. } if !reply || claimed) {
+            self.phase = UpdateQuitPhase::ExitAllowed;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn complete_update_quit(app: &AppHandle, reply: bool) {
+    let gate = app.state::<Mutex<UpdateQuitGate>>();
+    let mut gate = gate.lock().unwrap_or_else(|err| err.into_inner());
+    let timed_out = matches!(gate.phase, UpdateQuitPhase::Waiting { deadline, .. } if Instant::now() >= deadline);
+    if !gate.finish(reply) {
+        return;
+    }
+    drop(gate);
+    if timed_out {
+        log::warn!("update_install_on_quit_timed_out");
+    }
+    app.exit(0);
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+enum UpdateQuitMessage {
+    Ready,
+    Cleared,
+    Claim,
+    Finished,
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+fn report_update_quit(window: tauri::WebviewWindow, message: UpdateQuitMessage) -> bool {
+    if window.label() != "main" {
+        return false;
+    }
+    let app = window.app_handle();
+    let gate = app.state::<Mutex<UpdateQuitGate>>();
+    match message {
+        UpdateQuitMessage::Ready | UpdateQuitMessage::Cleared => {
+            let mut gate = gate.lock().unwrap_or_else(|err| err.into_inner());
+            // The Windows installer has its own run-after-install behavior.
+            gate.ready = matches!(message, UpdateQuitMessage::Ready)
+                && !cfg!(target_os = "windows")
+                && !portable::is_portable();
+            true
+        }
+        UpdateQuitMessage::Claim => {
+            if !settings::get_settings(app).update_checks_enabled || portable::is_portable() {
+                complete_update_quit(app, false);
+                return false;
+            }
+            let mut gate = gate.lock().unwrap_or_else(|err| err.into_inner());
+            gate.claim(Instant::now())
+        }
+        UpdateQuitMessage::Finished => {
+            complete_update_quit(app, true);
+            true
+        }
+    }
 }
 
 #[tauri::command]
@@ -1207,6 +1332,7 @@ pub fn run(cli_args: CliArgs) {
             shortcut::coco_keys::start_coco_keys_recording,
             shortcut::coco_keys::stop_coco_keys_recording,
             trigger_update_check,
+            report_update_quit,
             show_main_window_command,
             commands::cancel_operation,
             commands::is_portable,
@@ -1398,6 +1524,7 @@ pub fn run(cli_args: CliArgs) {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(Mutex::new(UpdateQuitGate::default()))
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_macos_permissions::init())
@@ -1503,22 +1630,34 @@ pub fn run(cli_args: CliArgs) {
             #[cfg(feature = "meetings")]
             meetings::install(app.handle());
 
+            let geom = window_state::resolve_initial_geometry(app.handle());
+            app.manage(window_state::MainWindowStateTracker::from_geometry(&geom));
+
             // Create main window programmatically so we can set data_directory
             // for portable mode (redirects WebView2 cache to portable Data dir)
             let mut win_builder =
                 tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("/".into()))
                     .title("Coco Voice")
-                    .inner_size(960.0, 640.0)
-                    .min_inner_size(680.0, 570.0)
+                    .inner_size(geom.width, geom.height)
+                    .min_inner_size(window_state::MIN_WIDTH, window_state::MIN_HEIGHT)
                     .resizable(true)
-                    .maximizable(false)
+                    .maximizable(true)
                     .visible(false);
+
+            if let Some((x, y)) = geom.position {
+                win_builder = win_builder.position(x, y);
+            }
 
             if let Some(data_dir) = portable::data_dir() {
                 win_builder = win_builder.data_directory(data_dir.join("webview"));
             }
 
-            win_builder.build()?;
+            let main_win = win_builder.build()?;
+            if geom.maximized {
+                if let Err(e) = main_win.maximize() {
+                    log::warn!("could not maximize the main window: {e}");
+                }
+            }
 
             let mut settings = get_settings(app.handle());
 
@@ -1591,34 +1730,37 @@ pub fn run(cli_args: CliArgs) {
 
             Ok(())
         })
-        .on_window_event(|window, event| match event {
-            tauri::WindowEvent::CloseRequested { api, .. } => {
-                api.prevent_close();
-                let _res = window.hide();
+        .on_window_event(|window, event| {
+            window_state::record_main_window_event(window.app_handle(), window, event);
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _res = window.hide();
 
-                #[cfg(target_os = "macos")]
-                {
-                    let settings = get_settings(window.app_handle());
-                    let tray_visible =
-                        settings.show_tray_icon && !window.app_handle().state::<CliArgs>().no_tray;
-                    if tray_visible {
-                        // Tray is available: hide the dock icon, app lives in the tray
-                        let res = window
-                            .app_handle()
-                            .set_activation_policy(tauri::ActivationPolicy::Accessory);
-                        if let Err(e) = res {
-                            log::error!("Failed to set activation policy: {}", e);
+                    #[cfg(target_os = "macos")]
+                    {
+                        let settings = get_settings(window.app_handle());
+                        let tray_visible = settings.show_tray_icon
+                            && !window.app_handle().state::<CliArgs>().no_tray;
+                        if tray_visible {
+                            // Tray is available: hide the dock icon, app lives in the tray
+                            let res = window
+                                .app_handle()
+                                .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                            if let Err(e) = res {
+                                log::error!("Failed to set activation policy: {}", e);
+                            }
                         }
+                        // No tray: keep the dock icon visible so the user can reopen
                     }
-                    // No tray: keep the dock icon visible so the user can reopen
                 }
+                tauri::WindowEvent::ThemeChanged(theme) => {
+                    log::info!("Theme changed to: {:?}", theme);
+                    // Re-apply the current tray state with the new theme's icon set
+                    utils::refresh_tray_icon(window.app_handle());
+                }
+                _ => {}
             }
-            tauri::WindowEvent::ThemeChanged(theme) => {
-                log::info!("Theme changed to: {:?}", theme);
-                // Re-apply the current tray state with the new theme's icon set
-                utils::refresh_tray_icon(window.app_handle());
-            }
-            _ => {}
         })
         .invoke_handler(invoke_handler)
         .build(tauri::generate_context!())
@@ -1628,8 +1770,37 @@ pub fn run(cli_args: CliArgs) {
             tauri::RunEvent::Reopen { .. } => {
                 show_main_window(app);
             }
+            // Tray Quit requests code 0. Native quits, including system
+            // shutdown when delivered here, may have no code. Other exits
+            // (including the explicit manual update restart) keep their path.
+            tauri::RunEvent::ExitRequested { code, api, .. } if matches!(code, None | Some(0)) => {
+                let gate = app.state::<Mutex<UpdateQuitGate>>();
+                let request = gate
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .request(Instant::now(), UPDATE_QUIT_LIMIT);
+                match request {
+                    QuitRequest::Pass => {}
+                    QuitRequest::Hold => api.prevent_exit(),
+                    QuitRequest::Start(deadline) => {
+                        api.prevent_exit();
+                        let quit_app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            tokio::time::sleep_until(tokio::time::Instant::from_std(deadline))
+                                .await;
+                            complete_update_quit(&quit_app, false);
+                        });
+                        if app.get_webview_window("main").is_none()
+                            || app.emit_to("main", INSTALL_ON_QUIT_EVENT, ()).is_err()
+                        {
+                            complete_update_quit(app, false);
+                        }
+                    }
+                }
+            }
             // Teardown transcribe.cpp before exit
             tauri::RunEvent::Exit => {
+                window_state::flush_window_state(app);
                 #[cfg(feature = "meetings")]
                 meetings::stop_offer_poll();
                 if let Some(tm) = app.try_state::<Arc<TranscriptionManager>>() {
@@ -1638,6 +1809,58 @@ pub fn run(cli_args: CliArgs) {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod update_quit_tests {
+    use super::{QuitRequest, UpdateQuitGate, UPDATE_QUIT_LIMIT};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn quit_without_ready_update_passes_once_without_waiting() {
+        let now = Instant::now();
+        let mut gate = UpdateQuitGate::default();
+        assert_eq!(gate.request(now, UPDATE_QUIT_LIMIT), QuitRequest::Pass);
+        assert_eq!(gate.request(now, UPDATE_QUIT_LIMIT), QuitRequest::Hold);
+        assert!(!gate.claim(now));
+        assert!(!gate.finish(true));
+    }
+
+    #[test]
+    fn quit_reply_and_timeout_allow_one_exit_in_either_order() {
+        assert_eq!(UPDATE_QUIT_LIMIT, Duration::from_secs(15));
+        for reply_first in [true, false] {
+            let now = Instant::now();
+            let limit = Duration::from_millis(10);
+            let mut gate = UpdateQuitGate {
+                ready: true,
+                ..Default::default()
+            };
+            assert_eq!(gate.request(now, limit), QuitRequest::Start(now + limit));
+            assert_eq!(gate.request(now, limit), QuitRequest::Hold);
+            assert!(!gate.finish(true)); // An unsolicited answer cannot end the wait.
+            assert!(gate.claim(now));
+            assert!(!gate.claim(now));
+            assert!(gate.finish(reply_first));
+            assert!(!gate.finish(!reply_first));
+            assert_eq!(gate.request(now + limit, limit), QuitRequest::Pass);
+            assert_eq!(gate.request(now + limit, limit), QuitRequest::Hold);
+        }
+    }
+
+    #[test]
+    fn quit_ignores_an_install_request_after_the_deadline() {
+        let now = Instant::now();
+        let limit = Duration::from_millis(10);
+        let mut gate = UpdateQuitGate {
+            ready: true,
+            ..Default::default()
+        };
+        assert_eq!(gate.request(now, limit), QuitRequest::Start(now + limit));
+        assert!(!gate.claim(now + limit));
+        assert!(gate.finish(false));
+        assert_eq!(gate.request(now + limit, limit), QuitRequest::Pass);
+    }
 }
 
 #[cfg(test)]

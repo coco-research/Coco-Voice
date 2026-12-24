@@ -14,6 +14,8 @@ export interface DeleteAllMeetingsOutcome {
 export interface MeetingsRetentionProps {
   deleteAudioAfterNotes: boolean;
   transcriptDeleteAfterDays: number | null;
+  timerBusy?: boolean;
+  timerFailed?: boolean;
   deleteAllStep: 0 | 1 | 2;
   onToggleDeleteAudio: (next: boolean) => void;
   onChangeTranscriptTimer: (days: number | null) => void;
@@ -31,6 +33,8 @@ export interface MeetingsRetentionProps {
 export const MeetingsRetentionSection: React.FC<MeetingsRetentionProps> = ({
   deleteAudioAfterNotes,
   transcriptDeleteAfterDays,
+  timerBusy = false,
+  timerFailed = false,
   deleteAllStep,
   onToggleDeleteAudio,
   onChangeTranscriptTimer,
@@ -45,6 +49,8 @@ export const MeetingsRetentionSection: React.FC<MeetingsRetentionProps> = ({
   deleteAllDoneMessage = null,
 }) => {
   const { t } = useTranslation();
+  const timerOptions = new Set([7, 30, 90, 365]);
+  if (transcriptDeleteAfterDays) timerOptions.add(transcriptDeleteAfterDays);
 
   return (
     <section
@@ -229,6 +235,7 @@ export const MeetingsRetentionSection: React.FC<MeetingsRetentionProps> = ({
           </div>
           <select
             aria-label={t("meetings.retention.deleteTimerLabel")}
+            disabled={timerBusy}
             value={
               transcriptDeleteAfterDays === null
                 ? "off"
@@ -243,13 +250,18 @@ export const MeetingsRetentionSection: React.FC<MeetingsRetentionProps> = ({
             <option value="off">
               {t("meetings.retention.deleteTimerOff")}
             </option>
-            {[30, 90, 365].map((days) => (
+            {Array.from(timerOptions).map((days) => (
               <option key={days} value={String(days)}>
                 {`${days}d`}
               </option>
             ))}
           </select>
         </div>
+        {timerFailed && (
+          <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+            {t("meetings.retention.actionFailed")}
+          </p>
+        )}
       </div>
     </section>
   );
@@ -286,6 +298,8 @@ export const MeetingsRetention: React.FC<{
   const { t } = useTranslation();
   const [deleteAudioAfterNotes, setDeleteAudioAfterNotes] = useState(true);
   const [transcriptDays, setTranscriptDays] = useState<number | null>(null);
+  const [timerBusy, setTimerBusy] = useState(true);
+  const [timerFailed, setTimerFailed] = useState(false);
   const [deleteAllStep, setDeleteAllStep] = useState<0 | 1 | 2>(0);
   const [confirmationToken, setConfirmationToken] = useState<string | null>(
     null,
@@ -304,8 +318,14 @@ export const MeetingsRetention: React.FC<{
         if (!mounted || !res) return;
         const nextAudio = res.delete_audio_after_notes ?? true;
         setDeleteAudioAfterNotes(nextAudio);
+        setTranscriptDays(res.transcript_delete_after_days ?? null);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (mounted) setTimerFailed(true);
+      })
+      .finally(() => {
+        if (mounted) setTimerBusy(false);
+      });
     return () => {
       mounted = false;
     };
@@ -325,15 +345,27 @@ export const MeetingsRetention: React.FC<{
   };
 
   const handleChangeTranscriptTimer = async (days: number | null) => {
-    setTranscriptDays(days);
-    onRetentionChange?.({
-      delete_audio_after_notes: deleteAudioAfterNotes,
-      transcript_delete_after_days: days,
-    });
+    setTimerBusy(true);
+    setTimerFailed(false);
     try {
-      await meetingsCommands.changeTranscriptDeleteDaysSetting(days);
+      const result =
+        await meetingsCommands.changeTranscriptDeleteDaysSetting(days);
+      if (
+        result.status !== "ok" ||
+        result.data.transcript_delete_after_days !== days
+      ) {
+        setTimerFailed(true);
+        return;
+      }
+      setTranscriptDays(days);
+      onRetentionChange?.({
+        delete_audio_after_notes: result.data.delete_audio_after_notes,
+        transcript_delete_after_days: days,
+      });
     } catch {
-      // Optional command when meetings feature is disabled.
+      setTimerFailed(true);
+    } finally {
+      setTimerBusy(false);
     }
   };
 
@@ -424,6 +456,8 @@ export const MeetingsRetention: React.FC<{
     <MeetingsRetentionSection
       deleteAudioAfterNotes={deleteAudioAfterNotes}
       transcriptDeleteAfterDays={transcriptDays}
+      timerBusy={timerBusy}
+      timerFailed={timerFailed}
       deleteAllStep={deleteAllStep}
       onToggleDeleteAudio={(next) => void handleToggleDeleteAudio(next)}
       onChangeTranscriptTimer={(days) => void handleChangeTranscriptTimer(days)}
