@@ -8,11 +8,13 @@ import { ProgressBar } from "../shared";
 import { useSettings } from "../../hooks/useSettings";
 import { commands } from "../../bindings";
 import {
+  canInstallOnQuit,
   closeUpdateHandleOnce,
   isInstallableUpdate,
   useUpdateStore,
   type PendingUpdateHandle,
 } from "../../stores/updateStore";
+import { shouldRecheckNow, startUpdateRechecks } from "./updateRecheck";
 
 export function shouldRunUpdateCheck(
   updateChecksEnabled: boolean,
@@ -90,9 +92,11 @@ export async function runGuardedUpdateCheck(deps: {
     return { status: "uninstallable" };
   }
 
+  let downloadedForQuit = false;
   if (typeof update.download === "function") {
     try {
       await update.download();
+      downloadedForQuit = true;
     } catch (downloadErr) {
       console.error("Failed to pre-download update:", downloadErr);
       await closeUpdateHandleOnce(update);
@@ -111,11 +115,29 @@ export async function runGuardedUpdateCheck(deps: {
   }
 
   const version = update.version?.trim() ?? "";
-  if (version && useUpdateStore.getState().setReady(version, update, epoch)) {
+  if (
+    version &&
+    useUpdateStore
+      .getState()
+      .setReady(version, update, epoch, downloadedForQuit)
+  ) {
     return { status: "ready", version };
   }
   await closeUpdateHandleOnce(update);
   return { status: "aborted" };
+}
+
+// Serialize readiness reports so a late clear cannot overwrite a newer ready
+// report. This also orders unsubscribe cleanup with a subsequent mount.
+let quitReadinessReport = Promise.resolve();
+function reportQuitReadiness(ready: boolean) {
+  quitReadinessReport = quitReadinessReport
+    .then(async () => {
+      await commands.reportUpdateQuit(ready ? "ready" : "cleared");
+    })
+    .catch(() => {
+      console.error("update_quit_readiness_failed");
+    });
 }
 
 interface UpdateCheckerProps {
@@ -139,8 +161,52 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
 
   const upToDateTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
   const isManualCheckRef = useRef(false);
+  const busyRef = useRef(false);
   const downloadedBytesRef = useRef(0);
   const contentLengthRef = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    let stopReporting: (() => void) | undefined;
+    const registration = listen("install-ready-update-on-quit", () => {
+      if (!active) return;
+      void (async () => {
+        if (!(await commands.reportUpdateQuit("claim"))) return;
+        await useUpdateStore.getState().installOnQuit(async () => {
+          await commands.reportUpdateQuit("finished");
+        });
+      })().catch(() => {
+        console.error("update_quit_reply_failed");
+      });
+    });
+
+    void registration
+      .then(() => {
+        if (!active) return;
+        let lastReady: boolean | undefined;
+        const publish = () => {
+          const ready = canInstallOnQuit(useUpdateStore.getState());
+          if (ready !== lastReady) {
+            lastReady = ready;
+            reportQuitReadiness(ready);
+          }
+        };
+        stopReporting = useUpdateStore.subscribe(publish);
+        publish();
+      })
+      .catch(() => {
+        console.error("update_quit_listener_failed");
+      });
+
+    return () => {
+      active = false;
+      if (stopReporting) {
+        stopReporting();
+        reportQuitReadiness(false);
+      }
+      void registration.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, []);
 
   useEffect(() => {
     // Wait for settings to load before doing anything
@@ -159,6 +225,10 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
     }
 
     void checkForUpdates();
+    const stopRechecks = startUpdateRechecks(
+      () => void checkForUpdates(),
+      () => shouldRecheckNow(useUpdateStore.getState(), busyRef.current),
+    );
 
     // Listen for update check events
     const updateUnlisten = listen("check-for-updates", () => {
@@ -166,6 +236,7 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
     });
 
     return () => {
+      stopRechecks();
       if (upToDateTimeoutRef.current) {
         clearTimeout(upToDateTimeoutRef.current);
       }
@@ -174,9 +245,11 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
   }, [settingsLoaded, updateChecksEnabled]);
 
   // Update checking functions
-  const checkForUpdates = async () => {
-    if (!shouldRunUpdateCheck(updateChecksEnabled, isChecking)) return;
+  const checkForUpdates = async (manual = false) => {
+    if (!shouldRunUpdateCheck(updateChecksEnabled, busyRef.current)) return;
 
+    busyRef.current = true;
+    isManualCheckRef.current = manual;
     try {
       setIsChecking(true);
       const outcome = await runGuardedUpdateCheck({
@@ -217,32 +290,37 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
     } catch (error) {
       console.error("Failed to check for updates:", error);
     } finally {
+      busyRef.current = false;
       setIsChecking(false);
       isManualCheckRef.current = false;
     }
   };
 
   const handleManualUpdateCheck = () => {
-    if (!updateChecksEnabled) return;
-    isManualCheckRef.current = true;
-    void checkForUpdates();
+    void checkForUpdates(true);
   };
 
   const installUpdate = async () => {
-    if (!updateChecksEnabled || useUpdateStore.getState().isInstalling) return;
-
-    const portable = await resolvePortableConservatively(() =>
-      commands.isPortable(),
-    );
-    if (portable) {
-      setShowPortableUpdateDialog(true);
+    if (
+      !updateChecksEnabled ||
+      busyRef.current ||
+      useUpdateStore.getState().isInstalling
+    )
       return;
-    }
 
-    const epoch = useUpdateStore.getState().beginCheckEpoch();
-    if (epoch === null) return;
-
+    busyRef.current = true;
     try {
+      const portable = await resolvePortableConservatively(() =>
+        commands.isPortable(),
+      );
+      if (portable) {
+        setShowPortableUpdateDialog(true);
+        return;
+      }
+
+      const epoch = useUpdateStore.getState().beginCheckEpoch();
+      if (epoch === null) return;
+
       setDownloadProgress(0);
       downloadedBytesRef.current = 0;
       contentLengthRef.current = 0;
@@ -291,6 +369,7 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
     } catch (error) {
       console.error("Failed to install update:", error);
     } finally {
+      busyRef.current = false;
       setDownloadProgress(0);
       downloadedBytesRef.current = 0;
       contentLengthRef.current = 0;

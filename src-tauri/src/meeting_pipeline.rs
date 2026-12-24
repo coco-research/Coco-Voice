@@ -171,6 +171,8 @@ pub struct PipelineNoteLine {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct PipelineNotesSnapshot {
     pub meeting_id: i64,
+    #[serde(default)]
+    pub notes_without_transcript: bool,
     pub state: String,
     pub progress_label: Option<String>,
     pub progress_step: Option<u32>,
@@ -537,7 +539,7 @@ pub fn rename_meeting_title(
     Ok(stored)
 }
 
-/// Build the snapshot returned by `meeting_notes_snapshot` (strictly grounded citations,
+/// Build the snapshot returned by `meeting_notes_snapshot` (grounded timestamps,
 /// singular kinds, 60% notepad overlap badge, and live job progress/failure state).
 pub fn build_meeting_notes_snapshot(
     store: &MeetingsStore,
@@ -552,6 +554,15 @@ pub fn build_meeting_notes_snapshot(
     let notepad_text = notepad_points.join("\n");
 
     let seg_start_by_id: HashMap<i64, i64> = segments.iter().map(|s| (s.id, s.start_ms)).collect();
+    // Retention leaves the stored citation IDs intact. A finished meeting with
+    // no transcript can still show its saved text, but has no jump targets.
+    let notes_without_transcript = segments.is_empty()
+        && meeting.ended_at.is_some()
+        && matches!(
+            meeting.status.as_str(),
+            "notes_ready" | "transcript_ready" | "notes_failed" | "ended" | "stopped"
+        )
+        && notes.iter().any(|note| !note.citations.is_empty());
     let job = pipeline.and_then(|p| p.snapshot_job(meeting_id));
 
     let mut dropped_uncited = 0usize;
@@ -564,16 +575,16 @@ pub fn build_meeting_notes_snapshot(
             .citations
             .iter()
             .find_map(|cid| seg_start_by_id.get(cid).copied());
-        let Some(start_ms) = first_valid_start else {
+        if first_valid_start.is_none() && (!notes_without_transcript || note.citations.is_empty()) {
             dropped_uncited += 1;
             continue;
-        };
+        }
         let from_notepad = matches_notepad_point(&note.text, &notepad_points);
         lines.push(PipelineNoteLine {
             kind: normalize_note_kind(&note.kind).to_string(),
             text: note.text,
             owner: note.owner,
-            start_ms: Some(start_ms),
+            start_ms: first_valid_start,
             from_notepad,
         });
     }
@@ -590,6 +601,9 @@ pub fn build_meeting_notes_snapshot(
     let is_running = job.as_ref().map(|j| j.running).unwrap_or(false);
     let state = if is_running {
         "running".to_string()
+    } else if notes_without_transcript && !lines.is_empty() {
+        // A failed retry can leave the earlier notes intact.
+        "ready".to_string()
     } else if meeting.status == "notes_failed"
         || job
             .as_ref()
@@ -663,6 +677,7 @@ pub fn build_meeting_notes_snapshot(
 
     Ok(PipelineNotesSnapshot {
         meeting_id,
+        notes_without_transcript,
         state,
         progress_label,
         progress_step,

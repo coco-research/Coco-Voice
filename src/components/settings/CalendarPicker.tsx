@@ -52,7 +52,7 @@ export const CalendarPickerView: React.FC<CalendarPickerViewProps> = ({
           <p className="text-xs text-mid-gray">
             {t(
               "meetings.calendar.empty",
-              "No test calendars available yet on this Mac.",
+              "No calendars available yet on this Mac.",
             )}
           </p>
         ) : (
