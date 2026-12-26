@@ -42,12 +42,7 @@ bun run format:backend    # cargo fmt only
 
 **Model Setup (Required for Development):**
 
-```bash
-mkdir -p src-tauri/resources/models
-curl -o src-tauri/resources/models/silero_vad_v4.onnx https://blob.handy.computer/silero_vad_v4.onnx
-```
-
-For detailed platform-specific build setup, see [BUILD.md](BUILD.md).
+See the model setup step in [BUILD.md](BUILD.md#3-download-required-models) (and platform-specific build setup in [BUILD.md](BUILD.md)).
 
 ## Architecture Overview
 
