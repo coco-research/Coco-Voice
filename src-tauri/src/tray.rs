@@ -111,12 +111,27 @@ pub fn get_icon_path(theme: AppTheme, state: TrayIconState) -> &'static str {
     }
 }
 
-pub fn change_tray_icon(app: &AppHandle, icon: TrayIconState) {
-    let tray = app.state::<TrayIcon>();
-    let theme = get_current_theme(app);
+pub(crate) fn has_tray(app: &AppHandle) -> bool {
+    app.try_state::<TrayIcon>().is_some()
+}
 
-    // Store current state
-    app.state::<CurrentTrayIconState>().set(icon);
+pub(crate) fn is_tray_available(
+    show_tray_icon: bool,
+    no_tray: bool,
+    tray_initialized: bool,
+) -> bool {
+    show_tray_icon && !no_tray && tray_initialized
+}
+
+pub fn change_tray_icon(app: &AppHandle, icon: TrayIconState) {
+    // Store current state even when running without a system tray
+    if let Some(state) = app.try_state::<CurrentTrayIconState>() {
+        state.set(icon);
+    }
+    let Some(tray) = app.try_state::<TrayIcon>() else {
+        return;
+    };
+    let theme = get_current_theme(app);
 
     let icon_path = get_icon_path(theme, icon);
 
@@ -146,11 +161,15 @@ pub fn change_tray_icon(app: &AppHandle, icon: TrayIconState) {
 /// Re-applies the last known tray state — for when only the *theme* changed
 /// and the state itself (idle/recording/transcribing) should be preserved.
 pub fn refresh_tray_icon(app: &AppHandle) {
-    let icon = app.state::<CurrentTrayIconState>().get();
-    change_tray_icon(app, icon);
+    let Some(state) = app.try_state::<CurrentTrayIconState>() else {
+        return;
+    };
+    change_tray_icon(app, state.get());
 }
 
-fn load_tray_icon(resolved_icon_path: tauri::Result<PathBuf>) -> tauri::Result<Image<'static>> {
+pub(crate) fn load_tray_icon(
+    resolved_icon_path: tauri::Result<PathBuf>,
+) -> tauri::Result<Image<'static>> {
     let resolved_icon_path = resolved_icon_path?;
     Image::from_path(&resolved_icon_path).map(Image::to_owned)
 }
@@ -258,6 +277,9 @@ pub fn tray_items(mode: TrayMenuMode, include_meetings: bool) -> Vec<TrayItem> {
 }
 
 pub fn update_tray_menu(app: &AppHandle, locale: Option<&str>) {
+    let Some(tray) = app.try_state::<TrayIcon>() else {
+        return;
+    };
     let state = app.state::<CurrentTrayIconState>().get();
     let settings = settings::get_settings(app);
 
@@ -417,7 +439,6 @@ pub fn update_tray_menu(app: &AppHandle, locale: Option<&str>) {
         }
     }
 
-    let tray = app.state::<TrayIcon>();
     let _ = tray.set_menu(Some(menu));
     let _ = tray.set_icon_as_template(true);
     let _ = tray.set_tooltip(Some(version_label));
@@ -431,7 +452,9 @@ fn last_transcript_text(entry: &HistoryEntry) -> &str {
 }
 
 pub fn set_tray_visibility(app: &AppHandle, visible: bool) {
-    let tray = app.state::<TrayIcon>();
+    let Some(tray) = app.try_state::<TrayIcon>() else {
+        return;
+    };
     if let Err(e) = tray.set_visible(visible) {
         error!("Failed to set tray visibility: {}", e);
     } else {
@@ -1005,5 +1028,109 @@ mod tests {
             TrayMenuMode::RecordingMeeting,
             true
         ));
+    }
+
+    fn non_test_source(src: &str) -> String {
+        let mut out = String::with_capacity(src.len());
+        let lines: Vec<&str> = src.lines().collect();
+        let mut i = 0;
+        while i < lines.len() {
+            if lines[i].trim() == "#[cfg(test)]"
+                && lines
+                    .get(i + 1)
+                    .is_some_and(|l| l.trim_start().starts_with("mod ") && l.contains('{'))
+            {
+                let mut depth = 0i32;
+                i += 1;
+                while i < lines.len() {
+                    depth +=
+                        lines[i].matches('{').count() as i32 - lines[i].matches('}').count() as i32;
+                    i += 1;
+                    if depth <= 0 {
+                        break;
+                    }
+                }
+                continue;
+            }
+            out.push_str(lines[i]);
+            out.push('\n');
+            i += 1;
+        }
+        out
+    }
+
+    fn has_unwrap_after_call(src: &str, needle: &str) -> bool {
+        let (mut off, open) = (0, needle.find('(').expect("needle needs '('"));
+        while let Some(pos) = src[off..].find(needle) {
+            let start = off + pos + open;
+            let (mut depth, mut end) = (0i32, None);
+            for (idx, ch) in src[start..].char_indices() {
+                depth += i32::from(ch == '(') - i32::from(ch == ')');
+                if depth == 0 {
+                    end = Some(start + idx + 1);
+                    break;
+                }
+            }
+            let Some(after) = end else { break };
+            let rest = src[after..].trim_start();
+            if rest.starts_with(".unwrap(") || rest.starts_with(".expect(") {
+                return true;
+            }
+            off = after;
+        }
+        false
+    }
+
+    #[test]
+    fn load_tray_icon_returns_err_for_missing_path() {
+        let dir = tempfile::tempdir().expect("failed to create tempdir");
+        assert!(load_tray_icon(Ok(dir.path().join("missing-coco-voice.png"))).is_err());
+    }
+
+    #[test]
+    fn load_tray_icon_propagates_resolve_err() {
+        assert!(load_tray_icon(Err(tauri::Error::UnknownPath)).is_err());
+    }
+
+    #[test]
+    fn is_tray_available_false_when_tray_not_initialized() {
+        use super::is_tray_available;
+        assert!(!is_tray_available(true, false, false));
+        assert!(!is_tray_available(true, true, true));
+        assert!(!is_tray_available(false, false, true));
+        assert!(is_tray_available(true, false, true));
+    }
+
+    #[test]
+    fn tray_failsoft_source_guard() {
+        let tray_prod = non_test_source(include_str!("tray.rs"));
+        let lib_prod = non_test_source(include_str!("lib.rs"));
+        let tray_idx = lib_prod
+            .find("TrayIconBuilder::new(")
+            .expect("TrayIconBuilder::new( missing in lib.rs");
+        assert!(tray_prod.contains("pub fn change_tray_icon"));
+        for (name, src) in [("tray.rs", &tray_prod), ("lib.rs", &lib_prod)] {
+            assert!(
+                !src.contains(".state::<TrayIcon>()")
+                    && !src.contains(".state::<tauri::tray::TrayIcon>()"),
+                "{name} must not call .state::<TrayIcon>() directly"
+            );
+            assert!(
+                !has_unwrap_after_call(src, "Image::from_path("),
+                "{name} must not unwrap Image::from_path(...)"
+            );
+        }
+        assert!(
+            !has_unwrap_after_call(&lib_prod, "resolve(initial_icon_path"),
+            "lib.rs must not unwrap resolve(initial_icon_path, ...)"
+        );
+        assert!(
+            !has_unwrap_after_call(&lib_prod[tray_idx..], ".build(app_handle)"),
+            "lib.rs must not unwrap TrayIconBuilder::build(app_handle)"
+        );
+        assert!(
+            !lib_prod[..tray_idx].contains("ActivationPolicy::Accessory"),
+            "macOS Accessory policy must not run before tray init"
+        );
     }
 }
