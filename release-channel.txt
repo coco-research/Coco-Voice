@@ -1,0 +1,4 @@
+# Release channel read by scripts/release-finalize.sh.
+# Keep set to "pre-release" while the 0.28 line stays a pre-release.
+# Clear or remove this file to return to normal Latest releases.
+pre-release

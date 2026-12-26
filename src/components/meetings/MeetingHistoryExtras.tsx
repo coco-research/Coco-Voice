@@ -226,12 +226,14 @@ export const AddAudioControl: React.FC<{
 export const MeetingTrashPanel: React.FC<{
   items: TrashedMeetingItem[];
   transcriptDeleteDays?: number | null;
+  timerBusy?: boolean;
   onRestore: (id: number) => void;
   onDeleteNow?: (id: number) => void;
   onChangeTranscriptDeleteDays?: (days: number | null) => void;
 }> = ({
   items,
   transcriptDeleteDays = null,
+  timerBusy = false,
   onRestore,
   onDeleteNow,
   onChangeTranscriptDeleteDays,
@@ -377,29 +379,22 @@ export const MeetingTrashPanel: React.FC<{
                   "Delete transcripts after",
                 )}
                 value={String(transcriptDeleteDays)}
+                disabled={timerBusy}
                 onChange={(e) =>
                   onChangeTranscriptDeleteDays(Number(e.target.value))
                 }
                 className="rounded-full border border-mid-gray/35 bg-background px-2.5 py-1 text-[12px] font-medium text-text cursor-pointer"
               >
-                <option value="7">
-                  {t("meetings.storage.daysCount", {
-                    defaultValue: "{{count}} days",
-                    count: 7,
-                  })}
-                </option>
-                <option value="30">
-                  {t("meetings.storage.daysCount", {
-                    defaultValue: "{{count}} days",
-                    count: 30,
-                  })}
-                </option>
-                <option value="90">
-                  {t("meetings.storage.daysCount", {
-                    defaultValue: "{{count}} days",
-                    count: 90,
-                  })}
-                </option>
+                {Array.from(
+                  new Set([7, 30, 90, 365, transcriptDeleteDays]),
+                ).map((days) => (
+                  <option key={days} value={days}>
+                    {t("meetings.storage.daysCount", {
+                      defaultValue: "{{count}} days",
+                      count: days,
+                    })}
+                  </option>
+                ))}
               </select>
             ) : null}
             <label
@@ -410,7 +405,7 @@ export const MeetingTrashPanel: React.FC<{
                 role="switch"
                 className="sr-only peer"
                 checked={transcriptDeleteDays !== null}
-                disabled={!onChangeTranscriptDeleteDays}
+                disabled={timerBusy || !onChangeTranscriptDeleteDays}
                 aria-label={t(
                   "meetings.retention.deleteTimerLabel",
                   "Delete transcripts after",
@@ -618,6 +613,7 @@ export const MeetingHistoryHub: React.FC<{
   const [transcriptDeleteDays, setTranscriptDeleteDays] = useState<
     number | null
   >(null);
+  const [timerBusy, setTimerBusy] = useState(true);
   const [importPaths, setImportPaths] = useState<string[]>([]);
   const [importCount, setImportCount] = useState<number>(0);
   const [importDisplayFolder, setImportDisplayFolder] = useState<string | null>(
@@ -650,11 +646,17 @@ export const MeetingHistoryHub: React.FC<{
         );
       }
     });
-    void meetingCommands.meetingRetentionState().then((st) => {
-      if (!cancelled) {
+    setTimerBusy(true);
+    void meetingCommands
+      .meetingRetentionState()
+      .then((st) => {
+        if (cancelled) return;
         setTranscriptDeleteDays(st.transcript_delete_after_days ?? null);
-      }
-    });
+        setTimerBusy(false);
+      })
+      .catch(() => {
+        if (!cancelled) setTrashErrorKey("meetings.retention.actionFailed");
+      });
     void meetingCommands.listMeetingFolders().then((res) => {
       if (!cancelled && res.status === "ok") {
         setFolderNames([DEFAULT_IMPORT_FOLDER, ...res.data.map((f) => f.name)]);
@@ -740,6 +742,7 @@ export const MeetingHistoryHub: React.FC<{
         <MeetingTrashPanel
           items={trashed}
           transcriptDeleteDays={transcriptDeleteDays}
+          timerBusy={timerBusy}
           onRestore={(id) => {
             void restoreTrashedMeetingAction(
               id,
@@ -758,12 +761,13 @@ export const MeetingHistoryHub: React.FC<{
             );
           }}
           onChangeTranscriptDeleteDays={(days) => {
+            setTimerBusy(true);
             void changeTranscriptKeepDaysAction(
               days,
               transcriptDeleteDays,
               setTranscriptDeleteDays,
               setTrashErrorKey,
-            );
+            ).finally(() => setTimerBusy(false));
           }}
         />
       ) : null}

@@ -6,6 +6,9 @@
 # Dispatch reads release notes from main on purpose (CTO decision, so notes
 # fixed after tagging ship). Only a draft can be edited, so a published
 # release is never rewritten. isDraft is read again immediately before edit.
+# On the push path, an already-published release skips cleanly without failing
+# main. If release-channel.txt says "pre-release", both push and dispatch
+# publish with --draft=false --prerelease --latest=false.
 set -euo pipefail
 
 # One scratch dir (downloads + notes). main sets WORK; EXIT removes it.
@@ -20,6 +23,7 @@ trap cleanup EXIT
 
 MARKER='<!-- coco-voice-release-notes -->'
 PARAGRAPH='These builds are not signed or notarized. Verify downloads with SHA256SUMS. On macOS, right-click the app and choose Open the first time.'
+RELEASE_CHANNEL_FILE=${RELEASE_CHANNEL_FILE:-release-channel.txt}
 
 usage() {
   printf '%s\n' 'usage: release-finalize.sh --tag vX.Y.Z [--verify-release-commit] [--dry-run] [--self-test]'
@@ -127,7 +131,7 @@ assemble_body() {
   local version=$1
   local existing=$2
   local notes="src/content/release-notes/${version}.md"
-  local text
+  local text=""
   if [[ -s "$notes" ]]; then
     text=$(cat "$notes"; printf x)
     text=${text%x}
@@ -138,7 +142,10 @@ assemble_body() {
       printf '%s\n\n' "$text"
     fi
   fi
-  printf '%s\n\n' "$PARAGRAPH"
+  case "$text" in
+    *"$PARAGRAPH"*) ;;
+    *) printf '%s\n\n' "$PARAGRAPH" ;;
+  esac
   if [[ -n "$existing" ]]; then
     printf '%s\n' "$existing" | dedupe_changelog
   fi
@@ -285,6 +292,62 @@ refuse_published() {
   fi
 }
 
+# Return 0 when the release is a draft. When already published: push path
+# (verify=0) logs a note and returns 2 to skip cleanly; verify=1 exits 1.
+# Malformed JSON or non-boolean isDraft returns 1 (fail closed).
+check_draft_or_skip() {
+  local tag=$1
+  local rel=$2
+  local verify=$3
+  local draft
+  if ! draft=$(printf '%s' "$rel" | jq -r 'if (.isDraft | type) == "boolean" then (.isDraft | tostring) else error("missing isDraft") end'); then
+    printf 'release %s: invalid isDraft in gh output\n' "$tag" >&2
+    return 1
+  fi
+  if [[ "$draft" == "true" ]]; then
+    return 0
+  fi
+  if [[ "$verify" -eq 0 ]]; then
+    printf 'release %s is already published; skipping edit\n' "$tag" >&2
+    return 2
+  fi
+  refuse_published "$tag" "$rel"
+}
+
+# Read the optional checked-in release channel file (default: release-channel.txt).
+# Missing, empty, or comments-only -> empty string (default stable path).
+# "pre-release" -> "pre-release". Any other non-empty content fails closed.
+read_release_channel() {
+  local file=${1:-$RELEASE_CHANNEL_FILE}
+  local raw="" line trimmed
+  if [[ ! -f "$file" ]]; then
+    return 0
+  fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line=${line%$'\r'}
+    line=${line%%#*}
+    trimmed=$(printf '%s' "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    if [[ -z "$trimmed" ]]; then
+      continue
+    fi
+    if [[ -n "$raw" ]]; then
+      printf 'invalid release channel in %s: multiple values\n' "$file" >&2
+      return 1
+    fi
+    raw=$trimmed
+  done <"$file"
+  case "$raw" in
+    '' | pre-release)
+      printf '%s\n' "$raw"
+      return 0
+      ;;
+    *)
+      printf 'invalid release channel in %s: %s (expected pre-release or empty)\n' "$file" "$raw" >&2
+      return 1
+      ;;
+  esac
+}
+
 # First vX.Y.Z in a newest-first list. Caller sorts; this does not.
 pick_latest_tag() {
   local line
@@ -321,6 +384,29 @@ resolve_latest_flag() {
   fi
   highest=$(git tag -l 'v*' --sort=-v:refname | pick_latest_tag || true)
   latest_arg "$tag" "$highest"
+}
+
+# Emit newline-separated gh release edit publish flags (starting with --draft=false).
+# Channel "pre-release" forces --prerelease --latest=false on both push and dispatch.
+resolve_publish_flags() {
+  local tag=$1
+  local verify=$2
+  local channel=${3:-}
+  local latest_flag
+  if [[ "$channel" == "pre-release" ]]; then
+    printf '%s\n' '--draft=false' '--prerelease' '--latest=false'
+    return 0
+  fi
+  if [[ -n "$channel" ]]; then
+    printf 'invalid release channel: %s\n' "$channel" >&2
+    return 1
+  fi
+  latest_flag=$(resolve_latest_flag "$tag" "$verify") || return 1
+  if [[ "$latest_flag" != "--latest" && "$latest_flag" != "--latest=false" ]]; then
+    printf 'resolve_publish_flags: invalid latest flag: %s\n' "${latest_flag:-(empty)}" >&2
+    return 1
+  fi
+  printf '%s\n' '--draft=false' "$latest_flag"
 }
 
 warn_notes() {
@@ -384,38 +470,67 @@ load_verified_body() {
 
 load_body() {
   local tag=$1
-  local rel
+  local rel rc=0
   if ! rel=$(gh release view "$tag" --json body,isDraft); then
     printf 'release %s could not be read\n' "$tag" >&2
     exit 1
   fi
-  refuse_published "$tag" "$rel"
+  check_draft_or_skip "$tag" "$rel" 0 || rc=$?
+  if [[ "$rc" -eq 2 ]]; then
+    ALREADY_PUBLISHED=1
+    return 0
+  fi
+  if [[ "$rc" -ne 0 ]]; then
+    exit "$rc"
+  fi
   BODY=$(printf '%s' "$rel" | jq -r '.body // ""')
 }
 
 apply_edit() {
   local tag=$1
   local notes_file=$2
-  local latest_flag=$3
-  local rel
-  if [[ "${DRY}" -eq 1 ]]; then
+  local verify=$3
+  shift 3
+  local publish_flags=("$@")
+  local flag has_latest=0
+  local rel rc=0
+  if [[ ${#publish_flags[@]} -gt 0 ]]; then
+    for flag in "${publish_flags[@]}"; do
+      case "$flag" in
+        --latest | --latest=false) has_latest=$((has_latest + 1)) ;;
+      esac
+    done
+  fi
+  if [[ "$has_latest" -ne 1 ]]; then
+    printf 'release %s: refusing edit; needs exactly one --latest or --latest=false flag\n' "$tag" >&2
+    return 1
+  fi
+  if [[ "${DRY:-0}" -eq 1 ]]; then
     if [[ -n "$notes_file" ]]; then
       cat "$notes_file"
-      printf 'gh release edit %q --notes-file %q --draft=false %s\n' "$tag" "$notes_file" "$latest_flag"
+      printf 'gh release edit %q --notes-file %q' "$tag" "$notes_file"
     else
-      printf 'gh release edit %q --draft=false %s\n' "$tag" "$latest_flag"
+      printf 'gh release edit %q' "$tag"
     fi
+    printf ' %s' "${publish_flags[@]}"
+    printf '\n'
     return 0
   fi
   if ! rel=$(gh release view "$tag" --json isDraft); then
     printf 'release %s could not be read\n' "$tag" >&2
     exit 1
   fi
-  refuse_published "$tag" "$rel"
+  check_draft_or_skip "$tag" "$rel" "$verify" || rc=$?
+  if [[ "$rc" -eq 2 ]]; then
+    return 0
+  fi
+  if [[ "$rc" -ne 0 ]]; then
+    exit "$rc"
+  fi
   if [[ -n "$notes_file" ]]; then
-    gh release edit "$tag" --notes-file "$notes_file" --draft=false "$latest_flag"
+    gh release edit "$tag" --notes-file "$notes_file" "${publish_flags[@]}"
   else
-    gh release edit "$tag" --draft=false "$latest_flag"
+    gh release edit "$tag" "${publish_flags[@]}"
   fi
 }
 
@@ -580,6 +695,136 @@ PY
   assert_fail "does not reference an asset of this release" "$WORK/assets.json" "$WORK/SHA256SUMS" "$WORK/latest-unknown.json" 0.9.5
   assert_fail "platforms is empty" "$WORK/assets.json" "$WORK/SHA256SUMS" "$WORK/latest-empty.json" 0.9.5
 
+  # Release-channel & already-published self-tests.
+  local ch flags rc=0
+  ch=$(read_release_channel "$WORK/missing-channel.txt")
+  if [[ -n "$ch" ]]; then
+    printf 'FAIL: missing channel file -> %s\n' "$ch" >&2
+    exit 1
+  fi
+  printf '# comment only\n\n' >"$WORK/empty-channel.txt"
+  ch=$(read_release_channel "$WORK/empty-channel.txt")
+  if [[ -n "$ch" ]]; then
+    printf 'FAIL: comment-only channel file -> %s\n' "$ch" >&2
+    exit 1
+  fi
+  printf '# hold line\npre-release\n' >"$WORK/pre-channel.txt"
+  ch=$(read_release_channel "$WORK/pre-channel.txt")
+  if [[ "$ch" != "pre-release" ]]; then
+    printf 'FAIL: pre-release channel -> %s\n' "$ch" >&2
+    exit 1
+  fi
+  printf 'beta\n' >"$WORK/bad-channel.txt"
+  if read_release_channel "$WORK/bad-channel.txt" >/dev/null 2>&1; then
+    printf 'FAIL: accepted invalid channel beta\n' >&2
+    exit 1
+  fi
+  flags=$(resolve_publish_flags v0.28.1 0 pre-release | tr '\n' ' ')
+  if [[ "$flags" != '--draft=false --prerelease --latest=false ' ]]; then
+    printf 'FAIL: push pre-release flags -> %s\n' "$flags" >&2
+    exit 1
+  fi
+  flags=$(resolve_publish_flags v0.28.1 1 pre-release | tr '\n' ' ')
+  if [[ "$flags" != '--draft=false --prerelease --latest=false ' ]]; then
+    printf 'FAIL: dispatch pre-release flags -> %s\n' "$flags" >&2
+    exit 1
+  fi
+  flags=$(resolve_publish_flags v0.28.1 0 '' | tr '\n' ' ')
+  if [[ "$flags" != '--draft=false --latest ' ]]; then
+    printf 'FAIL: push default flags -> %s\n' "$flags" >&2
+    exit 1
+  fi
+  check_draft_or_skip v0.28.1 '{"isDraft":false}' 0 >/dev/null 2>&1 || rc=$?
+  if [[ "$rc" -ne 2 ]]; then
+    printf 'FAIL: push published expected skip rc=2, got %s\n' "$rc" >&2
+    exit 1
+  fi
+  rc=0
+  check_draft_or_skip v0.28.1 '{}' 0 >/dev/null 2>&1 || rc=$?
+  if [[ "$rc" -ne 1 ]]; then
+    printf 'FAIL: missing isDraft expected rc=1, got %s\n' "$rc" >&2
+    exit 1
+  fi
+  if (check_draft_or_skip v0.28.1 '{"isDraft":false}' 1 >/dev/null 2>&1); then
+    printf 'FAIL: dispatch published should exit non-zero\n' >&2
+    exit 1
+  fi
+
+  # Fail-closed checks: resolve_publish_flags must propagate a failing
+  # resolve_latest_flag inside command substitution and reject unexpected
+  # latest flags, and apply_edit must require exactly one --latest or
+  # --latest=false flag.
+  local bad_flags="" edit_err="" edit_out="" edit_ran="$WORK/apply-edit-ran"
+  # Passing an empty channel ('') exercises the default push path, which calls
+  # resolve_latest_flag before emitting publish flags.
+  rc=0
+  bad_flags=$(
+    resolve_latest_flag() { return 1; }
+    resolve_publish_flags v0.28.1 0 '' 2>/dev/null
+  ) || rc=$?
+  if [[ "$rc" -eq 0 || -n "$bad_flags" ]]; then
+    printf 'FAIL: resolve_publish_flags swallowed failing resolve_latest_flag (rc=%s out=%q)\n' "$rc" "$bad_flags" >&2
+    exit 1
+  fi
+  rc=0
+  bad_flags=$(
+    resolve_latest_flag() { printf '%s\n' --latest; return 1; }
+    resolve_publish_flags v0.28.1 0 '' 2>/dev/null
+  ) || rc=$?
+  if [[ "$rc" -eq 0 || -n "$bad_flags" ]]; then
+    printf 'FAIL: resolve_publish_flags ignored non-zero resolve_latest_flag (rc=%s out=%q)\n' "$rc" "$bad_flags" >&2
+    exit 1
+  fi
+  rc=0
+  bad_flags=$(
+    resolve_latest_flag() { printf '%s\n' '--latest=true'; return 0; }
+    resolve_publish_flags v0.28.1 0 '' 2>/dev/null
+  ) || rc=$?
+  if [[ "$rc" -eq 0 || -n "$bad_flags" ]]; then
+    printf 'FAIL: resolve_publish_flags accepted unexpected --latest=true (rc=%s out=%q)\n' "$rc" "$bad_flags" >&2
+    exit 1
+  fi
+  rc=0
+  edit_err=$(
+    DRY=0
+    gh() {
+      printf '{"isDraft":true}\n'
+      printf 'unexpected gh call: %s\n' "$*" >"$edit_ran"
+    }
+    apply_edit v0.28.1 '' 0 --draft=false 2>&1
+  ) || rc=$?
+  if [[ "$rc" -eq 0 || -e "$edit_ran" || "$edit_err" != *'needs exactly one --latest or --latest=false flag'* ]]; then
+    printf 'FAIL: apply_edit ran without a latest flag (rc=%s err=%s)\n' "$rc" "$edit_err" >&2
+    exit 1
+  fi
+  rc=0
+  edit_err=$(
+    DRY=1
+    apply_edit v0.28.1 '' 0 --draft=false 2>&1
+  ) || rc=$?
+  if [[ "$rc" -eq 0 || "$edit_err" != *'needs exactly one --latest or --latest=false flag'* ]]; then
+    printf 'FAIL: apply_edit dry-run accepted missing latest flag (rc=%s err=%s)\n' "$rc" "$edit_err" >&2
+    exit 1
+  fi
+  rc=0
+  edit_err=$(
+    DRY=1
+    apply_edit v0.28.1 '' 0 2>&1
+  ) || rc=$?
+  if [[ "$rc" -eq 0 || "$edit_err" != *'needs exactly one --latest or --latest=false flag'* ]]; then
+    printf 'FAIL: apply_edit accepted empty flags (rc=%s err=%s)\n' "$rc" "$edit_err" >&2
+    exit 1
+  fi
+  rc=0
+  edit_out=$(
+    DRY=1
+    apply_edit v0.28.1 '' 0 --draft=false --latest 2>&1
+  ) || rc=$?
+  if [[ "$rc" -ne 0 || "$edit_out" != 'gh release edit v0.28.1 --draft=false --latest' ]]; then
+    printf 'FAIL: apply_edit rejected valid single --latest flag (rc=%s out=%s)\n' "$rc" "$edit_out" >&2
+    exit 1
+  fi
+
   printf 'release-finalize self-test: ok\n'
 }
 
@@ -590,7 +835,11 @@ main() {
   local SELF=0
   local VERSION=""
   local notes_file=""
-  local latest_flag=""
+  local channel=""
+  local raw_flags=""
+  local flag=""
+  local publish_flags=()
+  ALREADY_PUBLISHED=0
   BODY=""
 
   while [[ $# -gt 0 ]]; do
@@ -642,24 +891,33 @@ main() {
     exit 1
   fi
   VERSION=$(version_of "$TAG")
+  channel=$(read_release_channel)
 
   if [[ "$VERIFY" -eq 1 ]]; then
     load_verified_body "$TAG" "$VERSION"
   else
     load_body "$TAG"
   fi
+  if [[ "$ALREADY_PUBLISHED" -eq 1 ]]; then
+    return 0
+  fi
 
   warn_notes "$VERSION"
-  latest_flag=$(resolve_latest_flag "$TAG" "$VERIFY")
+  raw_flags=$(resolve_publish_flags "$TAG" "$VERIFY" "$channel")
+  while IFS= read -r flag; do
+    if [[ -n "$flag" ]]; then
+      publish_flags+=("$flag")
+    fi
+  done <<<"$raw_flags"
 
   if body_has_marker "$BODY"; then
-    apply_edit "$TAG" "" "$latest_flag"
+    apply_edit "$TAG" "" "$VERIFY" "${publish_flags[@]}"
     return 0
   fi
 
   notes_file="${WORK}/notes.md"
   assemble_body "$VERSION" "$BODY" >"$notes_file"
-  apply_edit "$TAG" "$notes_file" "$latest_flag"
+  apply_edit "$TAG" "$notes_file" "$VERIFY" "${publish_flags[@]}"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
