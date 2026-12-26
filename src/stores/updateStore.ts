@@ -24,6 +24,9 @@ export interface InstallHandleOptions {
  * never in this set and cannot bypass explicit download.
  */
 const downloadedHandles = new WeakSet<PendingUpdateHandle>();
+// About can publish a fresh check result. Only a completed pre-download
+// through the guarded, non-portable update check is eligible at quit.
+const quitDownloadedHandles = new WeakSet<PendingUpdateHandle>();
 
 /**
  * Tracks handles on which `close()` has already been initiated so close is
@@ -76,8 +79,10 @@ interface UpdateStoreState {
     version: string,
     update: PendingUpdateHandle | null,
     epoch?: number,
+    downloadedForQuit?: boolean,
   ) => boolean;
   clearReady: () => void;
+  installOnQuit: (answer: () => Promise<void>) => Promise<void>;
   installHandleAndRestart: (
     update: PendingUpdateHandle | null,
     relauncher?: () => Promise<void>,
@@ -85,6 +90,17 @@ interface UpdateStoreState {
     options?: InstallHandleOptions,
   ) => Promise<boolean>;
   installAndRestart: (relauncher?: () => Promise<void>) => Promise<boolean>;
+}
+
+export function canInstallOnQuit(state: UpdateStoreState): boolean {
+  const update = state.pendingUpdate;
+  return Boolean(
+    state.updateChecksEnabled &&
+    !state.isInstalling &&
+    update &&
+    quitDownloadedHandles.has(update) &&
+    typeof update.install === "function",
+  );
 }
 
 export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
@@ -133,13 +149,18 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
     return state.updateChecksEnabled && state.checkEpoch === epoch;
   },
 
-  setReady: (version, update, epoch) => {
+  setReady: (version, update, epoch, downloadedForQuit = false) => {
     const state = get();
     if (!state.updateChecksEnabled) return false;
     if (epoch !== undefined && state.checkEpoch !== epoch) return false;
     const clean = version.trim();
     if (!clean || !isInstallableUpdate(update)) return false;
     downloadedHandles.add(update);
+    if (downloadedForQuit) {
+      quitDownloadedHandles.add(update);
+    } else {
+      quitDownloadedHandles.delete(update);
+    }
     set({ readyVersion: clean, pendingUpdate: update });
     return true;
   },
@@ -147,6 +168,27 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
   clearReady: () => {
     // Clearing pending state must NEVER unlock an in-flight install.
     set({ readyVersion: null, pendingUpdate: null });
+  },
+
+  installOnQuit: async (answer) => {
+    try {
+      const state = get();
+      const update = state.pendingUpdate;
+      if (!canInstallOnQuit(state) || !update?.install) return;
+
+      quitDownloadedHandles.delete(update);
+      // The active install owns this handle, so disabling checks cannot close it.
+      set({ isInstalling: true, readyVersion: null, pendingUpdate: null });
+      try {
+        await update.install();
+      } catch {
+        console.error("update_install_on_quit_failed");
+      } finally {
+        set({ isInstalling: false });
+      }
+    } finally {
+      await answer();
+    }
   },
 
   installHandleAndRestart: async (
