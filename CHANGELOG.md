@@ -6,6 +6,13 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.29.1](https://github.com/coco-research/Coco-Voice/compare/v0.29.0...v0.29.1) (2026-12-24)
+
+
+### Fixed
+
+* **meetings:** keep split-view notes on the main page scroller, unclip focus rings, and restore paused Add audio order ([#512](https://github.com/coco-research/Coco-Voice/issues/512)) ([50fc121](https://github.com/coco-research/Coco-Voice/commit/50fc121c857a9c53b2d8ca443363b176a29246a6))
+
 ## [0.29.0](https://github.com/coco-research/Coco-Voice/compare/v0.28.2...v0.29.0) (2026-12-21)
 
 
