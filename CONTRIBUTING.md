@@ -50,12 +50,7 @@ Before you begin, ensure you have the following installed:
    bun install
    ```
 
-5. **Download required models**:
-
-   ```bash
-   mkdir -p src-tauri/resources/models
-   curl -o src-tauri/resources/models/silero_vad_v4.onnx https://blob.handy.computer/silero_vad_v4.onnx
-   ```
+5. **Download required models**: Follow the model setup step in [BUILD.md](BUILD.md#3-download-required-models).
 
 6. **Run in development mode**:
    ```bash
@@ -93,9 +88,8 @@ For more details, see the Architecture section in [README.md](README.md) or [AGE
 ### Before Submitting a Bug Report
 
 1. **Search existing issues** at [github.com/coco-research/Coco-Voice/issues](https://github.com/coco-research/Coco-Voice/issues)
-2. **Check discussions** at [github.com/coco-research/Coco-Voice/discussions](https://github.com/coco-research/Coco-Voice/discussions)
-3. **Try the latest release** to see if the issue has been fixed
-4. **Enable debug mode** (`Cmd/Ctrl+Shift+D`) to gather diagnostic information
+2. **Try the latest release** to see if the issue has been fixed
+3. **Enable debug mode** (`Cmd/Ctrl+Shift+D`) to gather diagnostic information
 
 ### Submitting a Bug Report
 
@@ -155,7 +149,7 @@ We use GitHub Discussions for feature requests rather than issues. This keeps is
 
 2. **If something was previously closed** - If you want to revisit a closed issue or PR, you need to:
    - Provide a strong argument for why it should be reconsidered
-   - Gather community feedback first via [Discussions](https://github.com/coco-research/Coco-Voice/discussions)
+   - Gather community feedback first via [GitHub Issues](https://github.com/coco-research/Coco-Voice/issues)
    - Link to that discussion in your PR
 
 3. **Get community feedback for features** - PRs with demonstrated community interest are **much more likely to be merged**. Start a discussion, get feedback, and link to it in your PR. This helps ensure Coco Voice stays focused and useful for the most people without becoming bloated.
@@ -226,7 +220,7 @@ Community feedback is essential to keeping Coco Voice the best it can be for eve
      - Screenshots/videos if applicable
      - Breaking changes (if any)
 
-   **Remember:** PRs with community support are prioritized. If you haven't already, start a [discussion](https://github.com/coco-research/Coco-Voice/discussions) to gather feedback before or alongside your PR. It is not explicitly required to gather feedback, but it certainly helps your PR get merged faster.
+   **Remember:** PRs with community support are prioritized. If you haven't already, open an [issue](https://github.com/coco-research/Coco-Voice/issues) to gather feedback before or alongside your PR. It is not explicitly required to gather feedback, but it certainly helps your PR get merged faster.
 
 ### AI Assistance Disclosure
 
@@ -309,8 +303,7 @@ Look for issues labeled `good first issue` or `help wanted` if you're new to the
 
 ## 📞 Getting Help
 
-- **Discord**: Join our [Discord community](https://discord.com/invite/WVBeWsNXK4)
-- **Discussions**: Ask questions in [GitHub Discussions](https://github.com/coco-research/Coco-Voice/discussions)
+- **Issues**: Ask questions or report bugs in [GitHub Issues](https://github.com/coco-research/Coco-Voice/issues)
 
 ## 📜 License
 
