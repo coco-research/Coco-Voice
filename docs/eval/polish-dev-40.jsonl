@@ -1,0 +1,40 @@
+{"id":"p01","kind":"money","spoken":"the blue notebook costs twenty five dollars at the stall","expected":"The blue notebook costs $25 at the stall."}
+{"id":"p02","kind":"money","spoken":"we paid eight pounds for the spool of ribbon","expected":"We paid £8 for the spool of ribbon."}
+{"id":"p03","kind":"money","spoken":"the small bag of clay costs twelve euros today","expected":"The small bag of clay costs €12 today."}
+{"id":"p04","kind":"money","spoken":"save ninety nine cents by bringing your own cup","expected":"Save 99¢ by bringing your own cup."}
+{"id":"p05","kind":"percent","spoken":"the paint tin is about sixty percent full","expected":"The paint tin is about 60% full."}
+{"id":"p06","kind":"percent","spoken":"reduce the size of the cover by fifteen percent","expected":"Reduce the size of the cover by 15%."}
+{"id":"p07","kind":"percent","spoken":"we used seven point five percent of the paper","expected":"We used 7.5% of the paper."}
+{"id":"p08","kind":"percent","spoken":"keep the brightness between twenty percent and forty percent","expected":"Keep the brightness between 20% and 40%."}
+{"id":"p09","kind":"time","spoken":"the first shuttle leaves at seven thirty a m","expected":"The first shuttle leaves at 7:30 a.m."}
+{"id":"p10","kind":"time","spoken":"meet me by the fountain at four oh five p m","expected":"Meet me by the fountain at 4:05 p.m."}
+{"id":"p11","kind":"time","spoken":"can we move rehearsal from six fifteen to six forty five","expected":"Can we move rehearsal from 6:15 to 6:45?"}
+{"id":"p12","kind":"time","spoken":"the gate opens at eleven fifty a m on weekdays","expected":"The gate opens at 11:50 a.m. on weekdays."}
+{"id":"p13","kind":"date","spoken":"the lantern walk starts on september twenty first at dusk","expected":"The lantern walk starts on September 21 at dusk."}
+{"id":"p14","kind":"date","spoken":"keep the room free from april third to april eighth","expected":"Keep the room free from April 3 to April 8."}
+{"id":"p15","kind":"date","spoken":"on january second we will open the new reading room","expected":"On January 2, we will open the new reading room."}
+{"id":"p16","kind":"date","spoken":"the last day to join is october thirty first","expected":"The last day to join is October 31."}
+{"id":"p17","kind":"number","spoken":"we packed forty two envelopes in the top drawer","expected":"We packed 42 envelopes in the top drawer."}
+{"id":"p18","kind":"number","spoken":"the new hall seats one thousand two hundred people","expected":"The new hall seats 1,200 people."}
+{"id":"p19","kind":"number","spoken":"cut the green ribbon into strips three point five inches long","expected":"Cut the green ribbon into strips 3.5 inches long."}
+{"id":"p20","kind":"number","spoken":"please bring sixteen red cards and sixteen blue cards","expected":"Please bring 16 red cards and 16 blue cards."}
+{"id":"p21","kind":"list","spoken":"first wash the brushes second dry the handles third close the case","expected":"1. Wash the brushes.\n2. Dry the handles.\n3. Close the case."}
+{"id":"p22","kind":"list","spoken":"first open the curtains second let the light in","expected":"1. Open the curtains.\n2. Let the light in."}
+{"id":"p23","kind":"list","spoken":"first choose a pattern second trace the pattern third cut out the shape","expected":"1. Choose a pattern.\n2. Trace the pattern.\n3. Cut out the shape."}
+{"id":"p24","kind":"list","spoken":"first check the map second find the trail third follow the signs fourth enjoy the view","expected":"1. Check the map.\n2. Find the trail.\n3. Follow the signs.\n4. Enjoy the view."}
+{"id":"p25","kind":"spoken_punct","spoken":"before you leave comma please turn off the lights period","expected":"Before you leave, please turn off the lights."}
+{"id":"p26","kind":"spoken_punct","spoken":"did you leave the spare pencil here question mark","expected":"Did you leave the spare pencil here?"}
+{"id":"p27","kind":"spoken_punct","spoken":"what a beautiful shade of blue exclamation point","expected":"What a beautiful shade of blue!"}
+{"id":"p28","kind":"spoken_punct","spoken":"please bring paper comma string comma and glue period","expected":"Please bring paper, string, and glue."}
+{"id":"p29","kind":"paragraph","spoken":"the gates are open new paragraph please follow the blue signs","expected":"The gates are open.\n\nPlease follow the blue signs."}
+{"id":"p30","kind":"paragraph","spoken":"thanks for sending the sketch new paragraph i like the wider border","expected":"Thanks for sending the sketch.\n\nI like the wider border."}
+{"id":"p31","kind":"paragraph","spoken":"we finished the first coat new paragraph the next coat can wait until tomorrow","expected":"We finished the first coat.\n\nThe next coat can wait until tomorrow."}
+{"id":"p32","kind":"paragraph","spoken":"can you bring the key new paragraph i will bring the map new paragraph see you soon","expected":"Can you bring the key?\n\nI will bring the map.\n\nSee you soon."}
+{"id":"p33","kind":"capitals","spoken":"on monday i will leave the basket by the door","expected":"On Monday I will leave the basket by the door."}
+{"id":"p34","kind":"capitals","spoken":"we practice french on tuesday and spanish on thursday","expected":"We practice French on Tuesday and Spanish on Thursday."}
+{"id":"p35","kind":"capitals","spoken":"is the reading room open on saturday in december","expected":"Is the reading room open on Saturday in December?"}
+{"id":"p36","kind":"capitals","spoken":"my sister and i will host the winter lantern festival","expected":"My sister and I will host the Winter Lantern Festival."}
+{"id":"p37","kind":"name","spoken":"please ask nadia vellin to bring the spare markers","expected":"Please ask Nadia Vellin to bring the spare markers."}
+{"id":"p38","kind":"name","spoken":"can you meet toshi renka outside the rehearsal room","expected":"Can you meet Toshi Renka outside the rehearsal room?"}
+{"id":"p39","kind":"name","spoken":"we left the drawing with amara kedori after lunch","expected":"We left the drawing with Amara Kedori after lunch."}
+{"id":"p40","kind":"name","spoken":"the note from elian brinlow is on the shelf","expected":"The note from Elian Brinlow is on the shelf."}

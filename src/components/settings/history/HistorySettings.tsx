@@ -331,10 +331,10 @@ export const HistorySettings: React.FC<HistoryProps> = (props) => {
       choice === "never"
         ? { kind: "never" }
         : choice === "hours_24"
-          ? { kind: "hours_24" }
+          ? { kind: "hours24" }
           : choice === "forever"
             ? { kind: "forever" }
-            : { kind: "days_30" };
+            : { kind: "days30" };
     await applyChoice(payload);
   };
 
@@ -342,11 +342,11 @@ export const HistorySettings: React.FC<HistoryProps> = (props) => {
     if (raw === "preserve_limit") {
       await applyChoice({ kind: "keep_latest", count: Number(historyLimit) });
     } else if (raw === "days_3") {
-      await applyChoice({ kind: "days_3" });
+      await applyChoice({ kind: "days3" });
     } else if (raw === "weeks_2") {
-      await applyChoice({ kind: "weeks_2" });
+      await applyChoice({ kind: "weeks2" });
     } else if (raw === "months_3") {
-      await applyChoice({ kind: "months_3" });
+      await applyChoice({ kind: "months3" });
     }
   };
   let content: React.ReactNode;

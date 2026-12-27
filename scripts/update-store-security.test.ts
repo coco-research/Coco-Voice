@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
+  canInstallOnQuit,
   isInstallableUpdate,
   useUpdateStore,
   type PendingUpdateHandle,
@@ -28,6 +29,108 @@ describe("Plan A Updater Security Hardening", () => {
 
   afterEach(() => {
     resetUpdateStore();
+  });
+
+  test("quit installs only the pre-downloaded handle once before answering", async () => {
+    const calls: string[] = [];
+    const result = await runGuardedUpdateCheck({
+      check: async () => ({
+        version: "0.21.0",
+        download: async () => {
+          calls.push("download");
+        },
+        install: async () => {
+          calls.push("install");
+        },
+        downloadAndInstall: async () => {
+          calls.push("downloadAndInstall");
+        },
+      }),
+      isPortable: async () => false,
+    });
+    expect(result.status).toBe("ready");
+    expect(canInstallOnQuit(useUpdateStore.getState())).toBe(true);
+    const answer = async () => {
+      calls.push("answer");
+    };
+    await useUpdateStore.getState().installOnQuit(answer);
+    await useUpdateStore.getState().installOnQuit(answer);
+    expect(calls).toEqual(["download", "install", "answer", "answer"]);
+    expect(canInstallOnQuit(useUpdateStore.getState())).toBe(false);
+  });
+
+  test("quit answers immediately without a pre-downloaded eligible handle", async () => {
+    let answers = 0;
+    let installs = 0;
+    const answer = async () => {
+      answers += 1;
+    };
+    await useUpdateStore.getState().installOnQuit(answer);
+
+    // About can publish a fresh check result for manual update UI.
+    useUpdateStore.getState().setReady("0.21.0", {
+      install: async () => {
+        installs += 1;
+      },
+    });
+    await useUpdateStore.getState().installOnQuit(answer);
+
+    // A portable/unknown probe cannot yield an auto-install handle.
+    await runGuardedUpdateCheck({
+      check: async () => ({
+        version: "0.21.0",
+        install: async () => {
+          installs += 1;
+        },
+      }),
+      isPortable: async () => true,
+    });
+    await useUpdateStore.getState().installOnQuit(answer);
+
+    const update = {
+      version: "0.21.0",
+      download: async () => {},
+      install: async () => {
+        installs += 1;
+      },
+    };
+    await runGuardedUpdateCheck({
+      check: async () => update,
+      isPortable: async () => false,
+    });
+    useUpdateStore.setState({ isInstalling: true });
+    await useUpdateStore.getState().installOnQuit(answer);
+    useUpdateStore.setState({ isInstalling: false });
+    useUpdateStore.getState().setUpdateChecksEnabled(false);
+    await useUpdateStore.getState().installOnQuit(answer);
+
+    expect(answers).toBe(5);
+    expect(installs).toBe(0);
+  });
+
+  test("quit answers after failure and logs only a fixed code", async () => {
+    const report = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await runGuardedUpdateCheck({
+        check: async () => ({
+          version: "0.21.0",
+          download: async () => {},
+          install: async () => {
+            throw new Error("fixture detail");
+          },
+        }),
+        isPortable: async () => false,
+      });
+      let answers = 0;
+      await useUpdateStore.getState().installOnQuit(async () => {
+        answers += 1;
+      });
+      expect(answers).toBe(1);
+      expect(report.mock.calls).toEqual([["update_install_on_quit_failed"]]);
+      expect(useUpdateStore.getState().isInstalling).toBe(false);
+    } finally {
+      report.mockRestore();
+    }
   });
 
   test("B.1a: disabling update checks while check() is in flight prevents download and readyVersion publication", async () => {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   commands as meetingsCommands,
@@ -576,20 +576,49 @@ export const MeetingsFilesAndLanguage: React.FC<{
     void persistFolderSetting(saveMarkdown, nextFolder);
   };
 
+  const languageRequestIdRef = useRef(0);
+  const overrideRequestIdRef = useRef(0);
+
   const handleLanguageChange = (nextLanguage: string) => {
+    const previousLanguage = language;
+    const requestId = ++languageRequestIdRef.current;
     setLanguage(nextLanguage);
     void meetingsCommands
       .changeMeetingLanguageSetting(nextLanguage)
-      .then(() => refreshSettings())
-      .catch(() => {});
+      .then((result) => {
+        if (requestId !== languageRequestIdRef.current) return;
+        if (result.status === "error") {
+          setLanguage(previousLanguage);
+          return;
+        }
+        void refreshSettings();
+      })
+      .catch(() => {
+        if (requestId !== languageRequestIdRef.current) return;
+        setLanguage(previousLanguage);
+      });
   };
 
   const handleOverrideLanguageChange = (nextOverride: string | null) => {
+    const previousOverride = overrideLanguage;
+    const previousPerMeetingOverride = perMeetingOverride;
+    const requestId = ++overrideRequestIdRef.current;
     setOverrideLanguage(nextOverride);
     setPerMeetingOverride(nextOverride !== null);
     void meetingsCommands
       .setMeetingLanguageOverrideCmd(nextOverride)
-      .catch(() => {});
+      .then((result) => {
+        if (requestId !== overrideRequestIdRef.current) return;
+        if (result.status === "error") {
+          setOverrideLanguage(previousOverride);
+          setPerMeetingOverride(previousPerMeetingOverride);
+        }
+      })
+      .catch(() => {
+        if (requestId !== overrideRequestIdRef.current) return;
+        setOverrideLanguage(previousOverride);
+        setPerMeetingOverride(previousPerMeetingOverride);
+      });
   };
 
   const effectiveRecording =
@@ -609,10 +638,11 @@ export const MeetingsFilesAndLanguage: React.FC<{
       folderError={folderError}
       onLanguageChange={handleLanguageChange}
       onTogglePerMeetingOverride={(next) => {
-        setPerMeetingOverride(next);
         if (!next) {
           handleOverrideLanguageChange(null);
+          return;
         }
+        setPerMeetingOverride(true);
       }}
       meetingRecording={effectiveRecording}
       overrideLanguage={overrideLanguage}

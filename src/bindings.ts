@@ -508,6 +508,9 @@ async triggerUpdateCheck() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async reportUpdateQuit(message: UpdateQuitMessage) : Promise<boolean> {
+    return await TAURI_INVOKE("report_update_quit", { message });
+},
 async showMainWindowCommand() : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("show_main_window_command") };
@@ -1238,7 +1241,7 @@ export type ImplementationChangeResult = { success: boolean;
  * List of binding IDs that were reset to defaults due to incompatibility
  */
 reset_bindings: string[] }
-export type KeepDictationsChoice = { kind: "never" } | { kind: "hours_24" } | { kind: "days_30" } | { kind: "forever" } | { kind: "keep_latest"; count: number } | { kind: "days_3" } | { kind: "weeks_2" } | { kind: "months_3" }
+export type KeepDictationsChoice = { kind: "never" } | { kind: "hours24" } | { kind: "days30" } | { kind: "forever" } | { kind: "keep_latest"; count: number } | { kind: "days3" } | { kind: "weeks2" } | { kind: "months3" }
 export type KeyboardImplementation = "tauri" | "coco_voice_keys"
 export type LLMPrompt = { id: string; name: string; prompt: string }
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
@@ -1310,7 +1313,7 @@ export type RecordingRetentionPeriod =
  * backward compatibility with existing settings files; `"Never"` (never
  * store anything to disk) is controlled by `AppSettings::never_store_history`.
  */
-"never" | "preserve_limit" | "hours_24" | "days_3" | "weeks_2" | "days_30" | "months_3"
+"never" | "preserve_limit" | "hours24" | "days3" | "weeks2" | "days30" | "months3"
 /**
  * A single user-defined text correction. Every occurrence of `from` in the
  * output is replaced with `to` as a case-insensitive, whole-word match. Applied
@@ -1361,6 +1364,7 @@ export type TranscribeAcceleratorSetting = "auto" | "cpu" | "gpu"
 export type TryItTake = { dropped: string | null }
 export type TypingTool = "auto" | "wtype" | "kwtype" | "dotool" | "ydotool" | "xdotool"
 export type UpdateNoticeState = { kind: "none" } | { kind: "whats_new"; version: string; previous_version: string } | { kind: "went_back"; rolled_back_from: string; current_version: string; message: string }
+export type UpdateQuitMessage = "ready" | "cleared" | "claim" | "finished"
 export type WindowsMicrophonePermissionStatus = { supported: boolean; overall_access: PermissionAccess; device_access: PermissionAccess; app_access: PermissionAccess; desktop_app_access: PermissionAccess }
 
 /** tauri-specta globals **/
