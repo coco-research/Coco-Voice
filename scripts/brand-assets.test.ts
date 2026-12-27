@@ -256,6 +256,10 @@ test("README light/dark picture banner, 1280x640 social preview, and cross-OS IN
     const bumpedVersions = line.match(semverPattern) ?? [];
     expect(new Set(bumpedVersions).size).toBeLessThanOrEqual(1);
   }
+  expect(
+    readme,
+    "README.md must not hardcode versioned installer filenames that drift from releases/latest",
+  ).not.toMatch(/Coco\.Voice_\d+\.\d+\.\d+/);
 
   const install = readFileSync(join(root, "INSTALL.md"), "utf8");
   expect(install.includes("Get-FileHash")).toBe(true);
