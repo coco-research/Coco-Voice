@@ -6,6 +6,14 @@ from the conventional commit titles when a release is cut. The user-facing notes
 for each version are in [src/content/release-notes/](src/content/release-notes/)
 and on the [GitHub Release](https://github.com/coco-research/Coco-Voice/releases).
 
+## [0.29.2](https://github.com/coco-research/Coco-Voice/compare/v0.29.1...v0.29.2) (2026-12-27)
+
+
+### Fixed
+
+* **bindings:** keep generated TypeScript bindings fresh and fail-soft in debug export ([#521](https://github.com/coco-research/Coco-Voice/issues/521)) ([112c7b4](https://github.com/coco-research/Coco-Voice/commit/112c7b477b3027fc8fef8405f261830315172e81))
+* **tray:** fail soft when unbundled tray assets are missing on Linux and Windows ([#520](https://github.com/coco-research/Coco-Voice/issues/520)) ([a2ccf3c](https://github.com/coco-research/Coco-Voice/commit/a2ccf3c2331056fbf2172093c326354cbb11eadf))
+
 ## [0.29.1](https://github.com/coco-research/Coco-Voice/compare/v0.29.0...v0.29.1) (2026-12-24)
 
 
