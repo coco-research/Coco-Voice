@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { commands } from "../../bindings";
-import { commands as meetingsCommands } from "../../bindings.meetings";
+import {
+  commands as meetingsCommands,
+  type MeetingsAppSettingsFields,
+} from "../../bindings.meetings";
 import { useSettings } from "../../hooks/useSettings";
 import { LANGUAGES } from "../../lib/constants/languages";
 
@@ -442,14 +444,18 @@ export const MeetingsFilesAndLanguage: React.FC<{
   meetingRecording: meetingRecordingProp,
   onPickFolder = pickFolderViaDialog,
 }) => {
-  const { settings, updateSetting } = useSettings();
+  const { settings, refreshSettings } = useSettings();
+  const meetingSettings = settings as
+    (typeof settings & MeetingsAppSettingsFields) | null;
   const [saveMarkdown, setSaveMarkdown] = useState(
-    Boolean(settings?.save_notes_as_markdown),
+    Boolean(meetingSettings?.save_notes_as_markdown),
   );
-  const [folder, setFolder] = useState(settings?.notes_markdown_folder ?? "");
+  const [folder, setFolder] = useState(
+    meetingSettings?.notes_markdown_folder ?? "",
+  );
   const [folderError, setFolderError] = useState<string | null>(null);
   const [language, setLanguage] = useState(
-    settings?.meeting_language || "auto",
+    meetingSettings?.meeting_language || "auto",
   );
   const [perMeetingOverride, setPerMeetingOverride] = useState(false);
   const [overrideLanguage, setOverrideLanguage] = useState<string | null>(null);
@@ -459,17 +465,17 @@ export const MeetingsFilesAndLanguage: React.FC<{
   const [liveRecording, setLiveRecording] = useState(false);
 
   useEffect(() => {
-    setSaveMarkdown(Boolean(settings?.save_notes_as_markdown));
-    if (typeof settings?.notes_markdown_folder === "string") {
-      setFolder(settings.notes_markdown_folder);
+    setSaveMarkdown(Boolean(meetingSettings?.save_notes_as_markdown));
+    if (typeof meetingSettings?.notes_markdown_folder === "string") {
+      setFolder(meetingSettings.notes_markdown_folder);
     }
-    if (typeof settings?.meeting_language === "string") {
-      setLanguage(settings.meeting_language || "auto");
+    if (typeof meetingSettings?.meeting_language === "string") {
+      setLanguage(meetingSettings.meeting_language || "auto");
     }
   }, [
-    settings?.save_notes_as_markdown,
-    settings?.notes_markdown_folder,
-    settings?.meeting_language,
+    meetingSettings?.save_notes_as_markdown,
+    meetingSettings?.notes_markdown_folder,
+    meetingSettings?.meeting_language,
   ]);
 
   useEffect(() => {
@@ -511,7 +517,7 @@ export const MeetingsFilesAndLanguage: React.FC<{
           if (mounted) setLiveRecording(false);
         });
     }
-    void commands
+    void meetingsCommands
       .meetingLanguagePlan()
       .then((res) => {
         if (!mounted || res.status !== "ok") return;
@@ -570,15 +576,49 @@ export const MeetingsFilesAndLanguage: React.FC<{
     void persistFolderSetting(saveMarkdown, nextFolder);
   };
 
+  const languageRequestIdRef = useRef(0);
+  const overrideRequestIdRef = useRef(0);
+
   const handleLanguageChange = (nextLanguage: string) => {
+    const previousLanguage = language;
+    const requestId = ++languageRequestIdRef.current;
     setLanguage(nextLanguage);
-    void updateSetting("meeting_language", nextLanguage);
+    void meetingsCommands
+      .changeMeetingLanguageSetting(nextLanguage)
+      .then((result) => {
+        if (requestId !== languageRequestIdRef.current) return;
+        if (result.status === "error") {
+          setLanguage(previousLanguage);
+          return;
+        }
+        void refreshSettings();
+      })
+      .catch(() => {
+        if (requestId !== languageRequestIdRef.current) return;
+        setLanguage(previousLanguage);
+      });
   };
 
   const handleOverrideLanguageChange = (nextOverride: string | null) => {
+    const previousOverride = overrideLanguage;
+    const previousPerMeetingOverride = perMeetingOverride;
+    const requestId = ++overrideRequestIdRef.current;
     setOverrideLanguage(nextOverride);
     setPerMeetingOverride(nextOverride !== null);
-    void commands.setMeetingLanguageOverrideCmd(nextOverride).catch(() => {});
+    void meetingsCommands
+      .setMeetingLanguageOverrideCmd(nextOverride)
+      .then((result) => {
+        if (requestId !== overrideRequestIdRef.current) return;
+        if (result.status === "error") {
+          setOverrideLanguage(previousOverride);
+          setPerMeetingOverride(previousPerMeetingOverride);
+        }
+      })
+      .catch(() => {
+        if (requestId !== overrideRequestIdRef.current) return;
+        setOverrideLanguage(previousOverride);
+        setPerMeetingOverride(previousPerMeetingOverride);
+      });
   };
 
   const effectiveRecording =
@@ -598,10 +638,11 @@ export const MeetingsFilesAndLanguage: React.FC<{
       folderError={folderError}
       onLanguageChange={handleLanguageChange}
       onTogglePerMeetingOverride={(next) => {
-        setPerMeetingOverride(next);
         if (!next) {
           handleOverrideLanguageChange(null);
+          return;
         }
+        setPerMeetingOverride(true);
       }}
       meetingRecording={effectiveRecording}
       overrideLanguage={overrideLanguage}

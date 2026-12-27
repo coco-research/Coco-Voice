@@ -99,8 +99,6 @@ const settingUpdaters: {
   push_to_talk: (value) => commands.changePttSetting(value as boolean),
   double_tap_hands_free: (value) =>
     commands.changeDoubleTapHandsFreeSetting(value as boolean),
-  meeting_language: (value) =>
-    commands.changeMeetingLanguageSetting(value as string),
   selected_microphone: (value) =>
     commands.setSelectedMicrophone(
       (value as string) === "Default" || value === null

@@ -240,15 +240,15 @@ pub enum RecordingRetentionPeriod {
     #[serde(alias = "forever")]
     Never,
     PreserveLimit,
-    #[serde(alias = "hours_24")]
+    #[serde(rename = "hours24", alias = "hours_24")]
     Hours24,
-    #[serde(alias = "days_3")]
+    #[serde(rename = "days3", alias = "days_3")]
     Days3,
-    #[serde(alias = "weeks_2")]
+    #[serde(rename = "weeks2", alias = "weeks_2")]
     Weeks2,
-    #[serde(alias = "days_30")]
+    #[serde(rename = "days30", alias = "days_30")]
     Days30,
-    #[serde(alias = "months_3")]
+    #[serde(rename = "months3", alias = "months_3")]
     Months3,
 }
 
@@ -256,19 +256,19 @@ pub enum RecordingRetentionPeriod {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum KeepDictationsChoice {
     Never,
-    #[serde(alias = "hours_24")]
+    #[serde(rename = "hours24", alias = "hours_24")]
     Hours24,
-    #[serde(alias = "days_30")]
+    #[serde(rename = "days30", alias = "days_30")]
     Days30,
     Forever,
     KeepLatest {
         count: usize,
     },
-    #[serde(alias = "days_3")]
+    #[serde(rename = "days3", alias = "days_3")]
     Days3,
-    #[serde(alias = "weeks_2")]
+    #[serde(rename = "weeks2", alias = "weeks_2")]
     Weeks2,
-    #[serde(alias = "months_3")]
+    #[serde(rename = "months3", alias = "months_3")]
     Months3,
 }
 
@@ -4332,5 +4332,85 @@ mod tests {
             reloaded_off.agents_can_ask_enabled,
             reloaded_off.agent_ask_enabled,
         ));
+    }
+
+    #[test]
+    fn retention_and_keep_dictations_enums_roundtrip_both_spellings_and_write_short_names() {
+        let retention_cases = [
+            (RecordingRetentionPeriod::Never, "never", Some("forever")),
+            (
+                RecordingRetentionPeriod::PreserveLimit,
+                "preserve_limit",
+                None,
+            ),
+            (
+                RecordingRetentionPeriod::Hours24,
+                "hours24",
+                Some("hours_24"),
+            ),
+            (RecordingRetentionPeriod::Days3, "days3", Some("days_3")),
+            (RecordingRetentionPeriod::Weeks2, "weeks2", Some("weeks_2")),
+            (RecordingRetentionPeriod::Days30, "days30", Some("days_30")),
+            (
+                RecordingRetentionPeriod::Months3,
+                "months3",
+                Some("months_3"),
+            ),
+        ];
+        for (variant, short, alias) in retention_cases {
+            let encoded = serde_json::to_string(&variant).expect("serialize retention variant");
+            assert_eq!(encoded, format!("\"{short}\""));
+            let decoded: RecordingRetentionPeriod =
+                serde_json::from_str(&encoded).expect("deserialize short retention spelling");
+            assert_eq!(decoded, variant);
+            if let Some(alt) = alias {
+                let decoded_alias: RecordingRetentionPeriod =
+                    serde_json::from_str(&format!("\"{alt}\""))
+                        .expect("deserialize retention alias spelling");
+                assert_eq!(decoded_alias, variant);
+                assert_eq!(
+                    serde_json::to_string(&decoded_alias).expect("re-serialize retention alias"),
+                    format!("\"{short}\"")
+                );
+            }
+        }
+
+        let choice_cases = [
+            (KeepDictationsChoice::Never, "never", None),
+            (KeepDictationsChoice::Hours24, "hours24", Some("hours_24")),
+            (KeepDictationsChoice::Days30, "days30", Some("days_30")),
+            (KeepDictationsChoice::Forever, "forever", None),
+            (KeepDictationsChoice::Days3, "days3", Some("days_3")),
+            (KeepDictationsChoice::Weeks2, "weeks2", Some("weeks_2")),
+            (KeepDictationsChoice::Months3, "months3", Some("months_3")),
+        ];
+        for (variant, short, alias) in choice_cases {
+            let encoded = serde_json::to_value(&variant).expect("serialize choice variant");
+            assert_eq!(encoded, serde_json::json!({ "kind": short }));
+            let decoded: KeepDictationsChoice =
+                serde_json::from_value(encoded).expect("deserialize short choice spelling");
+            assert_eq!(decoded, variant);
+            if let Some(alt) = alias {
+                let decoded_alias: KeepDictationsChoice =
+                    serde_json::from_value(serde_json::json!({ "kind": alt }))
+                        .expect("deserialize choice alias spelling");
+                assert_eq!(decoded_alias, variant);
+                assert_eq!(
+                    serde_json::to_value(&decoded_alias).expect("re-serialize choice alias"),
+                    serde_json::json!({ "kind": short })
+                );
+            }
+        }
+
+        let keep_latest = KeepDictationsChoice::KeepLatest { count: 7 };
+        let keep_latest_json =
+            serde_json::to_value(&keep_latest).expect("serialize KeepLatest variant");
+        assert_eq!(
+            keep_latest_json,
+            serde_json::json!({ "kind": "keep_latest", "count": 7 })
+        );
+        let decoded_keep_latest: KeepDictationsChoice =
+            serde_json::from_value(keep_latest_json).expect("deserialize KeepLatest variant");
+        assert_eq!(decoded_keep_latest, keep_latest);
     }
 }

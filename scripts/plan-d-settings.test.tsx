@@ -28,7 +28,7 @@ const {
 } = await import("../src/components/settings/SettingsV022Page");
 const { MeetingsRetentionSection } =
   await import("../src/components/settings/MeetingsRetention");
-const { MeetingsFilesAndLanguageSection } =
+const { MeetingsFilesAndLanguage, MeetingsFilesAndLanguageSection } =
   await import("../src/components/settings/MeetingsFilesAndLanguage");
 
 const ROOT = join(import.meta.dir, "..");
@@ -243,12 +243,16 @@ describe("Plan D Settings Overview, Hands-free, Retention, Files & Language", ()
       "utf8",
     );
 
-    // AC-D4: Real updater in settingsStore for double_tap_hands_free & meeting_language.
+    // AC-D4: Real updater for double_tap_hands_free in settingsStore & meeting_language in MeetingsFilesAndLanguage.
+    const filesLangSrc = readFileSync(
+      join(ROOT, "src/components/settings/MeetingsFilesAndLanguage.tsx"),
+      "utf8",
+    );
     expect(storeSrc).toContain(
       "double_tap_hands_free: (value) =>\n    commands.changeDoubleTapHandsFreeSetting",
     );
-    expect(storeSrc).toContain(
-      "meeting_language: (value) =>\n    commands.changeMeetingLanguageSetting",
+    expect(filesLangSrc).toContain(
+      "meetingsCommands\n      .changeMeetingLanguageSetting(nextLanguage)",
     );
     // AC-D5: Second key editor uses shortcutId="hands_free", NEVER shortcutId="cancel".
     expect(settingsSrc).toContain('<ShortcutInput shortcutId="hands_free"');
@@ -517,5 +521,178 @@ describe("Plan D Settings Overview, Hands-free, Retention, Files & Language", ()
     expect(html).toContain("Settings › Meetings › Retention");
     expect(html).toContain('role="alert"');
     expect(html).toContain("Confirm delete all");
+  });
+
+  test("MeetingsFilesAndLanguage reverts meeting language and override when callCmd returns status error", async () => {
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    let nextLanguageResult: "ok" | "error" = "error";
+    let nextOverrideResult: "ok" | "error" = "error";
+    let refreshCount = 0;
+
+    const g = globalThis as { window?: unknown };
+    const prevWin = Object.getOwnPropertyDescriptor(globalThis, "window");
+    g.window = {
+      __TAURI_OS_PLUGIN_INTERNALS__: { os_type: "macos" },
+      __TAURI_INTERNALS__: {
+        invoke: async (cmd: string) => {
+          if (cmd === "change_meeting_language_setting") {
+            if (nextLanguageResult === "error") {
+              throw "save refused";
+            }
+            return null;
+          }
+          if (cmd === "set_meeting_language_override_cmd") {
+            if (nextOverrideResult === "error") {
+              throw "override refused";
+            }
+            return null;
+          }
+          return null;
+        },
+      },
+    };
+
+    const prevStore = {
+      isLoading: useSettingsStore.getState().isLoading,
+      settings: useSettingsStore.getState().settings,
+      refreshSettings: useSettingsStore.getState().refreshSettings,
+    };
+    useSettingsStore.setState({
+      isLoading: false,
+      settings: {
+        ...(prevStore.settings ?? {}),
+        meeting_language: "en",
+      } as never,
+      refreshSettings: async () => {
+        refreshCount += 1;
+      },
+    });
+
+    // Minimal React hook dispatcher to drive MeetingsFilesAndLanguage state transitions.
+    const states: unknown[] = [];
+    const refs: Array<{ current: unknown }> = [];
+    let stateIdx = 0;
+    let refIdx = 0;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const reactAny = React as any;
+    const dispatcherContainer =
+      reactAny.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED
+        ?.ReactCurrentDispatcher ??
+      reactAny.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+    const dispatcherKey = reactAny
+      .__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED
+      ?.ReactCurrentDispatcher
+      ? "current"
+      : "H";
+
+    const render = () => {
+      stateIdx = 0;
+      refIdx = 0;
+      const prevDispatcher = dispatcherContainer[dispatcherKey];
+      dispatcherContainer[dispatcherKey] = {
+        useState<T>(initial: T | (() => T)) {
+          const idx = stateIdx++;
+          if (!(idx in states)) {
+            states[idx] =
+              typeof initial === "function" ? (initial as () => T)() : initial;
+          }
+          const setState = (next: T | ((prev: T) => T)) => {
+            states[idx] =
+              typeof next === "function"
+                ? (next as (prev: T) => T)(states[idx] as T)
+                : next;
+          };
+          return [states[idx] as T, setState] as const;
+        },
+        useRef<T>(initial: T) {
+          const idx = refIdx++;
+          if (!(idx in refs)) {
+            refs[idx] = { current: initial };
+          }
+          return refs[idx] as { current: T };
+        },
+        useEffect() {},
+        useDebugValue() {},
+        useCallback<T>(fn: T) {
+          return fn;
+        },
+        useMemo<T>(fn: () => T) {
+          return fn();
+        },
+        useContext<T>(ctx: React.Context<T>) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          return (ctx as any)._currentValue;
+        },
+        useSyncExternalStore<T>(
+          _subscribe: () => () => void,
+          getSnapshot: () => T,
+        ) {
+          return getSnapshot();
+        },
+      };
+      try {
+        return MeetingsFilesAndLanguage({
+          mode: "language",
+          meetingRecording: true,
+        }) as React.ReactElement<{
+          meetingLanguage: string;
+          overrideLanguage: string | null;
+          perMeetingOverride: boolean;
+          onLanguageChange: (lang: string) => void;
+          onChangeOverrideLanguage: (lang: string | null) => void;
+          onTogglePerMeetingOverride: (next: boolean) => void;
+        }>;
+      } finally {
+        dispatcherContainer[dispatcherKey] = prevDispatcher;
+      }
+    };
+
+    try {
+      // 1. Default language save returns status "error" -> reverts back to "en" and skips refresh.
+      let el = render();
+      expect(el.props.meetingLanguage).toBe("en");
+      el.props.onLanguageChange("fr");
+      el = render();
+      expect(el.props.meetingLanguage).toBe("fr");
+      await flush();
+      el = render();
+      expect(el.props.meetingLanguage).toBe("en");
+      expect(refreshCount).toBe(0);
+
+      // 2. Setting per-meeting override returns status "error" -> reverts override and switch back.
+      expect(el.props.overrideLanguage).toBeNull();
+      expect(el.props.perMeetingOverride).toBe(false);
+      el.props.onChangeOverrideLanguage("es");
+      el = render();
+      expect(el.props.overrideLanguage).toBe("es");
+      expect(el.props.perMeetingOverride).toBe(true);
+      await flush();
+      el = render();
+      expect(el.props.overrideLanguage).toBeNull();
+      expect(el.props.perMeetingOverride).toBe(false);
+
+      // 3. Clearing an active override returns status "error" -> reverts back to active override.
+      nextOverrideResult = "ok";
+      el.props.onChangeOverrideLanguage("de");
+      await flush();
+      el = render();
+      expect(el.props.overrideLanguage).toBe("de");
+      expect(el.props.perMeetingOverride).toBe(true);
+
+      nextOverrideResult = "error";
+      el.props.onTogglePerMeetingOverride(false);
+      el = render();
+      expect(el.props.overrideLanguage).toBeNull();
+      expect(el.props.perMeetingOverride).toBe(false);
+      await flush();
+      el = render();
+      expect(el.props.overrideLanguage).toBe("de");
+      expect(el.props.perMeetingOverride).toBe(true);
+    } finally {
+      useSettingsStore.setState(prevStore);
+      if (prevWin) Object.defineProperty(globalThis, "window", prevWin);
+      else delete g.window;
+    }
   });
 });
