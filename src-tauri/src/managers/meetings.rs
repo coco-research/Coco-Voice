@@ -1637,9 +1637,27 @@ impl MeetingsStore {
             Err(e) => return Err(e.into()),
         };
         let mut removed = 0usize;
+        let mut first_err: Option<anyhow::Error> = None;
         for entry in entries {
-            let entry = entry?;
-            if entry.file_type()?.is_dir() {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(e) => {
+                    if first_err.is_none() {
+                        first_err = Some(e.into());
+                    }
+                    continue;
+                }
+            };
+            let file_type = match entry.file_type() {
+                Ok(ft) => ft,
+                Err(e) => {
+                    if first_err.is_none() {
+                        first_err = Some(e.into());
+                    }
+                    continue;
+                }
+            };
+            if file_type.is_dir() {
                 continue;
             }
             let name = entry.file_name();
@@ -1652,9 +1670,16 @@ impl MeetingsStore {
                 match fs::remove_file(entry.path()) {
                     Ok(()) => removed += 1,
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e.into()),
+                    Err(e) => {
+                        if first_err.is_none() {
+                            first_err = Some(e.into());
+                        }
+                    }
                 }
             }
+        }
+        if let Some(err) = first_err {
+            return Err(err);
         }
         Ok(removed)
     }
