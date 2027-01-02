@@ -1582,9 +1582,9 @@
       "saveFailed": "Nepodařilo se uložit. Zkuste to znovu."
     },
     "localServers": {
-      "title": "Lokální servery na tomto Macu",
+      "title": "Lokální servery na tomto počítači",
       "description": "Použijte model, který už běží v LM Studio, Bionic nebo Ollama, bez stahování další kopie.",
-      "noneFound": "Na tomto Macu nebyl nalezen žádný lokální server.",
+      "noneFound": "Na tomto počítači nebyl nalezen žádný lokální server.",
       "cleanupAndNotes": "Úpravy a poznámky",
       "cleanupOnly": "Jen úpravy",
       "notesOnly": "Jen poznámky",

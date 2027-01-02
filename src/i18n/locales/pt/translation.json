@@ -1582,9 +1582,9 @@
       "saveFailed": "Não foi possível salvar. Tente novamente."
     },
     "localServers": {
-      "title": "Servidores locais neste Mac",
+      "title": "Servidores locais neste computador",
       "description": "Use um modelo que já está rodando no LM Studio, Bionic ou Ollama sem baixar outra cópia.",
-      "noneFound": "Nenhum servidor local encontrado neste Mac.",
+      "noneFound": "Nenhum servidor local encontrado neste computador.",
       "cleanupAndNotes": "Limpeza e notas",
       "cleanupOnly": "Apenas limpeza",
       "notesOnly": "Apenas notas",

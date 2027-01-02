@@ -1582,9 +1582,9 @@
       "saveFailed": "Không thể lưu. Hãy thử lại."
     },
     "localServers": {
-      "title": "Máy chủ cục bộ trên máy Mac này",
+      "title": "Máy chủ cục bộ trên máy tính này",
       "description": "Dùng mô hình đang chạy sẵn trong LM Studio, Bionic hoặc Ollama mà không cần tải bản khác.",
-      "noneFound": "Không tìm thấy máy chủ cục bộ trên máy Mac này.",
+      "noneFound": "Không tìm thấy máy chủ cục bộ trên máy tính này.",
       "cleanupAndNotes": "Dọn dẹp & ghi chú",
       "cleanupOnly": "Chỉ dọn dẹp",
       "notesOnly": "Chỉ ghi chú",

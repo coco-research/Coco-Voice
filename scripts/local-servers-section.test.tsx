@@ -444,6 +444,8 @@ describe("LocalServersSection (Marcus design round)", () => {
       view.render();
 
       const html = view.html();
+      expect(html).toContain("Local servers on this computer");
+      expect(html).not.toContain("Local servers on this Mac");
       expect(html).toContain("Clean-up only");
       expect(html).toContain("Use for clean-up");
       expect(html).not.toContain("Use for notes");
