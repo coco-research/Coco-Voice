@@ -8,7 +8,10 @@
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
+use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -343,74 +346,454 @@ pub(crate) fn run_eval(set_path: &Path, args: &crate::cli::CliArgs) -> i32 {
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct PolishItem {
+    id: String,
+    spoken: String,
+    expected: String,
+}
+#[derive(Debug, Deserialize)]
+struct LongItem {
+    id: String,
+    spoken: String,
+    expected_paragraphs: usize,
+}
+#[derive(Debug, Deserialize)]
+struct NamesItem {
+    id: String,
+    spoken: String,
+    names: Vec<String>,
+}
+#[derive(Debug)]
+enum EvalEntry {
+    Backtrack(EvalItem),
+    Polish(PolishItem),
+    Long(LongItem),
+    Names(NamesItem),
+}
+impl EvalEntry {
+    fn id(&self) -> &str {
+        match self {
+            Self::Backtrack(i) => &i.id,
+            Self::Polish(i) => &i.id,
+            Self::Long(i) => &i.id,
+            Self::Names(i) => &i.id,
+        }
+    }
+    fn input(&self) -> &str {
+        match self {
+            Self::Backtrack(i) => &i.input,
+            Self::Polish(i) => &i.spoken,
+            Self::Long(i) => &i.spoken,
+            Self::Names(i) => &i.spoken,
+        }
+    }
+    fn max_tokens(&self) -> i32 {
+        match self {
+            Self::Long(i) => 512_i32.max((i.spoken.chars().count() / 2) as i32).min(4096),
+            _ => 512,
+        }
+    }
+}
+fn strip_invisible(text: &str) -> String {
+    text.replace(['\u{200B}', '\u{200C}', '\u{200D}', '\u{FEFF}'], "")
+}
+fn norm_polish(s: &str) -> String {
+    let mut out = Vec::new();
+    for line in s.replace("\r\n", "\n").lines() {
+        let c = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !c.is_empty() || out.last().is_some_and(|p: &String| !p.is_empty()) {
+            out.push(c);
+        }
+    }
+    out.join("\n").trim().to_string()
+}
+fn count_paragraphs(s: &str) -> usize {
+    s.replace("\r\n", "\n")
+        .split("\n\n")
+        .filter(|p| !p.trim().is_empty())
+        .count()
+}
+fn score_entry(entry: &EvalEntry, generated: Result<&str, &str>) -> TakeScore {
+    let fail = |r: String| TakeScore {
+        meaning_ok: false,
+        retraction_ok: true,
+        reason: r,
+    };
+    match entry {
+        EvalEntry::Backtrack(item) => score_take(item, generated),
+        _ => match generated {
+            Err(e) => fail(format!("refusal: {e}")),
+            Ok(out) if out.trim().is_empty() => fail("empty output".into()),
+            Ok(out) => match entry {
+                EvalEntry::Polish(i) if norm_polish(out) == norm_polish(&i.expected) => TakeScore {
+                    meaning_ok: true,
+                    retraction_ok: true,
+                    reason: String::new(),
+                },
+                EvalEntry::Polish(i) => fail(format!("expected: {}", i.expected)),
+                EvalEntry::Long(i) => {
+                    let g = count_paragraphs(out);
+                    TakeScore {
+                        meaning_ok: g == i.expected_paragraphs,
+                        retraction_ok: true,
+                        reason: if g == i.expected_paragraphs {
+                            String::new()
+                        } else {
+                            format!("paragraphs {g}/{}", i.expected_paragraphs)
+                        },
+                    }
+                }
+                EvalEntry::Names(i)
+                    if out.chars().count() > i.spoken.chars().count().saturating_mul(2) =>
+                {
+                    fail("output longer than 2x input".into())
+                }
+                EvalEntry::Names(i) => {
+                    let m: Vec<&str> = i
+                        .names
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|n| !out.contains(*n))
+                        .collect();
+                    TakeScore {
+                        meaning_ok: m.is_empty(),
+                        retraction_ok: true,
+                        reason: if m.is_empty() {
+                            String::new()
+                        } else {
+                            format!("missing names: {}", m.join(", "))
+                        },
+                    }
+                }
+                EvalEntry::Backtrack(_) => unreachable!(),
+            },
+        },
+    }
+}
+fn parse_eval_entries(text: &str) -> Result<Vec<EvalEntry>, String> {
+    let (mut entries, mut seen) = (Vec::new(), std::collections::HashSet::new());
+    for (idx, line) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+    {
+        let ln = idx + 1;
+        let val: serde_json::Value =
+            serde_json::from_str(line).map_err(|e| format!("line {ln}: {e}"))?;
+        let obj = val
+            .as_object()
+            .ok_or_else(|| format!("line {ln}: expected JSON object"))?;
+        let entry = if obj.contains_key("expected_paragraphs") {
+            let i: LongItem = serde_json::from_value(val).map_err(|e| format!("line {ln}: {e}"))?;
+            if i.expected_paragraphs == 0 {
+                return Err(format!("line {ln}: expected_paragraphs must be > 0"));
+            }
+            EvalEntry::Long(i)
+        } else if obj.contains_key("expected") {
+            EvalEntry::Polish(serde_json::from_value(val).map_err(|e| format!("line {ln}: {e}"))?)
+        } else if obj.contains_key("names") {
+            let i: NamesItem =
+                serde_json::from_value(val).map_err(|e| format!("line {ln}: {e}"))?;
+            if i.names.is_empty() {
+                return Err(format!("line {ln}: names list is empty"));
+            }
+            EvalEntry::Names(i)
+        } else {
+            let i: EvalItem = serde_json::from_value(val).map_err(|e| format!("line {ln}: {e}"))?;
+            if i.kind == EvalKind::Keep && i.keep.is_empty() {
+                return Err(format!("line {ln}: keep list is empty for id {:?}", i.id));
+            }
+            EvalEntry::Backtrack(i)
+        };
+        if !seen.insert(entry.id().to_string()) {
+            return Err(format!("line {ln}: duplicate id {:?}", entry.id()));
+        }
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+#[derive(Debug, Clone)]
+struct LoopbackServer {
+    addr: SocketAddr,
+    host_header: String,
+}
+fn parse_loopback_server(raw: &str) -> Result<LoopbackServer, String> {
+    let rest = raw
+        .trim()
+        .strip_prefix("http://")
+        .ok_or("eval server must use http:// on loopback")?;
+    if rest.contains(['?', '#', '@']) {
+        return Err("eval server URL must not contain userinfo, query, or fragment".into());
+    }
+    let t = rest.trim_end_matches('/');
+    let auth = t.strip_suffix("/v1").unwrap_or(t).trim_end_matches('/');
+    if auth.contains('/') {
+        return Err("eval server URL must have no path other than optional /v1".into());
+    }
+    let (host, ps) = if let Some(a) = auth.strip_prefix('[') {
+        a.split_once("]:")
+    } else {
+        auth.rsplit_once(':')
+    }
+    .ok_or("eval server must specify explicit :port")?;
+    let port: u16 = ps
+        .parse()
+        .ok()
+        .filter(|p| *p > 0)
+        .ok_or("eval server port must be 1..=65535")?;
+    let ip: IpAddr = if host.eq_ignore_ascii_case("localhost") {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+        let p: IpAddr = host
+            .parse()
+            .map_err(|_| "eval server host must be loopback IP or localhost")?;
+        if !p.is_loopback() {
+            return Err("eval server host must be loopback".into());
+        }
+        p
+    };
+    Ok(LoopbackServer {
+        addr: SocketAddr::new(ip, port),
+        host_header: auth.to_string(),
+    })
+}
+fn decode_chunked(mut src: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    loop {
+        let pos = src
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .ok_or("truncated chunk header")?;
+        let n = usize::from_str_radix(
+            std::str::from_utf8(&src[..pos])
+                .map_err(|_| "bad chunk")?
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim(),
+            16,
+        )
+        .map_err(|_| "bad chunk hex")?;
+        src = &src[pos + 2..];
+        if n == 0 {
+            return Ok(out);
+        }
+        if src.len() < n + 2 {
+            return Err("truncated chunk body".into());
+        }
+        out.extend_from_slice(&src[..n]);
+        src = &src[n + 2..];
+    }
+}
+fn post_chat_completion(
+    server: &LoopbackServer,
+    model_id: &str,
+    system: &str,
+    user: &str,
+    max_tokens: i32,
+    disable_thinking: bool,
+    timeout: Duration,
+) -> Result<String, String> {
+    let mut body = serde_json::json!({"model": model_id, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}], "max_tokens": max_tokens});
+    if disable_thinking {
+        body["reasoning_effort"] = serde_json::json!("none");
+        body["chat_template_kwargs"] = serde_json::json!({"enable_thinking": false});
+    }
+    let payload = body.to_string();
+    let req = format!("POST /v1/chat/completions HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", server.host_header, payload.len());
+    let mut stream = TcpStream::connect_timeout(&server.addr, Duration::from_secs(10))
+        .map_err(|e| format!("connect: {e}"))?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| format!("write: {e}"))?;
+    let mut resp = Vec::new();
+    stream
+        .read_to_end(&mut resp)
+        .map_err(|e| format!("read: {e}"))?;
+    let split = resp
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("malformed HTTP response")?;
+    let hdr = std::str::from_utf8(&resp[..split]).map_err(|_| "non-UTF8 headers")?;
+    let status = hdr
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    if !(200..300).contains(&status) {
+        return Err(format!("server returned HTTP {status}"));
+    }
+    let chunked = hdr.lines().any(|l| {
+        l.to_ascii_lowercase().starts_with("transfer-encoding:")
+            && l.to_ascii_lowercase().contains("chunked")
+    });
+    let raw = if chunked {
+        decode_chunked(&resp[split + 4..])?
+    } else {
+        resp[split + 4..].to_vec()
+    };
+    serde_json::from_slice::<serde_json::Value>(&raw)
+        .map_err(|e| format!("bad JSON: {e}"))?
+        .pointer("/choices/0/message/content")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| "missing choices[0].message.content".into())
+}
+fn render_summary_row(
+    set_name: &str,
+    model: &str,
+    score: &str,
+    sec_per_sent: f64,
+    passed: bool,
+) -> String {
+    format!(
+        "| {} | {} | {} | {:.2} | {} |",
+        md_cell(set_name),
+        md_cell(model),
+        md_cell(score),
+        sec_per_sent,
+        verdict(passed)
+    )
+}
+
 #[cfg(target_os = "macos")]
 fn run_eval_macos(set_path: &Path, args: &crate::cli::CliArgs) -> Result<bool, String> {
     let (prompt_label, template) = eval_prompt_choice(args.eval_prompt.as_deref())?;
-    let model_path = args
-        .eval_model
-        .as_deref()
-        .ok_or("--eval-model is required with --cleanup-eval")?;
-    if !model_path.is_file() {
-        return Err(format!("eval model not found: {}", model_path.display()));
-    }
-    // A bare file name has the empty parent, which `create_dir_all` accepts.
+    let (model_label, server_target) = if let Some(raw) = args.eval_server.as_deref() {
+        let model_id = args
+            .eval_model_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or("--eval-model-id is required with --eval-server")?;
+        (
+            model_id.to_string(),
+            Some((
+                parse_loopback_server(raw)?,
+                model_id.to_string(),
+                !args.allow_thinking,
+            )),
+        )
+    } else {
+        let model_path = args
+            .eval_model
+            .as_deref()
+            .ok_or("--eval-model or --eval-server is required with --cleanup-eval")?;
+        if !model_path.is_file() {
+            return Err(format!("eval model not found: {}", model_path.display()));
+        }
+        (model_path.display().to_string(), None)
+    };
     if let Some(dir) = args.eval_out.as_deref().and_then(Path::parent) {
         std::fs::create_dir_all(dir)
             .map_err(|err| format!("failed to create directory {}: {err}", dir.display()))?;
     }
-
     let text = std::fs::read_to_string(set_path)
         .map_err(|err| format!("cannot read {}: {err}", set_path.display()))?;
-    let items = parse_eval_set(&text).map_err(|err| format!("{}: {err}", set_path.display()))?;
-    if items.is_empty() {
+    let entries =
+        parse_eval_entries(&text).map_err(|err| format!("{}: {err}", set_path.display()))?;
+    if entries.is_empty() {
         return Err(format!("eval set is empty: {}", set_path.display()));
     }
 
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|err| format!("failed to start eval runtime: {err}"))?;
-    let mut rows = Vec::with_capacity(items.len());
-    for (index, item) in items.iter().enumerate() {
-        eprintln!("cleanup-eval: {}/{} {}", index + 1, items.len(), item.id);
-        let pre_text = crate::audio_toolkit::text::rewrite_spoken_self_corrections(&item.input);
+    let rt = if server_target.is_none() {
+        Some(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|err| format!("failed to start eval runtime: {err}"))?,
+        )
+    } else {
+        None
+    };
+    let started = Instant::now();
+    let all_backtrack = entries.iter().all(|e| matches!(e, EvalEntry::Backtrack(_)));
+    let mut rows = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.iter().enumerate() {
+        eprintln!(
+            "cleanup-eval: {}/{} {}",
+            index + 1,
+            entries.len(),
+            entry.id()
+        );
+        let pre_text = crate::audio_toolkit::text::rewrite_spoken_self_corrections(entry.input());
         let (system_prompt, user_content) = cleanup_messages(&template, &pre_text);
-        // No token stream and no cancel. A refusal scores as a failed take.
-        let generated = rt
-            .block_on(crate::local_llm::generate_text(
-                model_path,
+        let generated = match (&server_target, &rt) {
+            (Some((srv, mid, no_think)), _) => post_chat_completion(
+                srv,
+                mid,
                 &system_prompt,
                 &user_content,
-                EVAL_MAX_TOKENS,
-                None,
-                None,
-            ))
-            .map_err(|err| err.to_string());
-        let pasted = eval_pasted_output(
-            &item.input,
-            generated.as_deref().map_err(String::as_str),
-            prompt_label == "local default",
-        );
-        rows.push(judge(item, pasted.as_deref().map_err(String::as_str)));
+                entry.max_tokens(),
+                *no_think,
+                Duration::from_secs(120),
+            )
+            .map(|raw| crate::local_llm::strip_think_blocks(&raw)),
+            (None, Some(rt)) => rt
+                .block_on(crate::local_llm::generate_text(
+                    args.eval_model.as_deref().unwrap(),
+                    &system_prompt,
+                    &user_content,
+                    entry.max_tokens(),
+                    None,
+                    None,
+                ))
+                .map_err(|err| err.to_string()),
+            _ => unreachable!(),
+        };
+        let scored_text = match entry {
+            EvalEntry::Backtrack(item) => eval_pasted_output(
+                &item.input,
+                generated.as_deref().map_err(String::as_str),
+                prompt_label == "local default",
+            ),
+            _ => generated.map(|raw| strip_invisible(&raw)),
+        };
+        let output = scored_text
+            .as_deref()
+            .map(strip_invisible)
+            .unwrap_or_default();
+        let score = score_entry(entry, scored_text.as_deref().map_err(String::as_str));
+        let (kind, has_drop) = match entry {
+            EvalEntry::Backtrack(item) => (item.kind, !item.drop_terms.is_empty()),
+            _ => (EvalKind::Keep, false),
+        };
+        rows.push(ReportRow {
+            id: entry.id().to_string(),
+            kind,
+            has_drop_terms: has_drop,
+            output,
+            score,
+        });
     }
-    // `process::exit` runs ggml's static destructors, and ggml-metal asserts if a
-    // model is still resident. Nothing between the first take and here returns early.
-    crate::local_llm::release_model();
-
+    if server_target.is_none() {
+        crate::local_llm::release_model();
+    }
+    let elapsed = started.elapsed().as_secs_f64();
+    let sec_per_sent = elapsed / rows.len() as f64;
     let summary = summarize(&rows);
+    let set_name = set_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("set");
+    let score_label = if all_backtrack && summary.retracts > 0 {
+        format!(
+            "M:{}/{} R:{}/{}",
+            summary.meaning_passed, summary.takes, summary.retraction_passed, summary.retracts
+        )
+    } else {
+        format!("{}/{}", summary.meaning_passed, summary.takes)
+    };
+    let mut report = render_report(&prompt_label, &model_label, &rows, &summary);
+    report += &format!("\nLatency: {elapsed:.2} s total ({sec_per_sent:.2} sec/sentence)\n\n| Set | Model | Score | sec/sentence | Status |\n| --- | --- | --- | ---: | --- |\n{}\n", render_summary_row(set_name, &model_label, &score_label, sec_per_sent, summary.passed()));
     eprintln!(
-        "cleanup-eval: {} (meaning {}/{}, retraction {}/{})",
-        verdict(summary.passed()),
-        summary.meaning_passed,
-        summary.takes,
-        summary.retraction_passed,
-        summary.retracts,
+        "cleanup-eval: {} ({score_label}, {sec_per_sent:.2}s/sent)",
+        verdict(summary.passed())
     );
-    let model = model_path.display().to_string();
-    write_report(
-        args.eval_out.as_deref(),
-        &render_report(&prompt_label, &model, &rows, &summary),
-    )?;
+    write_report(args.eval_out.as_deref(), &report)?;
     Ok(summary.passed())
 }
 
@@ -871,5 +1254,90 @@ mod tests {
         let retract_count = items.iter().filter(|i| i.kind == EvalKind::Retract).count();
         assert_eq!(keep_count, 15);
         assert_eq!(retract_count, 15);
+    }
+
+    #[test]
+    fn loopback_server_url_validation_accepts_loopback_and_rejects_remote() {
+        let p = "http";
+        for ok in [
+            "http://localhost:1234",
+            "http://localhost:11434/v1/",
+            &format!("{p}://{}:1234", Ipv4Addr::LOCALHOST),
+            &format!("{p}://[{}]:1234/v1", std::net::Ipv6Addr::LOCALHOST),
+        ] {
+            assert!(parse_loopback_server(ok).is_ok(), "accept {ok}");
+        }
+        for bad in [
+            "https://example.invalid:1234",
+            "http://example.com:1234",
+            &format!("{p}://{}:1234", Ipv4Addr::UNSPECIFIED),
+            "http://localhost:1234/other",
+            "http://user@localhost:1234",
+            "http://localhost",
+            "http://localhost:1234?a=1",
+        ] {
+            assert!(parse_loopback_server(bad).is_err(), "reject {bad}");
+        }
+    }
+
+    #[test]
+    fn mock_loopback_server_scores_items_and_reports_latency() {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let p = "http";
+        let srv_url = format!("{p}://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).unwrap();
+            let body = r#"{"choices":[{"message":{"content":"Send it to Devon."}}]}"#;
+            s.write_all(format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n", body.len()).as_bytes()).unwrap();
+            String::from_utf8_lossy(&buf[..n]).into_owned()
+        });
+        let server = parse_loopback_server(&srv_url).unwrap();
+        let reply = post_chat_completion(
+            &server,
+            "stub-model",
+            "sys",
+            "Send to Hannah, no, Devon.",
+            64,
+            true,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let req = handle.join().unwrap();
+        assert!(
+            reply == "Send it to Devon."
+                && req.contains("\"enable_thinking\":false")
+                && req.contains("\"reasoning_effort\":\"none\"")
+        );
+        assert!(render_summary_row(
+            "backtrack-30.jsonl",
+            "stub-model",
+            "M:1/1 R:1/1",
+            0.25,
+            true
+        )
+        .contains("| backtrack-30.jsonl | stub-model | M:1/1 R:1/1 | 0.25 | PASS |"));
+    }
+
+    #[test]
+    fn bundled_polish_long_and_names_sets_parse_and_score() {
+        let polish =
+            parse_eval_entries(include_str!("../../docs/eval/polish-dev-40.jsonl")).unwrap();
+        let long = parse_eval_entries(include_str!("../../docs/eval/long-6.jsonl")).unwrap();
+        let names = parse_eval_entries(include_str!("../../docs/eval/names-30.jsonl")).unwrap();
+        assert_eq!((polish.len(), long.len(), names.len()), (40, 6, 30));
+        assert!(
+            score_entry(&polish[0], Ok("The blue notebook costs $25 at the stall.")).meaning_ok
+                && !score_entry(&polish[0], Ok("wrong")).meaning_ok
+        );
+        assert!(
+            score_entry(&long[0], Ok("P1.\n\nP2.\n\nP3.")).meaning_ok
+                && !score_entry(&long[0], Ok("One.")).meaning_ok
+        );
+        assert!(
+            score_entry(&names[0], Ok("Seat for Saoirse Halvern.")).meaning_ok
+                && !score_entry(&names[0], Ok("Seat for saoirse halvern.")).meaning_ok
+        );
     }
 }

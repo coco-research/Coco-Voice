@@ -31,12 +31,187 @@ mod macos {
     const FIXTURE_IDS: [&str; 7] = ["M1", "M2", "M3", "M4", "M5", "U1", "L1"];
 
     #[derive(Parser)]
-    #[command(about = "Evaluate one local GGUF on seven approved notes fixtures")]
+    #[command(about = "Evaluate a local GGUF or loopback server on seven approved notes fixtures")]
     struct Args {
-        #[arg(long, value_name = "MODEL.gguf")]
-        model: PathBuf,
+        #[arg(long, value_name = "MODEL.gguf", conflicts_with = "server")]
+        model: Option<PathBuf>,
+        #[arg(long, value_name = "URL")]
+        server: Option<String>,
+        #[arg(long, value_name = "ID", requires = "server")]
+        model_id: Option<String>,
+        #[arg(long)]
+        disable_thinking: bool,
+        #[arg(long, conflicts_with = "disable_thinking")]
+        allow_thinking: bool,
         #[arg(long, value_name = "APPROVED_FIXTURE_DIR")]
         fixtures_dir: PathBuf,
+    }
+
+    #[derive(Clone)]
+    struct LoopbackServer {
+        addr: std::net::SocketAddr,
+        host_header: String,
+    }
+
+    fn parse_loopback_server(raw: &str) -> Result<LoopbackServer> {
+        use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+        let rest = raw
+            .trim()
+            .strip_prefix("http://")
+            .context("server must use http:// on loopback")?;
+        if rest.contains(['?', '#', '@']) {
+            bail!("server URL must not contain userinfo, query, or fragment");
+        }
+        let trimmed = rest.trim_end_matches('/');
+        let authority = trimmed
+            .strip_suffix("/v1")
+            .unwrap_or(trimmed)
+            .trim_end_matches('/');
+        if authority.contains('/') {
+            bail!("server URL must have no path other than optional /v1");
+        }
+        let (host, port_s) = if let Some(a) = authority.strip_prefix('[') {
+            a.split_once("]:")
+        } else {
+            authority.rsplit_once(':')
+        }
+        .context("server must specify :port")?;
+        let port: u16 = port_s
+            .parse()
+            .ok()
+            .filter(|p| *p > 0)
+            .context("invalid server port")?;
+        let ip = if host.eq_ignore_ascii_case("localhost") {
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        } else {
+            let p: IpAddr = host
+                .parse()
+                .context("host must be loopback IP or localhost")?;
+            if !p.is_loopback() {
+                bail!("host must be loopback");
+            }
+            p
+        };
+        Ok(LoopbackServer {
+            addr: SocketAddr::new(ip, port),
+            host_header: authority.to_string(),
+        })
+    }
+
+    struct LoopbackNotes {
+        server: LoopbackServer,
+        model_id: String,
+        disable_thinking: bool,
+    }
+    impl LoopbackNotes {
+        fn new(server: LoopbackServer, model_id: String, disable_thinking: bool) -> Self {
+            Self {
+                server,
+                model_id,
+                disable_thinking,
+            }
+        }
+    }
+    impl NotesGenerator for LoopbackNotes {
+        fn generate(&mut self, prompt: &str) -> Result<String> {
+            use std::io::{Read, Write};
+            let mut body = serde_json::json!({ "model": self.model_id, "messages": [{ "role": "user", "content": prompt }] });
+            if self.disable_thinking {
+                body["reasoning_effort"] = serde_json::json!("none");
+                body["chat_template_kwargs"] = serde_json::json!({ "enable_thinking": false });
+            }
+            let payload = body.to_string();
+            let req = format!("POST /v1/chat/completions HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", self.server.host_header, payload.len());
+            let mut stream = std::net::TcpStream::connect_timeout(
+                &self.server.addr,
+                std::time::Duration::from_secs(10),
+            )?;
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(300)));
+            stream.write_all(req.as_bytes())?;
+            let mut resp = Vec::new();
+            stream.read_to_end(&mut resp)?;
+            let split = resp
+                .windows(4)
+                .position(|w| w == b"\r\n\r\n")
+                .context("malformed HTTP response")?;
+            let headers = std::str::from_utf8(&resp[..split])?;
+            let status = headers
+                .lines()
+                .next()
+                .and_then(|l| l.split_whitespace().nth(1))
+                .and_then(|s| s.parse::<u16>().ok())
+                .unwrap_or(0);
+            if !(200..300).contains(&status) {
+                bail!("server returned HTTP {status}");
+            }
+            let mut raw = &resp[split + 4..];
+            let chunked = headers.lines().any(|l| {
+                l.to_ascii_lowercase().starts_with("transfer-encoding:")
+                    && l.to_ascii_lowercase().contains("chunked")
+            });
+            let decoded = if chunked {
+                let mut out = Vec::new();
+                loop {
+                    let p = raw
+                        .windows(2)
+                        .position(|w| w == b"\r\n")
+                        .context("bad chunk")?;
+                    let n = usize::from_str_radix(
+                        std::str::from_utf8(&raw[..p])?
+                            .split(';')
+                            .next()
+                            .unwrap_or("")
+                            .trim(),
+                        16,
+                    )?;
+                    raw = &raw[p + 2..];
+                    if n == 0 {
+                        break out;
+                    }
+                    if raw.len() < n + 2 {
+                        bail!("truncated chunk body");
+                    }
+                    out.extend_from_slice(&raw[..n]);
+                    raw = &raw[n + 2..];
+                }
+            } else {
+                raw.to_vec()
+            };
+            let json: serde_json::Value = serde_json::from_slice(&decoded)?;
+            json.pointer("/choices/0/message/content")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .context("missing choices[0].message.content")
+        }
+    }
+
+    enum EvalGen {
+        Local(LocalLlmNotes),
+        Server(LoopbackNotes),
+    }
+    impl NotesGenerator for EvalGen {
+        fn generate(&mut self, p: &str) -> Result<String> {
+            match self {
+                Self::Local(g) => g.generate(p),
+                Self::Server(g) => g.generate(p),
+            }
+        }
+        fn context_window(&mut self) -> Result<usize> {
+            match self {
+                Self::Local(g) => g.context_window(),
+                Self::Server(g) => g.context_window(),
+            }
+        }
+        fn extra_prompt_tokens(&self) -> usize {
+            match self {
+                Self::Local(g) => g.extra_prompt_tokens(),
+                Self::Server(g) => g.extra_prompt_tokens(),
+            }
+        }
+    }
+    enum EvalTarget {
+        Local(PathBuf),
+        Server(LoopbackServer, String, bool),
     }
 
     #[derive(Deserialize)]
@@ -273,7 +448,7 @@ mod macos {
                     .is_some_and(|owner| matches!(owner.trim(), "" | "-" | "->")))
     }
 
-    fn eval_meeting(fixture: &Fixture, model: &Path) -> Result<bool> {
+    fn eval_meeting(fixture: &Fixture, target: &EvalTarget) -> Result<(bool, f64)> {
         let dir = tempfile::tempdir().context("make a disposable notes store")?;
         let store = MeetingsStore::open(dir.path())?;
         let id = store.start_meeting(&fixture.title, "notes-eval")?;
@@ -287,8 +462,14 @@ mod macos {
         }
         store.finalise(id, false)?;
 
+        let inner = match target {
+            EvalTarget::Local(model) => EvalGen::Local(LocalLlmNotes::new(model.to_path_buf())),
+            EvalTarget::Server(srv, mid, no_think) => {
+                EvalGen::Server(LoopbackNotes::new(srv.clone(), mid.clone(), *no_think))
+            }
+        };
         let mut recorder = Recorder {
-            inner: LocalLlmNotes::new(model.to_path_buf()),
+            inner,
             counts: ReplyCounts::default(),
         };
         let started = Instant::now();
@@ -305,7 +486,7 @@ mod macos {
                 counts.note_prefix,
                 counts.stray,
             );
-            return Ok(false);
+            return Ok((false, seconds));
         };
         let lines = &report.lines;
         let [summaries, decisions, actions, asked] = ["summary", "decision", "action", "question"]
@@ -329,30 +510,59 @@ mod macos {
             fixture.id, owner_counts.strict, owners.len(), owner_counts.prose, owners.len(),
             counts.stopped_early, counts.note_prefix, counts.stray,
         );
-        Ok(passed)
+        Ok((passed, seconds))
     }
 
     pub(super) fn run() -> Result<()> {
         let args = Args::parse();
-        if args.model.extension().and_then(std::ffi::OsStr::to_str) != Some("gguf")
-            || !args.model.is_file()
-        {
-            bail!("--model must identify an existing local GGUF file");
-        }
+        let (label, target) = if let Some(raw) = args.server.as_deref() {
+            let mid = args
+                .model_id
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .context("--model-id is required with --server")?;
+            (
+                mid.clone(),
+                EvalTarget::Server(parse_loopback_server(raw)?, mid, !args.allow_thinking),
+            )
+        } else {
+            let model = args
+                .model
+                .clone()
+                .context("--model or --server is required")?;
+            if model.extension().and_then(std::ffi::OsStr::to_str) != Some("gguf")
+                || !model.is_file()
+            {
+                bail!("--model must identify an existing local GGUF file");
+            }
+            (
+                model
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                EvalTarget::Local(model),
+            )
+        };
         let fixtures = load_fixtures(&args.fixtures_dir)?;
-        println!(
-            "Model: {}",
-            args.model.file_name().unwrap_or_default().to_string_lossy()
-        );
+        println!("Model: {label}");
         println!("| Fixture | Result | Seconds | S/D/A/Q | Strict owners | Prose owners | Q | D1 | #398 | StoppedEarly | NOTE/stray |");
         println!("| --- | --- | ---: | --- | --- | --- | --- | --- | ---: | ---: | --- |");
-        let result = fixtures
-            .iter()
-            .try_fold(0, |passed, fixture| -> Result<usize> {
-                Ok(passed + usize::from(eval_meeting(fixture, &args.model)?))
-            });
-        release_local_llm_model();
-        println!("\nScore: {}/{} clean meetings", result?, FIXTURE_IDS.len());
+        let (passed, secs) =
+            fixtures
+                .iter()
+                .try_fold((0usize, 0.0f64), |(p, s), f| -> Result<_> {
+                    let (ok, dt) = eval_meeting(f, &target)?;
+                    Ok((p + usize::from(ok), s + dt))
+                })?;
+        if matches!(target, EvalTarget::Local(_)) {
+            release_local_llm_model();
+        }
+        println!(
+            "\nScore: {passed}/{} clean meetings ({:.2} s/meeting)",
+            FIXTURE_IDS.len(),
+            secs / FIXTURE_IDS.len() as f64
+        );
         Ok(())
     }
 
@@ -425,6 +635,37 @@ mod macos {
                 assert!(recorder.generate("Synthetic prompt").is_err());
                 assert_eq!(recorder.counts.stopped_early, expected);
             }
+        }
+
+        #[test]
+        fn loopback_notes_generator_calls_mock_server_and_rejects_remote() {
+            use std::io::{Read, Write};
+            assert!(parse_loopback_server("https://example.invalid:1234").is_err());
+            let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let p = "http";
+            let url = format!("{p}://{}", listener.local_addr().unwrap());
+            let handle = std::thread::spawn(move || {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap();
+                let body = r#"{"choices":[{"message":{"content":"SUMMARY: Ok [S1]"}}]}"#;
+                s.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+                String::from_utf8_lossy(&buf[..n]).into_owned()
+            });
+            let mut gen = LoopbackNotes::new(
+                parse_loopback_server(&url).unwrap(),
+                "stub-notes".into(),
+                true,
+            );
+            assert_eq!(gen.generate("Transcript line").unwrap(), "SUMMARY: Ok [S1]");
+            assert!(handle.join().unwrap().contains("\"enable_thinking\":false"));
         }
     }
 }
