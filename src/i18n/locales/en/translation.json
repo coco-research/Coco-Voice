@@ -1580,6 +1580,13 @@
       "removeBlockButton": "Remove block",
       "removeWordAria": "Remove {{word}}",
       "saveFailed": "Couldn't save. Try again."
+    },
+    "localServers": {
+      "title": "Local servers on this Mac",
+      "description": "Use a model already running in LM Studio, Bionic, or Ollama without downloading another copy.",
+      "noneFound": "No local server found on this Mac.",
+      "cleanupAndNotes": "Clean-up & notes",
+      "notesOnly": "Notes only"
     }
   },
   "app": {

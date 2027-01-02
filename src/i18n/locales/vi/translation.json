@@ -1580,6 +1580,13 @@
       "removeBlockButton": "Xóa khối",
       "removeWordAria": "Xóa {{word}}",
       "saveFailed": "Không thể lưu. Hãy thử lại."
+    },
+    "localServers": {
+      "title": "Máy chủ cục bộ trên máy Mac này",
+      "description": "Dùng mô hình đang chạy sẵn trong LM Studio, Bionic hoặc Ollama mà không cần tải bản khác.",
+      "noneFound": "Không tìm thấy máy chủ cục bộ trên máy Mac này.",
+      "cleanupAndNotes": "Dọn dẹp & ghi chú",
+      "notesOnly": "Chỉ ghi chú"
     }
   },
   "app": {

@@ -707,6 +707,22 @@ async rescanLocalModels() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async discoverLocalServers() : Promise<Result<LocalServerStatus[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_local_servers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async selectLocalServerModel(baseUrl: string, model: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("select_local_server_model", { baseUrl, model }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async updateMicrophoneMode(alwaysOn: boolean) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_microphone_mode", { alwaysOn }) };
@@ -1244,6 +1260,8 @@ reset_bindings: string[] }
 export type KeepDictationsChoice = { kind: "never" } | { kind: "hours24" } | { kind: "days30" } | { kind: "forever" } | { kind: "keep_latest"; count: number } | { kind: "days3" } | { kind: "weeks2" } | { kind: "months3" }
 export type KeyboardImplementation = "tauri" | "coco_voice_keys"
 export type LLMPrompt = { id: string; name: string; prompt: string }
+export type LocalServerModel = { server_id: string; server_label: string; base_url: string; id: string; cleanup_eligible: boolean; notes_eligible: boolean; supports_thinking_off: boolean }
+export type LocalServerStatus = { server_id: string; label: string; base_url: string; reachable: boolean; models: LocalServerModel[] }
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
 /**
  * Why a model is tagged: the numbers from its measured run.

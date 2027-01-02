@@ -4,7 +4,12 @@ import { Trans, useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { RefreshCcw } from "lucide-react";
-import { commands, type ModelInfo, type SavedBlock } from "@/bindings";
+import {
+  commands,
+  type LocalServerStatus,
+  type ModelInfo,
+  type SavedBlock,
+} from "@/bindings";
 import { CleanupMark } from "@/components/shared/CleanupMark";
 import {
   CLEANUP_NOTE,
@@ -804,6 +809,121 @@ const CleanupBanner: React.FC = () => {
   );
 };
 
+const LocalServersSection: React.FC = () => {
+  const { t } = useTranslation();
+  const { settings, refreshSettings } = useSettings();
+  const [servers, setServers] = useState<LocalServerStatus[]>([]);
+  const [checking, setChecking] = useState(false);
+  const [selectError, setSelectError] = useState<string | null>(null);
+  const probe = useCallback(async () => {
+    if (typeof commands.discoverLocalServers !== "function") return;
+    setChecking(true);
+    setSelectError(null);
+    try {
+      const r = await commands.discoverLocalServers();
+      if (r.status === "ok") setServers(r.data);
+    } catch {
+      setServers([]);
+    } finally {
+      setChecking(false);
+    }
+  }, []);
+  useEffect(() => {
+    void probe();
+  }, [probe]);
+  const models = servers.flatMap((s) => (s.reachable ? s.models : []));
+  const customUrl = settings?.post_process_providers
+    ?.find((p) => p.id === "custom")
+    ?.base_url?.replace(/\/+$/, "");
+  const activeModel = settings?.post_process_models?.custom ?? "";
+  const isCustomActive = settings?.post_process_provider_id === "custom";
+  const handleUse = async (baseUrl: string, modelId: string) => {
+    setSelectError(null);
+    const errText = t("v022.words.saveFailed");
+    try {
+      const r = await commands.selectLocalServerModel(baseUrl, modelId);
+      if (r.status === "ok") await refreshSettings();
+      else setSelectError(errText);
+    } catch {
+      setSelectError(errText);
+    }
+  };
+  return (
+    <SettingContainer
+      title={t("v022.localServers.title")}
+      description={t("v022.localServers.description")}
+      descriptionMode="tooltip"
+      layout="stacked"
+      grouped={true}
+    >
+      <div data-testid="local-servers-section" className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-mid-gray">
+            {checking
+              ? t("common.loading")
+              : models.length === 0
+                ? t("v022.localServers.noneFound")
+                : null}
+          </span>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={checking}
+            onClick={() => void probe()}
+          >
+            {t("settings.postProcessing.api.model.refreshModels")}
+          </Button>
+        </div>
+        {selectError ? (
+          <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+            {selectError}
+          </p>
+        ) : null}
+        {models.map((m) => {
+          const inUse =
+            isCustomActive &&
+            customUrl === m.base_url.replace(/\/+$/, "") &&
+            activeModel === m.id;
+          return (
+            <div
+              key={`${m.server_id}:${m.id}`}
+              className="flex items-center justify-between gap-3 rounded-lg border border-mid-gray/25 bg-background px-3 py-2 text-xs"
+            >
+              <div className="min-w-0">
+                <div className="truncate font-semibold text-text">{m.id}</div>
+                <div className="text-mid-gray">
+                  {m.server_label} ·{" "}
+                  {t(
+                    m.cleanup_eligible
+                      ? "v022.localServers.cleanupAndNotes"
+                      : "v022.localServers.notesOnly",
+                  )}
+                </div>
+              </div>
+              {inUse ? (
+                <span className="shrink-0 font-semibold text-logo-primary">
+                  {t("v022.models.inUse")}
+                </span>
+              ) : (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  disabled={!m.cleanup_eligible}
+                  onClick={() => void handleUse(m.base_url, m.id)}
+                >
+                  {t("v022.models.useButton")}
+                </Button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </SettingContainer>
+  );
+};
+
 export const PostProcessingSettings: React.FC = () => {
   const { t } = useTranslation();
   const { getSetting } = useSettings();
@@ -839,6 +959,7 @@ export const PostProcessingSettings: React.FC = () => {
 
       <div id={API_SECTION_ID}>
         <SettingsGroup title={t("settings.postProcessing.api.title")}>
+          <LocalServersSection />
           <PostProcessingSettingsApi />
         </SettingsGroup>
       </div>

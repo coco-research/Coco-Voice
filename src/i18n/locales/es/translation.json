@@ -1580,6 +1580,13 @@
       "removeBlockButton": "Eliminar bloque",
       "removeWordAria": "Eliminar {{word}}",
       "saveFailed": "No se pudo guardar. Inténtalo de nuevo."
+    },
+    "localServers": {
+      "title": "Servidores locales en este Mac",
+      "description": "Usa un modelo que ya esté en ejecución en LM Studio, Bionic u Ollama sin descargar otra copia.",
+      "noneFound": "No se encontró ningún servidor local en este Mac.",
+      "cleanupAndNotes": "Limpieza y notas",
+      "notesOnly": "Solo notas"
     }
   },
   "app": {

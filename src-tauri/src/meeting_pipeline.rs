@@ -1699,12 +1699,67 @@ fn finish_notes_failure(
     AfterStopOutcome::Failed { reason }
 }
 
-/// Resolve the on-device clean-up model path on macOS only.
+#[cfg(target_os = "macos")]
+enum ResolvedNotesGenerator {
+    OnDevice(crate::meeting_notes_runner::LocalLlmNotes),
+    LocalServer(crate::llm_client::LocalServerNotes),
+}
+
+#[cfg(target_os = "macos")]
+macro_rules! fwd_notes {
+    ($self:expr, $m:ident $(, $a:expr)*) => {
+        match $self {
+            Self::OnDevice(g) => g.$m($($a),*),
+            Self::LocalServer(g) => g.$m($($a),*),
+        }
+    };
+}
+
+#[cfg(target_os = "macos")]
+impl NotesGenerator for ResolvedNotesGenerator {
+    fn generate(&mut self, p: &str) -> Result<String> {
+        fwd_notes!(self, generate, p)
+    }
+    fn call_timeout(&self) -> Duration {
+        fwd_notes!(self, call_timeout)
+    }
+    fn generate_with_deadline(
+        &mut self,
+        p: &str,
+        c: &crate::meeting_notes_runner::NotesCall,
+    ) -> Result<String> {
+        fwd_notes!(self, generate_with_deadline, p, c)
+    }
+    fn context_window_with_deadline(
+        &mut self,
+        c: &crate::meeting_notes_runner::NotesCall,
+    ) -> Result<usize> {
+        fwd_notes!(self, context_window_with_deadline, c)
+    }
+    fn context_window(&mut self) -> Result<usize> {
+        fwd_notes!(self, context_window)
+    }
+    fn set_job_piece_count(&mut self, n: usize) {
+        fwd_notes!(self, set_job_piece_count, n)
+    }
+    fn extra_prompt_tokens(&self) -> usize {
+        fwd_notes!(self, extra_prompt_tokens)
+    }
+}
+
+/// Resolve the local notes generator on macOS: prefers a user-selected loopback
+/// server (`custom` provider on localhost/127.0.0.1/::1), else the local GGUF.
 #[cfg(target_os = "macos")]
 fn resolve_local_notes_generator(
     app: &AppHandle,
-) -> Result<crate::meeting_notes_runner::LocalLlmNotes, NotesFailReason> {
+) -> Result<ResolvedNotesGenerator, NotesFailReason> {
     let app_settings = settings::get_settings(app);
+    if let Some((base_url, model)) = crate::local_server::selected_local_notes_server(&app_settings)
+    {
+        let gen = crate::llm_client::LocalServerNotes::new(base_url, model)
+            .map_err(|_| NotesFailReason::NoModel)?;
+        return Ok(ResolvedNotesGenerator::LocalServer(gen));
+    }
     let model_id = app_settings
         .post_process_models
         .get(LOCAL_LLM_PROVIDER_ID)
@@ -1718,7 +1773,9 @@ fn resolve_local_notes_generator(
         .get_model_path(model_id)
         .or_else(|_| mm.get_model_path(LOCAL_LLM_DEFAULT_MODEL_ID))
         .map_err(|_| NotesFailReason::NoModel)?;
-    Ok(crate::meeting_notes_runner::LocalLlmNotes::new(model_path))
+    Ok(ResolvedNotesGenerator::OnDevice(
+        crate::meeting_notes_runner::LocalLlmNotes::new(model_path),
+    ))
 }
 
 #[cfg(not(target_os = "macos"))]
