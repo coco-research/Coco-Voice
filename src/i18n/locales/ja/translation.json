@@ -1422,12 +1422,15 @@
       "badge": "この Mac におすすめ",
       "summary": "{{model}} · {{size}}",
       "reasonCompact8Gb": "{{ramGb}} GB のメモリと言語に最適な選択です。",
-      "reasonBalanced16Gb": "{{ramGb}} GB のメモリ向けの 10 言語対応バランスモデルです。",
+      "reasonBalanced16Gb": "{{ramGb}} GBメモリ向けのバランスの取れた{{languageCount}}言語モデルです。",
+      "reasonBalanced16GbUnlisted": "{{ramGb}} GBメモリ向けのバランスの取れたモデルです。",
       "reasonLarge24Gb": "{{ramGb}} GB のメモリ向けの最高精度の検証済みモデルです。",
       "reasonHeadroom64Gb": "{{ramGb}} GB の余裕あるメモリ向けの最高精度の検証済みモデルです。",
-      "reasonLanguageFallback": "{{language}} 向けの多言語モデルです（小型モデルは英語と中国語のみ対応）。",
-      "reasonLanguageFallbackAuto": "自動言語検出向けの多言語モデルです（小型モデルは英語と中国語のみ対応）。",
-      "reasonDefault": "オンデバイス整形向けの 10 言語対応バランスモデルです。"
+      "reasonLanguageFallback": "{{language}}向けの多言語モデルです（他の候補は英語と中国語のみ対応）。",
+      "reasonLanguageFallbackAuto": "自動言語検出向けの多言語モデルです（他の候補は英語と中国語のみ対応）。",
+      "reasonLanguageUnlisted": "{{language}}を明記した検証済みモデルがないため、最も広い多言語モデルを選びます。",
+      "reasonDefault": "ローカル整形向けのバランスの取れた{{languageCount}}言語モデルです。",
+      "reasonDefaultUnlisted": "ローカル整形向けのバランスの取れたモデルです。"
     },
     "models": {
       "cleanupNotesHeading": "整形とノート：この Mac で動作",

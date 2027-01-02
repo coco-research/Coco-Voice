@@ -1422,12 +1422,15 @@
       "badge": "Bu Mac için önerilen",
       "summary": "{{model}} · {{size}}",
       "reasonCompact8Gb": "{{ramGb}} GB bellek ve diliniz için en iyi uyum.",
-      "reasonBalanced16Gb": "{{ramGb}} GB bellek için dengeli 10 dil seçimi.",
+      "reasonBalanced16Gb": "{{ramGb}} GB bellek için dengeli {{languageCount}} dilli seçim.",
+      "reasonBalanced16GbUnlisted": "{{ramGb}} GB bellek için dengeli seçim.",
       "reasonLarge24Gb": "{{ramGb}} GB bellek için en yüksek doğruluklu onaylı model.",
       "reasonHeadroom64Gb": "{{ramGb}} GB bellekte geniş payla en yüksek doğruluklu onaylı model.",
-      "reasonLanguageFallback": "{{language}} için çok dilli seçim (daha küçük modeller yalnızca İngilizce ve Çince destekler).",
-      "reasonLanguageFallbackAuto": "Otomatik dil algılama için çok dilli seçim (daha küçük modeller yalnızca İngilizce ve Çince destekler).",
-      "reasonDefault": "Cihaz üzerinde temizleme için dengeli 10 dil modeli."
+      "reasonLanguageFallback": "{{language}} için çok dilli seçim (diğer adaylar yalnızca İngilizce ve Çince kapsar).",
+      "reasonLanguageFallbackAuto": "Otomatik dil algılama için çok dilli seçim (diğer adaylar yalnızca İngilizce ve Çince kapsar).",
+      "reasonLanguageUnlisted": "Kontrol edilen hiçbir model {{language}} dilini listelemiyor; en geniş çok dilli seçim kullanılıyor.",
+      "reasonDefault": "Yerel temizleme için dengeli {{languageCount}} dilli model.",
+      "reasonDefaultUnlisted": "Yerel temizleme için dengeli model."
     },
     "models": {
       "cleanupNotesHeading": "Temizleme ve notlar: bu Mac'te çalışır",

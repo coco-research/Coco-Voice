@@ -1422,12 +1422,15 @@
       "badge": "Aanbevolen voor deze Mac",
       "summary": "{{model}} · {{size}}",
       "reasonCompact8Gb": "Beste keuze voor {{ramGb}} GB geheugen en jouw taal.",
-      "reasonBalanced16Gb": "Gebalanceerde keuze voor 10 talen bij {{ramGb}} GB geheugen.",
+      "reasonBalanced16Gb": "Gebalanceerde keuze met {{languageCount}} talen voor {{ramGb}} GB geheugen.",
+      "reasonBalanced16GbUnlisted": "Gebalanceerde keuze voor {{ramGb}} GB geheugen.",
       "reasonLarge24Gb": "Nauwkeurigste geverifieerde model voor {{ramGb}} GB geheugen.",
       "reasonHeadroom64Gb": "Nauwkeurigste geverifieerde model met ruime marge op {{ramGb}} GB.",
-      "reasonLanguageFallback": "Meertalige keuze voor {{language}} (kleinere modellen ondersteunen alleen Engels en Chinees).",
-      "reasonLanguageFallbackAuto": "Meertalige keuze voor automatische taaldetectie (kleinere modellen ondersteunen alleen Engels en Chinees).",
-      "reasonDefault": "Gebalanceerd model voor 10 talen voor opschoning op het apparaat."
+      "reasonLanguageFallback": "Meertalige keuze voor {{language}} (andere kandidaten ondersteunen alleen Engels en Chinees).",
+      "reasonLanguageFallbackAuto": "Meertalige keuze voor automatische taaldetectie (andere kandidaten ondersteunen alleen Engels en Chinees).",
+      "reasonLanguageUnlisted": "Geen enkel gecontroleerd model vermeldt {{language}}; de breedste meertalige keuze wordt gebruikt.",
+      "reasonDefault": "Gebalanceerd model met {{languageCount}} talen voor lokale opschoning.",
+      "reasonDefaultUnlisted": "Gebalanceerd model voor lokale opschoning."
     },
     "models": {
       "cleanupNotesHeading": "Opschonen en notities: draait op deze Mac",

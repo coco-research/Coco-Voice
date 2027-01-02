@@ -135,6 +135,22 @@ fn candidate_rank_key(d: &ModelDescriptor) -> (i32, bool, Reverse<u32>, i32) {
     )
 }
 
+#[cfg(target_os = "macos")]
+pub fn recommend_cleanup_model_for_current_platform(
+    dictation_language: &str,
+    catalog: &[ModelDescriptor],
+) -> Option<HardwareModelRecommendation> {
+    recommend_cleanup_model(detect_mac_ram_gb(), dictation_language, catalog)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn recommend_cleanup_model_for_current_platform(
+    _dictation_language: &str,
+    _catalog: &[ModelDescriptor],
+) -> Option<HardwareModelRecommendation> {
+    None
+}
+
 pub fn recommend_cleanup_model(
     ram_gb: Option<u64>,
     dictation_language: &str,
@@ -193,11 +209,20 @@ pub fn recommend_cleanup_model(
         (fallback, true)
     };
 
+    let lang_count = model_languages(chosen).len();
+    let chosen_lists_language =
+        base_lang != "auto" && supports_dictation_language(chosen, &base_lang);
     let mut reason_params = HashMap::new();
     if let Some(gb) = ram_gb {
         reason_params.insert("ramGb".to_string(), gb.to_string());
     }
-    let reason_key = if language_fallback {
+    if lang_count > 0 {
+        reason_params.insert("languageCount".to_string(), lang_count.to_string());
+    }
+    let reason_key = if base_lang != "auto" && !chosen_lists_language {
+        reason_params.insert("language".to_string(), base_lang);
+        "v022.hardwareModel.reasonLanguageUnlisted"
+    } else if language_fallback {
         if base_lang == "auto" {
             "v022.hardwareModel.reasonLanguageFallbackAuto"
         } else {
@@ -205,11 +230,21 @@ pub fn recommend_cleanup_model(
             "v022.hardwareModel.reasonLanguageFallback"
         }
     } else if ram_gb.is_none() {
-        "v022.hardwareModel.reasonDefault"
+        if lang_count > 0 {
+            "v022.hardwareModel.reasonDefault"
+        } else {
+            "v022.hardwareModel.reasonDefaultUnlisted"
+        }
     } else {
         match ram_class {
             MacRamClass::Ram8Gb => "v022.hardwareModel.reasonCompact8Gb",
-            MacRamClass::Ram16Gb => "v022.hardwareModel.reasonBalanced16Gb",
+            MacRamClass::Ram16Gb => {
+                if lang_count > 0 {
+                    "v022.hardwareModel.reasonBalanced16Gb"
+                } else {
+                    "v022.hardwareModel.reasonBalanced16GbUnlisted"
+                }
+            }
             MacRamClass::Ram24To36Gb => "v022.hardwareModel.reasonLarge24Gb",
             MacRamClass::Ram64PlusGb => "v022.hardwareModel.reasonHeadroom64Gb",
         }
@@ -350,12 +385,52 @@ mod tests {
             assert_eq!(rec.model_id, QWEN3_2507_ID);
             assert!(!rec.language_fallback);
             assert_eq!(rec.reason_key, key);
+            assert_eq!(
+                rec.reason_params.get("languageCount").map(String::as_str),
+                Some("10")
+            );
         }
+
+        // Dynamic languageCount for non-10-language and unlisted-language models (M1).
+        let two_lang = vec![synthetic_llm(
+            "en-zh-16",
+            2_500,
+            &["en", "zh"],
+            0.95,
+            0.6,
+            true,
+            Some(1),
+        )];
+        let r16_two = recommend_cleanup_model(Some(16), "en", &two_lang).unwrap();
+        assert_eq!(r16_two.reason_key, "v022.hardwareModel.reasonBalanced16Gb");
+        assert_eq!(
+            r16_two
+                .reason_params
+                .get("languageCount")
+                .map(String::as_str),
+            Some("2")
+        );
+
+        let zero_lang = vec![synthetic_llm(
+            "unlisted-16",
+            2_500,
+            &[],
+            0.95,
+            0.6,
+            true,
+            Some(1),
+        )];
+        let r16_zero = recommend_cleanup_model(Some(16), "auto", &zero_lang).unwrap();
+        assert_eq!(
+            r16_zero.reason_key,
+            "v022.hardwareModel.reasonLanguageFallbackAuto"
+        );
+        assert!(!r16_zero.reason_params.contains_key("languageCount"));
     }
 
     #[test]
     fn recommend_cleanup_model_enforces_multilingual_guard() {
-        for lang in ["fr", "de", "es", "ja", "hi"] {
+        for lang in ["fr", "de", "es", "ja"] {
             let rec = recommend_cleanup_model(Some(8), lang, &CATALOG).expect("8gb fallback");
             assert_eq!(rec.model_id, QWEN3_2507_ID, "lang={lang}");
             assert!(rec.language_fallback, "lang={lang}");
@@ -363,6 +438,17 @@ mod tests {
             assert_eq!(
                 rec.reason_params.get("language").map(String::as_str),
                 Some(lang)
+            );
+        }
+        // Unlisted language (e.g. Hindi): never falsely claim "Multilingual pick for hi".
+        for ram in [Some(8), Some(16)] {
+            let rec = recommend_cleanup_model(ram, "hi", &CATALOG).expect("hi unlisted");
+            assert_eq!(rec.model_id, QWEN3_2507_ID);
+            assert!(rec.language_fallback);
+            assert_eq!(rec.reason_key, "v022.hardwareModel.reasonLanguageUnlisted");
+            assert_eq!(
+                rec.reason_params.get("language").map(String::as_str),
+                Some("hi")
             );
         }
         let r_auto = recommend_cleanup_model(Some(8), "auto", &CATALOG).expect("8gb auto");
@@ -375,11 +461,6 @@ mod tests {
 
         assert!(
             !recommend_cleanup_model(Some(16), "fr", &CATALOG)
-                .unwrap()
-                .language_fallback
-        );
-        assert!(
-            recommend_cleanup_model(Some(16), "hi", &CATALOG)
                 .unwrap()
                 .language_fallback
         );
@@ -415,6 +496,10 @@ mod tests {
         assert_eq!(r32_fr.model_id, QWEN3_2507_ID);
         assert!(r32_fr.language_fallback);
         assert_eq!(
+            r32_fr.reason_key,
+            "v022.hardwareModel.reasonLanguageFallback"
+        );
+        assert_eq!(
             recommend_cleanup_model(Some(32), "auto", &catalog)
                 .unwrap()
                 .model_id,
@@ -437,6 +522,15 @@ mod tests {
             None,
         )];
         assert!(recommend_cleanup_model(Some(8), "fr", &only_en_zh).is_none());
+    }
+
+    #[test]
+    fn platform_recommendation_matches_os_policy() {
+        let rec = recommend_cleanup_model_for_current_platform("en", &CATALOG);
+        #[cfg(target_os = "macos")]
+        assert!(rec.is_some());
+        #[cfg(not(target_os = "macos"))]
+        assert!(rec.is_none());
     }
 
     #[cfg(target_os = "macos")]

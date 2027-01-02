@@ -1422,12 +1422,15 @@
       "badge": "מומלץ עבור Mac זה",
       "summary": "{{model}} · {{size}}",
       "reasonCompact8Gb": "ההתאמה הטובה ביותר עבור {{ramGb}} GB זיכרון והשפה שלך.",
-      "reasonBalanced16Gb": "בחירה מאוזנת ל-10 שפות עבור {{ramGb}} GB זיכרון.",
+      "reasonBalanced16Gb": "בחירה מאוזנת ל-{{languageCount}} שפות עבור {{ramGb}} GB זיכרון.",
+      "reasonBalanced16GbUnlisted": "בחירה מאוזנת עבור {{ramGb}} GB זיכרון.",
       "reasonLarge24Gb": "המודל המאומת המדויק ביותר עבור {{ramGb}} GB זיכרון.",
       "reasonHeadroom64Gb": "המודל המאומת המדויק ביותר עם מרווח נוח על {{ramGb}} GB.",
-      "reasonLanguageFallback": "בחירה רב-לשונית עבור {{language}} (מודלים קטנים תומכים באנגלית ובסינית בלבד).",
-      "reasonLanguageFallbackAuto": "בחירה רב-לשונית לזיהוי שפה אוטומטי (מודלים קטנים תומכים באנגלית ובסינית בלבד).",
-      "reasonDefault": "מודל מאוזן ל-10 שפות לניקוי מקומי במכשיר."
+      "reasonLanguageFallback": "בחירה רב-לשונית עבור {{language}} (מועמדים אחרים מכסים אנגלית וסינית בלבד).",
+      "reasonLanguageFallbackAuto": "בחירה רב-לשונית לזיהוי שפה אוטומטי (מועמדים אחרים מכסים אנגלית וסינית בלבד).",
+      "reasonLanguageUnlisted": "אף מודל בדוק אינו מפרט את {{language}}; נעשה שימוש בבחירה הרב-לשונית הרחבה ביותר.",
+      "reasonDefault": "מודל מאוזן ל-{{languageCount}} שפות לניקוי מקומי.",
+      "reasonDefaultUnlisted": "מודל מאוזן לניקוי מקומי."
     },
     "models": {
       "cleanupNotesHeading": "ניקוי וסיכומים: רץ על ה-Mac הזה",

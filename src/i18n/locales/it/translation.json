@@ -1422,12 +1422,15 @@
       "badge": "Consigliato per questo Mac",
       "summary": "{{model}} · {{size}}",
       "reasonCompact8Gb": "Scelta ideale per {{ramGb}} GB di memoria e la tua lingua.",
-      "reasonBalanced16Gb": "Scelta equilibrata in 10 lingue per {{ramGb}} GB di memoria.",
+      "reasonBalanced16Gb": "Scelta equilibrata in {{languageCount}} lingue per {{ramGb}} GB di memoria.",
+      "reasonBalanced16GbUnlisted": "Scelta equilibrata per {{ramGb}} GB di memoria.",
       "reasonLarge24Gb": "Modello verificato più preciso per {{ramGb}} GB di memoria.",
       "reasonHeadroom64Gb": "Modello verificato più preciso con ampio margine su {{ramGb}} GB.",
-      "reasonLanguageFallback": "Scelta multilingua per {{language}} (i modelli più piccoli coprono solo inglese e cinese).",
-      "reasonLanguageFallbackAuto": "Scelta multilingua per il rilevamento automatico (i modelli più piccoli coprono solo inglese e cinese).",
-      "reasonDefault": "Modello equilibrato in 10 lingue per la pulizia sul dispositivo."
+      "reasonLanguageFallback": "Scelta multilingue per {{language}} (gli altri candidati coprono solo inglese e cinese).",
+      "reasonLanguageFallbackAuto": "Scelta multilingue per il rilevamento automatico (gli altri candidati coprono solo inglese e cinese).",
+      "reasonLanguageUnlisted": "Nessun modello verificato include {{language}}; in uso la scelta multilingue più ampia.",
+      "reasonDefault": "Modello equilibrato in {{languageCount}} lingue per la pulizia locale.",
+      "reasonDefaultUnlisted": "Modello equilibrato per la pulizia locale."
     },
     "models": {
       "cleanupNotesHeading": "Pulizia e note: gira su questo Mac",

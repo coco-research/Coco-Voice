@@ -87,13 +87,51 @@ describe("HardwareModelRecommendationNote (S5)", () => {
             display_name: "Qwen3 4B Instruct (Aug 2025)",
             size_mb: 2381,
             reason_key: "v022.hardwareModel.reasonLanguageFallback",
-            reason_params: { ramGb: "8", language: "fr" },
+            reason_params: { ramGb: "8", language: "fr", languageCount: "10" },
             language_fallback: true,
           }}
         />
       </I18nextProvider>,
     );
     expect(fallbackHtml).toContain("Multilingual pick for fr");
+    expect(fallbackHtml).not.toContain("smaller models");
+
+    const balancedTwoLangHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <Note
+          recommendation={{
+            ram_gb: 16,
+            ram_class: "16gb",
+            model_id: "example/two-lang",
+            display_name: "Two Lang Model",
+            size_mb: 2500,
+            reason_key: "v022.hardwareModel.reasonBalanced16Gb",
+            reason_params: { ramGb: "16", languageCount: "2" },
+            language_fallback: false,
+          }}
+        />
+      </I18nextProvider>,
+    );
+    expect(balancedTwoLangHtml).toContain("Balanced 2-language fit for 16 GB");
+
+    const unlistedLangHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <Note
+          recommendation={{
+            ram_gb: 16,
+            ram_class: "16gb",
+            model_id:
+              "unsloth/Qwen3-4B-Instruct-2507-GGUF/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+            display_name: "Qwen3 4B Instruct (Aug 2025)",
+            size_mb: 2381,
+            reason_key: "v022.hardwareModel.reasonLanguageUnlisted",
+            reason_params: { ramGb: "16", language: "hi", languageCount: "10" },
+            language_fallback: true,
+          }}
+        />
+      </I18nextProvider>,
+    );
+    expect(unlistedLangHtml).toContain("No checked model lists hi");
   });
 
   test("renders nothing when recommendation is null", async () => {

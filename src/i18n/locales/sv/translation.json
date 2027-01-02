@@ -1422,12 +1422,15 @@
       "badge": "Rekommenderas för denna Mac",
       "summary": "{{model}} · {{size}}",
       "reasonCompact8Gb": "Bästa valet för {{ramGb}} GB minne och ditt språk.",
-      "reasonBalanced16Gb": "Balanserat val för 10 språk med {{ramGb}} GB minne.",
+      "reasonBalanced16Gb": "Balanserat val med {{languageCount}} språk för {{ramGb}} GB minne.",
+      "reasonBalanced16GbUnlisted": "Balanserat val för {{ramGb}} GB minne.",
       "reasonLarge24Gb": "Mest träffsäkra verifierade modell för {{ramGb}} GB minne.",
       "reasonHeadroom64Gb": "Mest träffsäkra verifierade modell med god marginal på {{ramGb}} GB.",
-      "reasonLanguageFallback": "Flerspråkigt val för {{language}} (mindre modeller täcker bara engelska och kinesiska).",
-      "reasonLanguageFallbackAuto": "Flerspråkigt val för automatisk språkdetektering (mindre modeller täcker bara engelska och kinesiska).",
-      "reasonDefault": "Balanserad modell för 10 språk för lokal rensning."
+      "reasonLanguageFallback": "Flerspråkigt val för {{language}} (andra kandidater täcker bara engelska och kinesiska).",
+      "reasonLanguageFallbackAuto": "Flerspråkigt val för automatisk språkdetektering (andra kandidater täcker bara engelska och kinesiska).",
+      "reasonLanguageUnlisted": "Ingen kontrollerad modell listar {{language}}; bredaste flerspråkiga valet används.",
+      "reasonDefault": "Balanserad modell med {{languageCount}} språk för lokal rensning.",
+      "reasonDefaultUnlisted": "Balanserad modell för lokal rensning."
     },
     "models": {
       "cleanupNotesHeading": "Rensning och anteckningar: körs på denna Mac",

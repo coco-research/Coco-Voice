@@ -1422,12 +1422,15 @@
       "badge": "موصى به لهذا الـ Mac",
       "summary": "{{model}} · {{size}}",
       "reasonCompact8Gb": "أنسب خيار لذاكرة {{ramGb}} غيغابايت ولغتك.",
-      "reasonBalanced16Gb": "خيار متوازن يدعم 10 لغات لذاكرة {{ramGb}} غيغابايت.",
+      "reasonBalanced16Gb": "خيار متوازن يدعم {{languageCount}} لغات لذاكرة {{ramGb}} غيغابايت.",
+      "reasonBalanced16GbUnlisted": "خيار متوازن لذاكرة {{ramGb}} غيغابايت.",
       "reasonLarge24Gb": "أدق نموذج موثق لذاكرة {{ramGb}} غيغابايت.",
       "reasonHeadroom64Gb": "أدق نموذج موثق مع مساحة وفيرة على ذاكرة {{ramGb}} غيغابايت.",
-      "reasonLanguageFallback": "اختيار متعدد اللغات للغة {{language}} (النماذج الأصغر تدعم الإنجليزية والصينية فقط).",
-      "reasonLanguageFallbackAuto": "اختيار متعدد اللغات للكشف التلقائي عن اللغة (النماذج الأصغر تدعم الإنجليزية والصينية فقط).",
-      "reasonDefault": "نموذج متوازن يدعم 10 لغات للتنقيح على الجهاز."
+      "reasonLanguageFallback": "خيار متعدد اللغات للغة {{language}} (المرشحات الأخرى تدعم الإنجليزية والصينية فقط).",
+      "reasonLanguageFallbackAuto": "خيار متعدد اللغات للاكتشاف التلقائي للغة (المرشحات الأخرى تدعم الإنجليزية والصينية فقط).",
+      "reasonLanguageUnlisted": "لا يوجد نموذج مُتحقق يدرج {{language}}؛ يتم استخدام أوسع خيار متعدد اللغات.",
+      "reasonDefault": "نموذج متوازن يدعم {{languageCount}} لغات للتنقيح المحلي.",
+      "reasonDefaultUnlisted": "نموذج متوازن للتنقيح المحلي."
     },
     "models": {
       "cleanupNotesHeading": "التنقيح والملاحظات: يعمل على هذا Mac",

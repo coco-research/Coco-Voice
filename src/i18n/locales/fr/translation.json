@@ -1422,12 +1422,15 @@
       "badge": "Recommandé pour ce Mac",
       "summary": "{{model}} · {{size}}",
       "reasonCompact8Gb": "Meilleur choix pour {{ramGb}} Go de mémoire et votre langue.",
-      "reasonBalanced16Gb": "Choix équilibré en 10 langues pour {{ramGb}} Go de mémoire.",
+      "reasonBalanced16Gb": "Choix équilibré en {{languageCount}} langues pour {{ramGb}} Go de mémoire.",
+      "reasonBalanced16GbUnlisted": "Choix équilibré pour {{ramGb}} Go de mémoire.",
       "reasonLarge24Gb": "Modèle vérifié le plus précis pour {{ramGb}} Go de mémoire.",
       "reasonHeadroom64Gb": "Modèle vérifié le plus précis avec une large marge sur {{ramGb}} Go.",
-      "reasonLanguageFallback": "Choix multilingue pour {{language}} (les petits modèles ne couvrent que l’anglais et le chinois).",
-      "reasonLanguageFallbackAuto": "Choix multilingue pour la détection automatique (les petits modèles ne couvrent que l’anglais et le chinois).",
-      "reasonDefault": "Modèle équilibré en 10 langues pour le nettoyage local."
+      "reasonLanguageFallback": "Choix multilingue pour {{language}} (les autres candidats ne couvrent que l’anglais et le chinois).",
+      "reasonLanguageFallbackAuto": "Choix multilingue pour la détection automatique (les autres candidats ne couvrent que l’anglais et le chinois).",
+      "reasonLanguageUnlisted": "Aucun modèle vérifié n’inclut {{language}} ; utilisation du choix multilingue le plus large.",
+      "reasonDefault": "Modèle équilibré en {{languageCount}} langues pour le nettoyage local.",
+      "reasonDefaultUnlisted": "Modèle équilibré pour le nettoyage local."
     },
     "models": {
       "cleanupNotesHeading": "Nettoyage et notes : fonctionne sur ce Mac",

@@ -1422,12 +1422,15 @@
       "badge": "推荐用于此 Mac",
       "summary": "{{model}} · {{size}}",
       "reasonCompact8Gb": "最适合 {{ramGb}} GB 内存和当前语言。",
-      "reasonBalanced16Gb": "适合 {{ramGb}} GB 内存的均衡 10 语言模型。",
+      "reasonBalanced16Gb": "适合 {{ramGb}} GB 内存的均衡 {{languageCount}} 语言选择。",
+      "reasonBalanced16GbUnlisted": "适合 {{ramGb}} GB 内存的均衡选择。",
       "reasonLarge24Gb": "适合 {{ramGb}} GB 内存的最高准确度已验证模型。",
       "reasonHeadroom64Gb": "在 {{ramGb}} GB 内存上余量充足的最高准确度已验证模型。",
-      "reasonLanguageFallback": "针对 {{language}} 的多语言选择（较小模型仅支持英文和中文）。",
-      "reasonLanguageFallbackAuto": "针对自动语言检测的多语言选择（较小模型仅支持英文和中文）。",
-      "reasonDefault": "适合设备端整理的均衡 10 语言模型。"
+      "reasonLanguageFallback": "适用于 {{language}} 的多语言选择（其他候选模型仅支持中文和英文）。",
+      "reasonLanguageFallbackAuto": "适用于自动语言检测的多语言选择（其他候选模型仅支持中文和英文）。",
+      "reasonLanguageUnlisted": "没有已校验模型列出 {{language}}；将使用覆盖最广的多语言选择。",
+      "reasonDefault": "适合本地整理的均衡 {{languageCount}} 语言模型。",
+      "reasonDefaultUnlisted": "适合本地整理的均衡模型。"
     },
     "models": {
       "cleanupNotesHeading": "润色与笔记：在此 Mac 上运行",

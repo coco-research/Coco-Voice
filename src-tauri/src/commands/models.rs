@@ -31,11 +31,12 @@ pub async fn get_recommended_cleanup_model(
     app_handle: AppHandle,
 ) -> Result<Option<crate::hardware_tier::HardwareModelRecommendation>, String> {
     let language = get_settings(&app_handle).selected_language;
-    Ok(crate::hardware_tier::recommend_cleanup_model(
-        crate::hardware_tier::detect_mac_ram_gb(),
-        &language,
-        &crate::catalog::CATALOG,
-    ))
+    Ok(
+        crate::hardware_tier::recommend_cleanup_model_for_current_platform(
+            &language,
+            &crate::catalog::CATALOG,
+        ),
+    )
 }
 
 /// Re-scan local sources (custom models dir + shared HF cache) for models added
