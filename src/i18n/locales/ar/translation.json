@@ -1426,8 +1426,8 @@
       "reasonBalanced16GbUnlisted": "خيار متوازن لذاكرة {{ramGb}} غيغابايت.",
       "reasonLarge24Gb": "أدق نموذج موثق لذاكرة {{ramGb}} غيغابايت.",
       "reasonHeadroom64Gb": "أدق نموذج موثق مع مساحة وفيرة على ذاكرة {{ramGb}} غيغابايت.",
-      "reasonLanguageFallback": "خيار متعدد اللغات للغة {{language}} (المرشحات الأخرى تدعم الإنجليزية والصينية فقط).",
-      "reasonLanguageFallbackAuto": "خيار متعدد اللغات للاكتشاف التلقائي للغة (المرشحات الأخرى تدعم الإنجليزية والصينية فقط).",
+      "reasonLanguageFallback": "خيار متعدد اللغات للغة {{language}}.",
+      "reasonLanguageFallbackAuto": "خيار متعدد اللغات للاكتشاف التلقائي للغة.",
       "reasonLanguageUnlisted": "لا يوجد نموذج مُتحقق يدرج {{language}}؛ يتم استخدام أوسع خيار متعدد اللغات.",
       "reasonDefault": "نموذج متوازن يدعم {{languageCount}} لغات للتنقيح المحلي.",
       "reasonDefaultUnlisted": "نموذج متوازن للتنقيح المحلي."

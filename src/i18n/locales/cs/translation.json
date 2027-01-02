@@ -1426,8 +1426,8 @@
       "reasonBalanced16GbUnlisted": "Vyvážená volba pro {{ramGb}} GB paměti.",
       "reasonLarge24Gb": "Nejpřesnější ověřený model pro {{ramGb}} GB paměti.",
       "reasonHeadroom64Gb": "Nejpřesnější ověřený model s dostatkem rezervy na {{ramGb}} GB.",
-      "reasonLanguageFallback": "Vícejazyčná volba pro {{language}} (ostatní kandidáti pokrývají jen angličtinu a čínštinu).",
-      "reasonLanguageFallbackAuto": "Vícejazyčná volba pro automatické rozpoznání jazyka (ostatní kandidáti pokrývají jen angličtinu a čínštinu).",
+      "reasonLanguageFallback": "Vícejazyčná volba pro {{language}}.",
+      "reasonLanguageFallbackAuto": "Vícejazyčná volba pro automatické rozpoznání jazyka.",
       "reasonLanguageUnlisted": "Žádný ověřený model neuvádí {{language}}; používá se nejširší vícejazyčná volba.",
       "reasonDefault": "Vyvážený model pro {{languageCount}} jazyků pro místní úpravy.",
       "reasonDefaultUnlisted": "Vyvážený model pro místní úpravy."

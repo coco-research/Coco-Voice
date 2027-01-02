@@ -1426,8 +1426,8 @@
       "reasonBalanced16GbUnlisted": "Lựa chọn cân bằng cho {{ramGb}} GB bộ nhớ.",
       "reasonLarge24Gb": "Mô hình đã kiểm chứng chính xác nhất cho {{ramGb}} GB bộ nhớ.",
       "reasonHeadroom64Gb": "Mô hình đã kiểm chứng chính xác nhất, dư dả trên {{ramGb}} GB.",
-      "reasonLanguageFallback": "Lựa chọn đa ngôn ngữ cho {{language}} (các ứng viên khác chỉ hỗ trợ tiếng Anh và tiếng Trung).",
-      "reasonLanguageFallbackAuto": "Lựa chọn đa ngôn ngữ cho nhận diện ngôn ngữ tự động (các ứng viên khác chỉ hỗ trợ tiếng Anh và tiếng Trung).",
+      "reasonLanguageFallback": "Lựa chọn đa ngôn ngữ cho {{language}}.",
+      "reasonLanguageFallbackAuto": "Lựa chọn đa ngôn ngữ cho nhận diện ngôn ngữ tự động.",
       "reasonLanguageUnlisted": "Không có mô hình đã kiểm tra nào liệt kê {{language}}; dùng lựa chọn đa ngôn ngữ rộng nhất.",
       "reasonDefault": "Mô hình cân bằng {{languageCount}} ngôn ngữ cho làm sạch cục bộ.",
       "reasonDefaultUnlisted": "Mô hình cân bằng cho làm sạch cục bộ."

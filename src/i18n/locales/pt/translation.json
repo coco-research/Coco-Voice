@@ -1426,8 +1426,8 @@
       "reasonBalanced16GbUnlisted": "Escolha equilibrada para {{ramGb}} GB de memória.",
       "reasonLarge24Gb": "Modelo verificado de maior precisão para {{ramGb}} GB de memória.",
       "reasonHeadroom64Gb": "Modelo verificado de maior precisão com folga em {{ramGb}} GB.",
-      "reasonLanguageFallback": "Escolha multilíngue para {{language}} (outros candidatos cobrem apenas inglês e chinês).",
-      "reasonLanguageFallbackAuto": "Escolha multilíngue para deteção automática (outros candidatos cobrem apenas inglês e chinês).",
+      "reasonLanguageFallback": "Escolha multilíngue para {{language}}.",
+      "reasonLanguageFallbackAuto": "Escolha multilíngue para deteção automática.",
       "reasonLanguageUnlisted": "Nenhum modelo verificado lista {{language}}; usando a opção multilíngue mais ampla.",
       "reasonDefault": "Modelo equilibrado de {{languageCount}} idiomas para limpeza local.",
       "reasonDefaultUnlisted": "Modelo equilibrado para limpeza local."

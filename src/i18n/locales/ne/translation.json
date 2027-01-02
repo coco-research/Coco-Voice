@@ -1426,8 +1426,8 @@
       "reasonBalanced16GbUnlisted": "{{ramGb}} GB मेमोरीका लागि सन्तुलित छनोट।",
       "reasonLarge24Gb": "{{ramGb}} GB मेमोरीका लागि सबैभन्दा सटीक प्रमाणित मोडेल।",
       "reasonHeadroom64Gb": "{{ramGb}} GB मेमोरीमा पर्याप्त खाली स्थानसहित सबैभन्दा सटीक प्रमाणित मोडेल।",
-      "reasonLanguageFallback": "{{language}} का लागि बहुभाषी छनोट (अन्य विकल्पहरूले अङ्ग्रेजी र चिनियाँ मात्र समेट्छन्)।",
-      "reasonLanguageFallbackAuto": "स्वचालित भाषा पहिचानका लागि बहुभाषी छनोट (अन्य विकल्पहरूले अङ्ग्रेजी र चिनियाँ मात्र समेट्छन्)।",
+      "reasonLanguageFallback": "{{language}} का लागि बहुभाषी छनोट।",
+      "reasonLanguageFallbackAuto": "स्वचालित भाषा पहिचानका लागि बहुभाषी छनोट।",
       "reasonLanguageUnlisted": "कुनै जाँचिएको मोडेलमा {{language}} सूचीबद्ध छैन; सबैभन्दा फराकिलो बहुभाषी छनोट प्रयोग हुँदैछ।",
       "reasonDefault": "स्थानीय सफाइका लागि सन्तुलित {{languageCount}}-भाषा मोडेल।",
       "reasonDefaultUnlisted": "स्थानीय सफाइका लागि सन्तुलित मोडेल।"

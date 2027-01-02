@@ -93,8 +93,32 @@ describe("HardwareModelRecommendationNote (S5)", () => {
         />
       </I18nextProvider>,
     );
-    expect(fallbackHtml).toContain("Multilingual pick for fr");
+    expect(fallbackHtml).toContain("Multilingual pick for French.");
+    expect(fallbackHtml).not.toContain("Multilingual pick for fr");
+    expect(fallbackHtml).not.toContain("English and Chinese");
     expect(fallbackHtml).not.toContain("smaller models");
+
+    const fallbackAutoHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <Note
+          recommendation={{
+            ram_gb: 8,
+            ram_class: "8gb",
+            model_id:
+              "unsloth/Qwen3-4B-Instruct-2507-GGUF/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+            display_name: "Qwen3 4B Instruct (Aug 2025)",
+            size_mb: 2381,
+            reason_key: "v022.hardwareModel.reasonLanguageFallbackAuto",
+            reason_params: { ramGb: "8", languageCount: "10" },
+            language_fallback: true,
+          }}
+        />
+      </I18nextProvider>,
+    );
+    expect(fallbackAutoHtml).toContain(
+      "Multilingual pick for auto language detection.",
+    );
+    expect(fallbackAutoHtml).not.toContain("English and Chinese");
 
     const balancedTwoLangHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -131,7 +155,8 @@ describe("HardwareModelRecommendationNote (S5)", () => {
         />
       </I18nextProvider>,
     );
-    expect(unlistedLangHtml).toContain("No checked model lists hi");
+    expect(unlistedLangHtml).toContain("No checked model lists Hindi");
+    expect(unlistedLangHtml).not.toContain("lists hi");
   });
 
   test("renders nothing when recommendation is null", async () => {

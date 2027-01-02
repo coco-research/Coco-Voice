@@ -1426,8 +1426,8 @@
       "reasonBalanced16GbUnlisted": "Ausgewogene Wahl für {{ramGb}} GB Arbeitsspeicher.",
       "reasonLarge24Gb": "Genauestes geprüftes Modell für {{ramGb}} GB Arbeitsspeicher.",
       "reasonHeadroom64Gb": "Genauestes geprüftes Modell mit reichlich Reserve auf {{ramGb}} GB.",
-      "reasonLanguageFallback": "Mehrsprachige Wahl für {{language}} (andere Kandidaten decken nur Englisch und Chinesisch ab).",
-      "reasonLanguageFallbackAuto": "Mehrsprachige Wahl für automatische Spracherkennung (andere Kandidaten decken nur Englisch und Chinesisch ab).",
+      "reasonLanguageFallback": "Mehrsprachige Wahl für {{language}}.",
+      "reasonLanguageFallbackAuto": "Mehrsprachige Wahl für automatische Spracherkennung.",
       "reasonLanguageUnlisted": "Kein geprüftes Modell listet {{language}}; es wird die breiteste mehrsprachige Wahl verwendet.",
       "reasonDefault": "Ausgewogenes {{languageCount}}-Sprachen-Modell für lokale Bereinigung.",
       "reasonDefaultUnlisted": "Ausgewogenes Modell für lokale Bereinigung."

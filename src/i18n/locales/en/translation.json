@@ -1426,8 +1426,8 @@
       "reasonBalanced16GbUnlisted": "Balanced fit for {{ramGb}} GB memory.",
       "reasonLarge24Gb": "Highest-accuracy verified model for {{ramGb}} GB memory.",
       "reasonHeadroom64Gb": "Highest-accuracy verified model with room to spare on {{ramGb}} GB.",
-      "reasonLanguageFallback": "Multilingual pick for {{language}} (other candidates cover English and Chinese only).",
-      "reasonLanguageFallbackAuto": "Multilingual pick for auto language detection (other candidates cover English and Chinese only).",
+      "reasonLanguageFallback": "Multilingual pick for {{language}}.",
+      "reasonLanguageFallbackAuto": "Multilingual pick for auto language detection.",
       "reasonLanguageUnlisted": "No checked model lists {{language}}; using the broadest multilingual pick.",
       "reasonDefault": "Balanced {{languageCount}}-language model for on-device clean-up.",
       "reasonDefaultUnlisted": "Balanced model for on-device clean-up."

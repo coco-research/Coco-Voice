@@ -18,6 +18,7 @@ import {
 } from "@/lib/utils/cleanupStatus";
 import { formatDownloadFailure } from "@/lib/utils/downloadFailure";
 import { formatModelSize } from "@/lib/utils/format";
+import { LANGUAGES } from "@/lib/constants/languages";
 import { useModelStore } from "@/stores/modelStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 
@@ -112,10 +113,30 @@ const isDownloaded = async (modelId: string) => {
   }
 };
 
+function formatLanguageName(code: string, uiLocale: string): string {
+  const trimmed = code.trim();
+  if (!trimmed) return code;
+  try {
+    const displayNames = new Intl.DisplayNames([uiLocale, "en"], {
+      type: "language",
+    });
+    const name = displayNames.of(trimmed);
+    if (name && name.toLowerCase() !== trimmed.toLowerCase()) {
+      return name;
+    }
+  } catch {
+    // Fall back to the static language list if Intl.DisplayNames rejects the tag.
+  }
+  const match = LANGUAGES.find(
+    (lang) => lang.value.toLowerCase() === trimmed.toLowerCase(),
+  );
+  return match?.label ?? trimmed;
+}
+
 export const HardwareModelRecommendationNote: React.FC<{
   recommendation?: HardwareModelRecommendation | null;
 }> = ({ recommendation: override }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const selectedLanguage = useSettingsStore(
     (s) => s.settings?.selected_language ?? "en",
   );
@@ -143,6 +164,16 @@ export const HardwareModelRecommendationNote: React.FC<{
   const rec = override !== undefined ? override : loaded;
   if (!rec) return null;
 
+  const formattedParams = rec.reason_params.language
+    ? {
+        ...rec.reason_params,
+        language: formatLanguageName(
+          rec.reason_params.language,
+          i18n.language || "en",
+        ),
+      }
+    : rec.reason_params;
+
   return (
     <div
       data-testid="hardware-model-recommendation"
@@ -160,7 +191,7 @@ export const HardwareModelRecommendationNote: React.FC<{
         </span>
       </div>
       <p className="mt-0.5 text-mid-gray">
-        {t(rec.reason_key, rec.reason_params)}
+        {t(rec.reason_key, formattedParams)}
       </p>
     </div>
   );

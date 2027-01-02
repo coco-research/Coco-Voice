@@ -1426,8 +1426,8 @@
       "reasonBalanced16GbUnlisted": "בחירה מאוזנת עבור {{ramGb}} GB זיכרון.",
       "reasonLarge24Gb": "המודל המאומת המדויק ביותר עבור {{ramGb}} GB זיכרון.",
       "reasonHeadroom64Gb": "המודל המאומת המדויק ביותר עם מרווח נוח על {{ramGb}} GB.",
-      "reasonLanguageFallback": "בחירה רב-לשונית עבור {{language}} (מועמדים אחרים מכסים אנגלית וסינית בלבד).",
-      "reasonLanguageFallbackAuto": "בחירה רב-לשונית לזיהוי שפה אוטומטי (מועמדים אחרים מכסים אנגלית וסינית בלבד).",
+      "reasonLanguageFallback": "בחירה רב-לשונית עבור {{language}}.",
+      "reasonLanguageFallbackAuto": "בחירה רב-לשונית לזיהוי שפה אוטומטי.",
       "reasonLanguageUnlisted": "אף מודל בדוק אינו מפרט את {{language}}; נעשה שימוש בבחירה הרב-לשונית הרחבה ביותר.",
       "reasonDefault": "מודל מאוזן ל-{{languageCount}} שפות לניקוי מקומי.",
       "reasonDefaultUnlisted": "מודל מאוזן לניקוי מקומי."

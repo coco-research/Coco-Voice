@@ -1426,8 +1426,8 @@
       "reasonBalanced16GbUnlisted": "{{ramGb}} GB bellek için dengeli seçim.",
       "reasonLarge24Gb": "{{ramGb}} GB bellek için en yüksek doğruluklu onaylı model.",
       "reasonHeadroom64Gb": "{{ramGb}} GB bellekte geniş payla en yüksek doğruluklu onaylı model.",
-      "reasonLanguageFallback": "{{language}} için çok dilli seçim (diğer adaylar yalnızca İngilizce ve Çince kapsar).",
-      "reasonLanguageFallbackAuto": "Otomatik dil algılama için çok dilli seçim (diğer adaylar yalnızca İngilizce ve Çince kapsar).",
+      "reasonLanguageFallback": "{{language}} için çok dilli seçim.",
+      "reasonLanguageFallbackAuto": "Otomatik dil algılama için çok dilli seçim.",
       "reasonLanguageUnlisted": "Kontrol edilen hiçbir model {{language}} dilini listelemiyor; en geniş çok dilli seçim kullanılıyor.",
       "reasonDefault": "Yerel temizleme için dengeli {{languageCount}} dilli model.",
       "reasonDefaultUnlisted": "Yerel temizleme için dengeli model."
