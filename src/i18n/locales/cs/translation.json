@@ -1437,7 +1437,7 @@
       "deleteButton": "Smazat",
       "downloadButton": "Stáhnout",
       "inUse": "Používá se",
-      "qwenDescription": "Úpravy, poznámky ze schůzek a Dotazy · 2.5 GB · Apache-2.0",
+      "qwenDescription": "Úpravy, poznámky ze schůzek a Dotazy · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Hledat modely",
       "showFewerSpeech": "Zobrazit méně",

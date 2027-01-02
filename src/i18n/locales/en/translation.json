@@ -1437,7 +1437,7 @@
       "deleteButton": "Delete",
       "downloadButton": "Download",
       "inUse": "In use",
-      "qwenDescription": "Clean-up, meeting notes and Ask · 2.5 GB · Apache-2.0",
+      "qwenDescription": "Clean-up, meeting notes and Ask · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Search models",
       "showFewerSpeech": "Show fewer",

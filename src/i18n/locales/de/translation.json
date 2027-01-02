@@ -1437,7 +1437,7 @@
       "deleteButton": "Löschen",
       "downloadButton": "Herunterladen",
       "inUse": "In Verwendung",
-      "qwenDescription": "Bereinigung, Meeting-Notizen und Fragen · 2,5 GB · Apache-2.0",
+      "qwenDescription": "Bereinigung, Meeting-Notizen und Fragen · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Modelle durchsuchen",
       "showFewerSpeech": "Weniger anzeigen",

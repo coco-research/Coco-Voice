@@ -1437,7 +1437,7 @@
       "deleteButton": "حذف",
       "downloadButton": "تنزيل",
       "inUse": "قيد الاستخدام",
-      "qwenDescription": "التنقيح وملاحظات الاجتماعات والأسئلة · 2.5 GB · Apache-2.0",
+      "qwenDescription": "التنقيح وملاحظات الاجتماعات والأسئلة · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "ابحث في النماذج",
       "showFewerSpeech": "عرض أقل",

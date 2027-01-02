@@ -1437,7 +1437,7 @@
       "deleteButton": "Удалить",
       "downloadButton": "Скачать",
       "inUse": "Используется",
-      "qwenDescription": "Очистка, заметки встреч и Вопросы · 2,5 ГБ · Apache-2.0",
+      "qwenDescription": "Очистка, заметки встреч и Вопросы · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Поиск моделей",
       "showFewerSpeech": "Показать меньше",

@@ -1437,7 +1437,7 @@
       "deleteButton": "刪除",
       "downloadButton": "下載",
       "inUse": "使用中",
-      "qwenDescription": "潤飾、會議筆記與提問 · 2.5 GB · Apache-2.0",
+      "qwenDescription": "潤飾、會議筆記與提問 · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "搜尋模型",
       "showFewerSpeech": "收合",

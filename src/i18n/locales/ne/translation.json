@@ -1437,7 +1437,7 @@
       "deleteButton": "मेटाउनुहोस्",
       "downloadButton": "डाउनलोड",
       "inUse": "प्रयोगमा",
-      "qwenDescription": "सफाइ, बैठक नोट र सोधपुछ · 2.5 GB · Apache-2.0",
+      "qwenDescription": "सफाइ, बैठक नोट र सोधपुछ · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "मोडेल खोज्नुहोस्",
       "showFewerSpeech": "कम देखाउनुहोस्",

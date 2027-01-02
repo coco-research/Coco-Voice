@@ -1437,7 +1437,7 @@
       "deleteButton": "Elimina",
       "downloadButton": "Scarica",
       "inUse": "In uso",
-      "qwenDescription": "Pulizia, note riunioni e Chiedi · 2,5 GB · Apache-2.0",
+      "qwenDescription": "Pulizia, note riunioni e Chiedi · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Cerca modelli",
       "showFewerSpeech": "Mostra meno",

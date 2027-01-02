@@ -1437,7 +1437,7 @@
       "deleteButton": "Usuń",
       "downloadButton": "Pobierz",
       "inUse": "W użyciu",
-      "qwenDescription": "Oczyszczanie, notatki ze spotkań i Pytaj · 2,5 GB · Apache-2.0",
+      "qwenDescription": "Oczyszczanie, notatki ze spotkań i Pytaj · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Szukaj modeli",
       "showFewerSpeech": "Pokaż mniej",

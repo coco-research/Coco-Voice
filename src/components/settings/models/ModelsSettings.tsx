@@ -13,7 +13,7 @@ import {
   supportsLanguageCode,
 } from "@/lib/constants/languages.ts";
 import { formatDownloadFailure } from "@/lib/utils/downloadFailure";
-import { formatModelSize } from "@/lib/utils/format";
+import { formatCleanModelSize, formatModelSize } from "@/lib/utils/format";
 import type { ModelInfo } from "@/bindings";
 import { PageContainer } from "@/components/ui";
 import { HardwareModelRecommendationNote } from "../post-processing/PostProcessingSettings";
@@ -28,9 +28,10 @@ const isCleanupLlmModel = (model: ModelInfo): boolean => {
   return model.engine_type === "LlamaCpp";
 };
 
-export function formatCleanModelSize(sizeMb: number): string {
-  return formatModelSize(sizeMb).replace(/([.,])0(?=\s*(?:MB|GB)\b)/, "");
-}
+export { formatCleanModelSize };
+
+/** Authoritative catalog size_mb (2,497,281,120 B / 1024^2 = 2381 MiB -> 2.3 GB) for fallback before ModelInfo loads. */
+const DEFAULT_CLEANUP_MODEL_SIZE_MB = 2381;
 
 export function formatSpeechModelSubtitle(
   model: ModelInfo,
@@ -540,7 +541,13 @@ export const ModelsSettings: React.FC = () => {
               <p className="mt-0.5 text-xs text-mid-gray">
                 {t(
                   "v022.models.qwenDescription",
-                  "Clean-up, meeting notes and Ask · 2.5 GB · Apache-2.0",
+                  "Clean-up, meeting notes and Ask · {{size}} · Apache-2.0",
+                  {
+                    size: formatCleanModelSize(
+                      localCleanupModel?.size_mb ||
+                        DEFAULT_CLEANUP_MODEL_SIZE_MB,
+                    ),
+                  },
                 )}
               </p>
               {cleanupFailure &&

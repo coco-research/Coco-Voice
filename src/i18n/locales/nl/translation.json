@@ -1437,7 +1437,7 @@
       "deleteButton": "Verwijderen",
       "downloadButton": "Downloaden",
       "inUse": "In gebruik",
-      "qwenDescription": "Opschonen, vergadernotities en Vragen · 2,5 GB · Apache-2.0",
+      "qwenDescription": "Opschonen, vergadernotities en Vragen · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Modellen zoeken",
       "showFewerSpeech": "Minder tonen",

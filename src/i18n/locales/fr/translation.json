@@ -1437,7 +1437,7 @@
       "deleteButton": "Supprimer",
       "downloadButton": "Télécharger",
       "inUse": "En cours d'utilisation",
-      "qwenDescription": "Nettoyage, notes de réunion et Questions · 2,5 Go · Apache-2.0",
+      "qwenDescription": "Nettoyage, notes de réunion et Questions · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Rechercher des modèles",
       "showFewerSpeech": "Afficher moins",

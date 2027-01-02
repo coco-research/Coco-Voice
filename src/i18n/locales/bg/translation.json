@@ -1437,7 +1437,7 @@
       "deleteButton": "Изтрий",
       "downloadButton": "Изтегли",
       "inUse": "Използва се",
-      "qwenDescription": "Обработка, бележки от срещи и Въпроси · 2.5 GB · Apache-2.0",
+      "qwenDescription": "Обработка, бележки от срещи и Въпроси · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Търсене на модели",
       "showFewerSpeech": "Покажи по-малко",

@@ -1437,7 +1437,7 @@
       "deleteButton": "삭제",
       "downloadButton": "다운로드",
       "inUse": "사용 중",
-      "qwenDescription": "정리, 회의 노트 및 질문 · 2.5 GB · Apache-2.0",
+      "qwenDescription": "정리, 회의 노트 및 질문 · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "모델 검색",
       "showFewerSpeech": "간략히 보기",

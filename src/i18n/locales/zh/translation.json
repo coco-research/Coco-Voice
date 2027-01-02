@@ -1437,7 +1437,7 @@
       "deleteButton": "删除",
       "downloadButton": "下载",
       "inUse": "使用中",
-      "qwenDescription": "润色、会议笔记与提问 · 2.5 GB · Apache-2.0",
+      "qwenDescription": "润色、会议笔记与提问 · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "搜索模型",
       "showFewerSpeech": "收起",

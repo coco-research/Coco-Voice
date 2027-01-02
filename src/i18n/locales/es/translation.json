@@ -1437,7 +1437,7 @@
       "deleteButton": "Eliminar",
       "downloadButton": "Descargar",
       "inUse": "En uso",
-      "qwenDescription": "Limpieza, notas de reuniones y Preguntar · 2.5 GB · Apache-2.0",
+      "qwenDescription": "Limpieza, notas de reuniones y Preguntar · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Buscar modelos",
       "showFewerSpeech": "Mostrar menos",

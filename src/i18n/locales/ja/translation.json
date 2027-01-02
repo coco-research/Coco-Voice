@@ -1437,7 +1437,7 @@
       "deleteButton": "削除",
       "downloadButton": "ダウンロード",
       "inUse": "使用中",
-      "qwenDescription": "整形・会議ノート・質問 · 2.5 GB · Apache-2.0",
+      "qwenDescription": "整形・会議ノート・質問 · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "モデルを検索",
       "showFewerSpeech": "表示を減らす",

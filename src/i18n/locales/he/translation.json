@@ -1437,7 +1437,7 @@
       "deleteButton": "מחק",
       "downloadButton": "הורד",
       "inUse": "בשימוש",
-      "qwenDescription": "ניקוי, סיכומי פגישות ושאלות · 2.5 GB · Apache-2.0",
+      "qwenDescription": "ניקוי, סיכומי פגישות ושאלות · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "חפש מודלים",
       "showFewerSpeech": "הצג פחות",

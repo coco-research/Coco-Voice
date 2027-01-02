@@ -1437,7 +1437,7 @@
       "deleteButton": "Sil",
       "downloadButton": "İndir",
       "inUse": "Kullanımda",
-      "qwenDescription": "Temizleme, toplantı notları ve Sor · 2,5 GB · Apache-2.0",
+      "qwenDescription": "Temizleme, toplantı notları ve Sor · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Modelleri ara",
       "showFewerSpeech": "Daha az göster",

@@ -1437,7 +1437,7 @@
       "deleteButton": "Radera",
       "downloadButton": "Ladda ned",
       "inUse": "Används",
-      "qwenDescription": "Rensning, mötesanteckningar och Fråga · 2,5 GB · Apache-2.0",
+      "qwenDescription": "Rensning, mötesanteckningar och Fråga · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Sök modeller",
       "showFewerSpeech": "Visa färre",

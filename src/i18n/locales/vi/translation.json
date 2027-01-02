@@ -1437,7 +1437,7 @@
       "deleteButton": "Xóa",
       "downloadButton": "Tải xuống",
       "inUse": "Đang dùng",
-      "qwenDescription": "Làm sạch, ghi chú cuộc họp và Hỏi · 2,5 GB · Apache-2.0",
+      "qwenDescription": "Làm sạch, ghi chú cuộc họp và Hỏi · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Tìm mô hình",
       "showFewerSpeech": "Hiện ít hơn",

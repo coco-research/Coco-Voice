@@ -173,4 +173,14 @@ describe("HardwareModelRecommendationNote (S5)", () => {
     );
     expect(html).toBe("");
   });
+
+  test("qwenDescription uses the same authoritative catalog size as HardwareModelRecommendationNote (2.3 GB)", async () => {
+    const i18n = await makeI18n();
+    const { formatCleanModelSize } = await import("../src/lib/utils/format");
+    const size = formatCleanModelSize(2381);
+    expect(size).toBe("2.3 GB");
+    const desc = i18n.t("v022.models.qwenDescription", { size });
+    expect(desc).toContain("2.3 GB");
+    expect(desc).not.toContain("2.5 GB");
+  });
 });

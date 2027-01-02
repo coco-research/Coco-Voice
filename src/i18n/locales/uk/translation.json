@@ -1437,7 +1437,7 @@
       "deleteButton": "Видалити",
       "downloadButton": "Завантажити",
       "inUse": "Використовується",
-      "qwenDescription": "Очищення, нотатки зустрічей і Запитання · 2,5 ГБ · Apache-2.0",
+      "qwenDescription": "Очищення, нотатки зустрічей і Запитання · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Пошук моделей",
       "showFewerSpeech": "Показати менше",

@@ -17,7 +17,7 @@ import {
   type CleanupStrings,
 } from "@/lib/utils/cleanupStatus";
 import { formatDownloadFailure } from "@/lib/utils/downloadFailure";
-import { formatModelSize } from "@/lib/utils/format";
+import { formatCleanModelSize } from "@/lib/utils/format";
 import { LANGUAGES } from "@/lib/constants/languages";
 import { useModelStore } from "@/stores/modelStore";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -186,7 +186,7 @@ export const HardwareModelRecommendationNote: React.FC<{
         <span className="font-medium text-text">
           {t("v022.hardwareModel.summary", {
             model: rec.display_name,
-            size: formatModelSize(rec.size_mb),
+            size: formatCleanModelSize(rec.size_mb),
           })}
         </span>
       </div>
