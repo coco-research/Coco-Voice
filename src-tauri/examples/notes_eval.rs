@@ -20,6 +20,8 @@ mod macos {
 
     use anyhow::{bail, Context, Result};
     use clap::Parser;
+    use coco_voice_lib::llm_client::LocalServerNotes;
+    use coco_voice_lib::local_server::normalize_loopback_v1_url;
     use coco_voice_lib::meeting_notes_runner::{
         release_local_llm_model, LocalLlmError, LocalLlmNotes, NotesGenerator,
     };
@@ -31,12 +33,53 @@ mod macos {
     const FIXTURE_IDS: [&str; 7] = ["M1", "M2", "M3", "M4", "M5", "U1", "L1"];
 
     #[derive(Parser)]
-    #[command(about = "Evaluate one local GGUF on seven approved notes fixtures")]
+    #[command(about = "Evaluate a local GGUF or loopback server on seven approved notes fixtures")]
     struct Args {
-        #[arg(long, value_name = "MODEL.gguf")]
-        model: PathBuf,
+        #[arg(long, value_name = "MODEL.gguf", conflicts_with = "server")]
+        model: Option<PathBuf>,
+        #[arg(long, value_name = "URL")]
+        server: Option<String>,
+        #[arg(long, value_name = "ID", requires = "server")]
+        model_id: Option<String>,
+        #[arg(long)]
+        disable_thinking: bool,
+        #[arg(long, conflicts_with = "disable_thinking")]
+        allow_thinking: bool,
         #[arg(long, value_name = "APPROVED_FIXTURE_DIR")]
         fixtures_dir: PathBuf,
+    }
+
+    fn eval_server_url(raw: &str) -> Result<String> {
+        normalize_loopback_v1_url(raw).map_err(|e| anyhow::anyhow!("{e}"))
+    }
+
+    enum EvalGen {
+        Local(LocalLlmNotes),
+        Server(LocalServerNotes),
+    }
+    impl NotesGenerator for EvalGen {
+        fn generate(&mut self, p: &str) -> Result<String> {
+            match self {
+                Self::Local(g) => g.generate(p),
+                Self::Server(g) => g.generate(p),
+            }
+        }
+        fn context_window(&mut self) -> Result<usize> {
+            match self {
+                Self::Local(g) => g.context_window(),
+                Self::Server(g) => g.context_window(),
+            }
+        }
+        fn extra_prompt_tokens(&self) -> usize {
+            match self {
+                Self::Local(g) => g.extra_prompt_tokens(),
+                Self::Server(g) => g.extra_prompt_tokens(),
+            }
+        }
+    }
+    enum EvalTarget {
+        Local(PathBuf),
+        Server(String, String, bool),
     }
 
     #[derive(Deserialize)]
@@ -273,7 +316,7 @@ mod macos {
                     .is_some_and(|owner| matches!(owner.trim(), "" | "-" | "->")))
     }
 
-    fn eval_meeting(fixture: &Fixture, model: &Path) -> Result<bool> {
+    fn eval_meeting(fixture: &Fixture, target: &EvalTarget) -> Result<(bool, f64)> {
         let dir = tempfile::tempdir().context("make a disposable notes store")?;
         let store = MeetingsStore::open(dir.path())?;
         let id = store.start_meeting(&fixture.title, "notes-eval")?;
@@ -287,8 +330,15 @@ mod macos {
         }
         store.finalise(id, false)?;
 
+        let inner = match target {
+            EvalTarget::Local(model) => EvalGen::Local(LocalLlmNotes::new(model.to_path_buf())),
+            EvalTarget::Server(base_url, mid, no_think) => EvalGen::Server(
+                LocalServerNotes::new_with_thinking(base_url.clone(), mid.clone(), *no_think)
+                    .map_err(|e| anyhow::anyhow!("{e}"))?,
+            ),
+        };
         let mut recorder = Recorder {
-            inner: LocalLlmNotes::new(model.to_path_buf()),
+            inner,
             counts: ReplyCounts::default(),
         };
         let started = Instant::now();
@@ -305,7 +355,7 @@ mod macos {
                 counts.note_prefix,
                 counts.stray,
             );
-            return Ok(false);
+            return Ok((false, seconds));
         };
         let lines = &report.lines;
         let [summaries, decisions, actions, asked] = ["summary", "decision", "action", "question"]
@@ -329,30 +379,77 @@ mod macos {
             fixture.id, owner_counts.strict, owners.len(), owner_counts.prose, owners.len(),
             counts.stopped_early, counts.note_prefix, counts.stray,
         );
-        Ok(passed)
+        Ok((passed, seconds))
+    }
+
+    fn run_fixtures_with_release<F, R>(
+        fixtures: &[Fixture],
+        mut eval_one: F,
+        release: R,
+    ) -> Result<(usize, f64)>
+    where
+        F: FnMut(&Fixture) -> Result<(bool, f64)>,
+        R: FnOnce(),
+    {
+        let result = fixtures.iter().try_fold((0usize, 0.0f64), |(p, s), f| {
+            let (ok, dt) = eval_one(f)?;
+            Ok((p + usize::from(ok), s + dt))
+        });
+        // `process::exit` runs ggml's static destructors, and ggml-metal asserts if a
+        // model is still resident. Release before propagating any fixture error.
+        release();
+        result
     }
 
     pub(super) fn run() -> Result<()> {
         let args = Args::parse();
-        if args.model.extension().and_then(std::ffi::OsStr::to_str) != Some("gguf")
-            || !args.model.is_file()
-        {
-            bail!("--model must identify an existing local GGUF file");
-        }
+        let (label, target) = if let Some(raw) = args.server.as_deref() {
+            let mid = args
+                .model_id
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .context("--model-id is required with --server")?;
+            (
+                mid.clone(),
+                EvalTarget::Server(eval_server_url(raw)?, mid, !args.allow_thinking),
+            )
+        } else {
+            let model = args
+                .model
+                .clone()
+                .context("--model or --server is required")?;
+            if model.extension().and_then(std::ffi::OsStr::to_str) != Some("gguf")
+                || !model.is_file()
+            {
+                bail!("--model must identify an existing local GGUF file");
+            }
+            (
+                model
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                EvalTarget::Local(model),
+            )
+        };
         let fixtures = load_fixtures(&args.fixtures_dir)?;
-        println!(
-            "Model: {}",
-            args.model.file_name().unwrap_or_default().to_string_lossy()
-        );
+        println!("Model: {label}");
         println!("| Fixture | Result | Seconds | S/D/A/Q | Strict owners | Prose owners | Q | D1 | #398 | StoppedEarly | NOTE/stray |");
         println!("| --- | --- | ---: | --- | --- | --- | --- | --- | ---: | ---: | --- |");
-        let result = fixtures
-            .iter()
-            .try_fold(0, |passed, fixture| -> Result<usize> {
-                Ok(passed + usize::from(eval_meeting(fixture, &args.model)?))
-            });
-        release_local_llm_model();
-        println!("\nScore: {}/{} clean meetings", result?, FIXTURE_IDS.len());
+        let (passed, secs) = run_fixtures_with_release(
+            &fixtures,
+            |f| eval_meeting(f, &target),
+            || {
+                if matches!(target, EvalTarget::Local(_)) {
+                    release_local_llm_model();
+                }
+            },
+        )?;
+        println!(
+            "\nScore: {passed}/{} clean meetings ({:.2} s/meeting)",
+            FIXTURE_IDS.len(),
+            secs / FIXTURE_IDS.len() as f64
+        );
         Ok(())
     }
 
@@ -425,6 +522,118 @@ mod macos {
                 assert!(recorder.generate("Synthetic prompt").is_err());
                 assert_eq!(recorder.counts.stopped_early, expected);
             }
+        }
+
+        fn serve_one_json(
+            listener: &std::net::TcpListener,
+            reply_content: &str,
+        ) -> serde_json::Value {
+            use std::io::{Read, Write};
+            use std::time::Duration;
+            let dl = Instant::now() + Duration::from_secs(3);
+            listener.set_nonblocking(true).unwrap();
+            let mut s = loop {
+                match listener.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < dl, "mock accept timeout");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(e) => panic!("accept: {e}"),
+                }
+            };
+            let _ = (
+                s.set_nonblocking(false),
+                s.set_read_timeout(Some(Duration::from_secs(3))),
+            );
+            let (mut buf, mut tmp, mut end, mut cl) = (Vec::new(), [0u8; 2048], 0, 0);
+            while end == 0 || buf.len() < end + cl {
+                let n = s.read(&mut tmp).unwrap();
+                assert!(n > 0);
+                buf.extend_from_slice(&tmp[..n]);
+                if end == 0 {
+                    if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        end = p + 4;
+                        cl = String::from_utf8_lossy(&buf[..p])
+                            .lines()
+                            .find_map(|l| {
+                                let (k, v) = l.split_once(':')?;
+                                k.eq_ignore_ascii_case("content-length")
+                                    .then(|| v.trim().parse().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                    }
+                }
+            }
+            let body =
+                serde_json::json!({"choices":[{"message":{"content":reply_content}}]}).to_string();
+            s.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+            serde_json::from_slice(&buf[end..end + cl]).unwrap()
+        }
+
+        #[test]
+        fn releases_model_even_when_a_fixture_errors() {
+            let fixtures = vec![
+                Fixture {
+                    id: "M1".into(),
+                    title: "One".into(),
+                    notepad: vec![],
+                    segments: vec![],
+                },
+                Fixture {
+                    id: "M2".into(),
+                    title: "Two".into(),
+                    notepad: vec![],
+                    segments: vec![],
+                },
+            ];
+            let mut released = false;
+            let err = run_fixtures_with_release(
+                &fixtures,
+                |f| {
+                    if f.id == "M2" {
+                        bail!("synthetic meeting failure");
+                    }
+                    Ok((true, 0.5))
+                },
+                || {
+                    released = true;
+                },
+            )
+            .unwrap_err();
+            assert!(released, "model must be released before error propagation");
+            assert!(err.to_string().contains("synthetic meeting failure"));
+        }
+
+        #[test]
+        fn loopback_notes_generator_calls_mock_server_and_rejects_remote() {
+            assert!(eval_server_url("https://example.invalid:1234").is_err());
+            let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let p = "http";
+            let url = format!("{p}://{}", listener.local_addr().unwrap());
+            let handle = std::thread::spawn(move || {
+                serve_one_json(&listener, "SUMMARY: <think>hidden</think>Ok [S1]")
+            });
+            let mut gen = LocalServerNotes::new_with_thinking(
+                eval_server_url(&url).unwrap(),
+                "stub-notes".into(),
+                true,
+            )
+            .unwrap();
+            assert_eq!(gen.generate("Transcript line").unwrap(), "SUMMARY: Ok [S1]");
+            let req = handle.join().unwrap();
+            assert_eq!(req["messages"][0]["content"], "You write meeting notes.");
+            assert_eq!(req["max_tokens"], 1024);
+            assert_eq!(req["chat_template_kwargs"]["enable_thinking"], false);
+            assert_eq!(req["reasoning_effort"], "none");
         }
     }
 }

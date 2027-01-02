@@ -94,6 +94,24 @@ pub struct CliArgs {
     #[arg(long, value_name = "MODEL.gguf", requires = "cleanup_eval")]
     pub eval_model: Option<PathBuf>,
 
+    /// Loopback OpenAI-compatible server URL for --cleanup-eval.
+    #[arg(
+        long,
+        value_name = "URL",
+        requires = "cleanup_eval",
+        conflicts_with = "eval_model"
+    )]
+    pub eval_server: Option<String>,
+    /// Model id for --eval-server.
+    #[arg(long, value_name = "ID", requires = "eval_server")]
+    pub eval_model_id: Option<String>,
+    /// Explicitly request thinking off for --eval-server (default).
+    #[arg(long, requires = "cleanup_eval")]
+    pub disable_thinking: bool,
+    /// Allow thinking tokens on --eval-server.
+    #[arg(long, requires = "cleanup_eval", conflicts_with = "disable_thinking")]
+    pub allow_thinking: bool,
+
     /// Built-in cleanup prompt id for --cleanup-eval.
     /// Omit to score the on-device prompt the app ships. A stock id
     /// (default_improve_transcriptions, coco_formatted) scores that prompt.
@@ -169,6 +187,42 @@ mod tests {
             "/tmp/a.wav",
             "--cleanup-eval",
             "/tmp/set.jsonl",
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn parses_eval_server_flags_and_rejects_mixed_targets() {
+        let srv = CliArgs::try_parse_from([
+            "coco-voice",
+            "--cleanup-eval",
+            "s.jsonl",
+            "--eval-server",
+            "http://localhost:1234",
+            "--eval-model-id",
+            "m",
+            "--disable-thinking",
+        ])
+        .unwrap();
+        assert_eq!(
+            (
+                srv.eval_server.as_deref(),
+                srv.eval_model_id.as_deref(),
+                srv.disable_thinking,
+                srv.allow_thinking
+            ),
+            (Some("http://localhost:1234"), Some("m"), true, false)
+        );
+        assert!(CliArgs::try_parse_from([
+            "coco-voice",
+            "--cleanup-eval",
+            "s.jsonl",
+            "--eval-model",
+            "m.gguf",
+            "--eval-server",
+            "http://localhost:1234",
+            "--eval-model-id",
+            "m"
         ])
         .is_err());
     }
