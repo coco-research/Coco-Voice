@@ -8,10 +8,14 @@
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
+use std::collections::HashSet;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use regex::Regex;
 use serde::Deserialize;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Generation budget per take. Keep it equal to the app's local cleanup budget
 /// (512) and share one constant once the app is wired to `local_llm`.
@@ -96,8 +100,8 @@ impl Summary {
 ///
 /// A blank alternative does not match. An entry with no `|` must appear whole.
 fn alternative_present(entry: &str, output: &str) -> bool {
-    let hay = output.to_lowercase();
-    entry.split('|').any(|alt| {
+    let hay = strip_invisible(output).to_lowercase();
+    strip_invisible(entry).split('|').any(|alt| {
         let alt = alt.trim().to_lowercase();
         !alt.is_empty() && hay.contains(&alt)
     })
@@ -107,8 +111,8 @@ fn alternative_present(entry: &str, output: &str) -> bool {
 ///
 /// Drop phrases are literals. A `|` inside one is not an alternative split.
 fn drop_present(term: &str, output: &str) -> bool {
-    let needle = term.trim().to_lowercase();
-    !needle.is_empty() && output.to_lowercase().contains(&needle)
+    let needle = strip_invisible(term).trim().to_lowercase();
+    !needle.is_empty() && strip_invisible(output).to_lowercase().contains(&needle)
 }
 
 /// Score one cleaned take.
@@ -398,13 +402,56 @@ fn strip_invisible(text: &str) -> String {
 }
 fn norm_polish(s: &str) -> String {
     let mut out = Vec::new();
-    for line in s.replace("\r\n", "\n").lines() {
+    for line in strip_invisible(s).replace("\r\n", "\n").lines() {
         let c = line.split_whitespace().collect::<Vec<_>>().join(" ");
         if !c.is_empty() || out.last().is_some_and(|p: &String| !p.is_empty()) {
             out.push(c);
         }
     }
     out.join("\n").trim().to_string()
+}
+fn is_word_or_mark(c: char) -> bool {
+    static MARK_RE: OnceLock<Regex> = OnceLock::new();
+    if c.is_alphanumeric() {
+        return true;
+    }
+    let re = MARK_RE.get_or_init(|| Regex::new(r"^\p{M}$").expect("valid mark regex"));
+    let mut buf = [0u8; 4];
+    re.is_match(c.encode_utf8(&mut buf))
+}
+fn contains_exact_name(haystack: &str, name: &str) -> bool {
+    let clean_hay = strip_invisible(haystack);
+    let clean_name = strip_invisible(name);
+    let clean_name = clean_name.trim();
+    if clean_name.is_empty() {
+        return false;
+    }
+    let boundaries: HashSet<usize> = clean_hay
+        .grapheme_indices(true)
+        .map(|(i, _)| i)
+        .chain(std::iter::once(clean_hay.len()))
+        .collect();
+    clean_hay.grapheme_indices(true).any(|(pos, _)| {
+        let Some(rest) = clean_hay.get(pos..) else {
+            return false;
+        };
+        if !rest.starts_with(clean_name) {
+            return false;
+        }
+        let end = pos + clean_name.len();
+        if !boundaries.contains(&end) {
+            return false;
+        }
+        let before_ok = clean_hay[..pos]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_word_or_mark(c));
+        let after_ok = clean_hay[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !is_word_or_mark(c));
+        before_ok && after_ok
+    })
 }
 fn count_paragraphs(s: &str) -> usize {
     s.replace("\r\n", "\n")
@@ -452,7 +499,7 @@ fn score_entry(entry: &EvalEntry, generated: Result<&str, &str>) -> TakeScore {
                         .names
                         .iter()
                         .map(String::as_str)
-                        .filter(|n| !out.contains(*n))
+                        .filter(|n| !contains_exact_name(out, n))
                         .collect();
                     TakeScore {
                         meaning_ok: m.is_empty(),
@@ -652,7 +699,11 @@ fn run_eval_macos(set_path: &Path, args: &crate::cli::CliArgs) -> Result<bool, S
         format!("{}/{}", summary.meaning_passed, summary.takes)
     };
     let mut report = render_report(&prompt_label, &model_label, &rows, &summary);
-    report += &format!("\nLatency: {elapsed:.2} s total ({sec_per_sent:.2} sec/sentence)\n\n| Set | Model | Score | sec/sentence | Status |\n| --- | --- | --- | ---: | --- |\n{}\n", render_summary_row(set_name, &model_label, &score_label, sec_per_sent, summary.passed()));
+    report += &format!(
+        "\nLatency: {elapsed:.2} s total ({sec_per_sent:.2} sec/sentence, {} sentences)\n\n| Set | Model | Score | sec/sentence | Status |\n| --- | --- | --- | ---: | --- |\n{}\n",
+        rows.len(),
+        render_summary_row(set_name, &model_label, &score_label, sec_per_sent, summary.passed())
+    );
     eprintln!(
         "cleanup-eval: {} ({score_label}, {sec_per_sent:.2}s/sent)",
         verdict(summary.passed())
@@ -1209,5 +1260,59 @@ mod tests {
             score_entry(&names[0], Ok("Seat for Saoirse Halvern.")).meaning_ok
                 && !score_entry(&names[0], Ok("Seat for saoirse halvern.")).meaning_ok
         );
+        // Whole-word name boundary: "Ann" must NOT match inside "Anna", but matches "Ann." or "Ann's".
+        let ann = EvalEntry::Names(NamesItem {
+            id: "n-boundary".into(),
+            spoken: "Tell Ann about it.".into(),
+            names: vec!["Ann".into()],
+        });
+        assert!(!score_entry(&ann, Ok("Tell Anna about it.")).meaning_ok);
+        assert!(!score_entry(&ann, Ok("Tell Joanna about it.")).meaning_ok);
+        assert!(score_entry(&ann, Ok("Tell Ann about it.")).meaning_ok);
+        assert!(score_entry(&ann, Ok("Tell Ann's team about it.")).meaning_ok);
+        assert!(score_entry(&ann, Ok("Tell Anna and Ann.")).meaning_ok);
+        // Overlapping name match: "Jo Jo" inside "JoJo Jo Jo." must not be skipped after the rejected match at byte 2.
+        let jojo = EvalEntry::Names(NamesItem {
+            id: "n-overlap".into(),
+            spoken: "JoJo Jo Jo.".into(),
+            names: vec!["Jo Jo".into()],
+        });
+        assert!(score_entry(&jojo, Ok("JoJo Jo Jo.")).meaning_ok);
+        assert!(!score_entry(&jojo, Ok("JoJo JoJo.")).meaning_ok);
+        // Combining marks must not act as word separators ("Jose" must not match inside "Jose\u{0301}phine").
+        let jose = EvalEntry::Names(NamesItem {
+            id: "n-combining".into(),
+            spoken: "Tell Jose about it.".into(),
+            names: vec!["Jose".into()],
+        });
+        assert!(!score_entry(&jose, Ok("Tell Jose\u{0301}phine about it.")).meaning_ok);
+        assert!(!score_entry(&jose, Ok("Tell Jose\u{0301} about it.")).meaning_ok);
+        let phine = EvalEntry::Names(NamesItem {
+            id: "n-combining-after".into(),
+            spoken: "Tell phine about it.".into(),
+            names: vec!["phine".into()],
+        });
+        assert!(!score_entry(&phine, Ok("Tell Jose\u{0301}phine about it.")).meaning_ok);
+        let jose_accent = EvalEntry::Names(NamesItem {
+            id: "n-combining-exact".into(),
+            spoken: "Tell Jose\u{0301} about it.".into(),
+            names: vec!["Jose\u{0301}".into()],
+        });
+        assert!(score_entry(&jose_accent, Ok("Tell Jose\u{0301} about it.")).meaning_ok);
+        assert!(!score_entry(&jose_accent, Ok("Tell Jose\u{0301}phine about it.")).meaning_ok);
+
+        // Joiners stripped consistently from both output and expected/names/keep.
+        let joiner_polish = EvalEntry::Polish(PolishItem {
+            id: "p-zwj".into(),
+            spoken: "hello world".into(),
+            expected: "hello\u{200D}world".into(),
+        });
+        assert!(score_entry(&joiner_polish, Ok("helloworld")).meaning_ok);
+        let joiner_name = EvalEntry::Names(NamesItem {
+            id: "n-zwj".into(),
+            spoken: "Meet Ann Lee today.".into(),
+            names: vec!["Ann\u{200C}Lee".into()],
+        });
+        assert!(score_entry(&joiner_name, Ok("Meet AnnLee today.")).meaning_ok);
     }
 }
