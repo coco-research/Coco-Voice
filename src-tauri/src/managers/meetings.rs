@@ -10,7 +10,7 @@
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use log::info;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OpenFlags};
 use rusqlite_migration::{Migrations, M};
 use serde::Serialize;
 use specta::Type;
@@ -1708,6 +1708,71 @@ impl MeetingsStore {
         Ok(())
     }
 
+    fn verify_backup_tmp(tmp_path: &Path, expected_version: i64) -> Result<()> {
+        let meta = fs::symlink_metadata(tmp_path).context("stat backup temp file")?;
+        if !meta.file_type().is_file() || meta.len() == 0 {
+            anyhow::bail!("backup temp file is empty or not a regular file");
+        }
+        // SQLITE_OPEN_NOFOLLOW rejects a symlink anywhere in the path (macOS temp dirs
+        // sit under /var -> /private/var), so canonicalize the parent directory and let
+        // NOFOLLOW guard the temp file itself.
+        let dir = tmp_path
+            .parent()
+            .context("backup temp path has no directory")?;
+        let name = tmp_path
+            .file_name()
+            .context("backup temp path has no file name")?;
+        let resolved = fs::canonicalize(dir)
+            .context("resolve backup directory")?
+            .join(name);
+        let mut uri = tauri::Url::from_file_path(&resolved)
+            .map_err(|()| anyhow!("invalid backup temp path: {}", resolved.display()))?;
+        // Immutable read-only open prevents SQLite from creating sidecars or mutating the copy.
+        uri.set_query(Some("immutable=1"));
+        let backup = Connection::open_with_flags(
+            uri.as_str(),
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW
+                | OpenFlags::SQLITE_OPEN_URI,
+        )
+        .context("open backup temp copy read-only")?;
+        let mut stmt = backup
+            .prepare("PRAGMA quick_check")
+            .context("prepare backup quick_check")?;
+        let checks: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .context("run backup quick_check")?
+            .collect::<std::result::Result<_, _>>()
+            .context("read backup quick_check result")?;
+        if checks.len() != 1 || checks[0] != "ok" {
+            anyhow::bail!("backup failed quick_check: {}", checks.join("; "));
+        }
+        let version: i64 = backup
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .context("read backup user_version")?;
+        if version != expected_version {
+            anyhow::bail!(
+                "backup user_version {version} does not match source version {expected_version}"
+            );
+        }
+        Ok(())
+    }
+
+    fn sync_backup_dir(parent: &Path) -> Result<()> {
+        #[cfg(unix)]
+        {
+            fs::File::open(parent)
+                .with_context(|| format!("open backup directory {}", parent.display()))?
+                .sync_all()
+                .with_context(|| format!("sync backup directory {}", parent.display()))?;
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = parent;
+        }
+        Ok(())
+    }
+
     fn publish_backup_tmp(tmp_path: &Path, dest_path: &Path) -> Result<()> {
         fs::hard_link(tmp_path, dest_path)?;
         fs::remove_file(tmp_path)?;
@@ -1720,6 +1785,28 @@ impl MeetingsStore {
         current_version: i64,
         target_version: i64,
     ) -> Result<PathBuf> {
+        Self::backup_before_migration_with(
+            conn,
+            db_path,
+            current_version,
+            target_version,
+            Self::vacuum_and_sync_backup_tmp,
+            Self::sync_backup_dir,
+        )
+    }
+
+    fn backup_before_migration_with<W, S>(
+        conn: &Connection,
+        db_path: &Path,
+        current_version: i64,
+        target_version: i64,
+        write_tmp: W,
+        sync_dir: S,
+    ) -> Result<PathBuf>
+    where
+        W: FnOnce(&Connection, &Path, &fs::File) -> Result<()>,
+        S: FnOnce(&Path) -> Result<()>,
+    {
         static BACKUP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let parent = db_path
             .parent()
@@ -1760,14 +1847,16 @@ impl MeetingsStore {
         ));
         let step_res: Result<()> = (|| {
             let tmp_file = Self::precreate_backup_tmp(&tmp_path)?;
-            Self::vacuum_and_sync_backup_tmp(conn, &tmp_path, &tmp_file)?;
+            write_tmp(conn, &tmp_path, &tmp_file)?;
             drop(tmp_file);
+            Self::verify_backup_tmp(&tmp_path, current_version)?;
             if replace {
                 fs::rename(&tmp_path, &dest_path)?;
-                Ok(())
             } else {
-                Self::publish_backup_tmp(&tmp_path, &dest_path)
+                Self::publish_backup_tmp(&tmp_path, &dest_path)?;
             }
+            sync_dir(parent)?;
+            Ok(())
         })();
         if let Err(err) = step_res {
             let _ = fs::remove_file(&tmp_path);
@@ -3329,6 +3418,112 @@ mod tests {
 
         assert!(MeetingsStore::backup_before_migration(&conn, &db, 8, 9).is_err());
         assert!(backup.is_dir());
+    }
+
+    #[test]
+    fn backup_rejects_corrupt_or_wrong_version_temp_copy_before_publishing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("meetings.db");
+        let conn = backup_fixture(&db, 8, "current database");
+        let dest = dir.path().join("meetings.db.pre-v9.bak");
+
+        // Corrupt / bad-bytes temp copy must be rejected before publish and removed.
+        let err = MeetingsStore::backup_before_migration_with(
+            &conn,
+            &db,
+            8,
+            9,
+            |_c, tmp_path, _f| {
+                fs::write(tmp_path, b"corrupt-not-sqlite\x00\xff")?;
+                Ok(())
+            },
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(
+            !err.to_string().is_empty(),
+            "corrupt temp backup must return an error"
+        );
+        assert!(
+            !dest.exists(),
+            "corrupt temp backup must never be published to dest"
+        );
+        assert!(
+            fs::read_dir(dir.path())
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .all(|e| !e.file_name().to_string_lossy().ends_with(".bak.tmp")),
+            "failed temp backup must be cleaned up"
+        );
+
+        // A valid SQLite file with wrong user_version must also be rejected before publish.
+        assert!(MeetingsStore::backup_before_migration_with(
+            &conn,
+            &db,
+            8,
+            9,
+            |_c, tmp_path, _f| {
+                drop(backup_fixture(tmp_path, 7, "wrong version"));
+                Ok(())
+            },
+            |_| Ok(()),
+        )
+        .is_err());
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn backup_syncs_parent_dir_after_publish_and_propagates_sync_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("meetings.db");
+        let conn = backup_fixture(&db, 8, "current database");
+        let dest = dir.path().join("meetings.db.pre-v9.bak");
+
+        let mut synced_after_publish = false;
+        let published = MeetingsStore::backup_before_migration_with(
+            &conn,
+            &db,
+            8,
+            9,
+            MeetingsStore::vacuum_and_sync_backup_tmp,
+            |parent| {
+                assert_eq!(parent, dir.path());
+                assert!(
+                    dest.exists(),
+                    "parent directory sync must run after backup is published"
+                );
+                synced_after_publish = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(published, dest);
+        assert!(
+            synced_after_publish,
+            "parent directory must be synced after publishing a fresh backup"
+        );
+
+        // Replacement path must also sync parent dir and propagate sync failures.
+        let mut replace_sync_called = false;
+        let sync_err = MeetingsStore::backup_before_migration_with(
+            &conn,
+            &db,
+            8,
+            9,
+            MeetingsStore::vacuum_and_sync_backup_tmp,
+            |_parent| {
+                replace_sync_called = true;
+                Err(anyhow!("simulated dir sync failure"))
+            },
+        )
+        .unwrap_err();
+        assert!(replace_sync_called);
+        assert!(sync_err.to_string().contains("simulated dir sync failure"));
+
+        // Direct check on real sync_backup_dir: succeeds on real dir, errors on missing dir (Unix).
+        MeetingsStore::sync_backup_dir(dir.path()).unwrap();
+        #[cfg(unix)]
+        assert!(MeetingsStore::sync_backup_dir(&dir.path().join("missing-folder")).is_err());
     }
 
     #[test]
