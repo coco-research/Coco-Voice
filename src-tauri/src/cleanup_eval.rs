@@ -8,8 +8,6 @@
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -513,135 +511,15 @@ fn parse_eval_entries(text: &str) -> Result<Vec<EvalEntry>, String> {
     }
     Ok(entries)
 }
-#[derive(Debug, Clone)]
-struct LoopbackServer {
-    addr: SocketAddr,
-    host_header: String,
-}
-fn parse_loopback_server(raw: &str) -> Result<LoopbackServer, String> {
-    let rest = raw
-        .trim()
-        .strip_prefix("http://")
-        .ok_or("eval server must use http:// on loopback")?;
-    if rest.contains(['?', '#', '@']) {
-        return Err("eval server URL must not contain userinfo, query, or fragment".into());
+fn normalize_eval_server_url(raw: &str) -> Result<String, String> {
+    let valid = crate::local_server::validate_loopback_base_url(raw)?;
+    let rest = &valid["http://".len()..];
+    let path = rest.find('/').map_or("", |i| &rest[i..]);
+    match path {
+        "" => Ok(format!("{valid}/v1")),
+        "/v1" => Ok(valid),
+        _ => Err("eval server URL must have no path other than optional /v1".into()),
     }
-    let t = rest.trim_end_matches('/');
-    let auth = t.strip_suffix("/v1").unwrap_or(t).trim_end_matches('/');
-    if auth.contains('/') {
-        return Err("eval server URL must have no path other than optional /v1".into());
-    }
-    let (host, ps) = if let Some(a) = auth.strip_prefix('[') {
-        a.split_once("]:")
-    } else {
-        auth.rsplit_once(':')
-    }
-    .ok_or("eval server must specify explicit :port")?;
-    let port: u16 = ps
-        .parse()
-        .ok()
-        .filter(|p| *p > 0)
-        .ok_or("eval server port must be 1..=65535")?;
-    let ip: IpAddr = if host.eq_ignore_ascii_case("localhost") {
-        IpAddr::V4(Ipv4Addr::LOCALHOST)
-    } else {
-        let p: IpAddr = host
-            .parse()
-            .map_err(|_| "eval server host must be loopback IP or localhost")?;
-        if !p.is_loopback() {
-            return Err("eval server host must be loopback".into());
-        }
-        p
-    };
-    Ok(LoopbackServer {
-        addr: SocketAddr::new(ip, port),
-        host_header: auth.to_string(),
-    })
-}
-fn decode_chunked(mut src: &[u8]) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    loop {
-        let pos = src
-            .windows(2)
-            .position(|w| w == b"\r\n")
-            .ok_or("truncated chunk header")?;
-        let n = usize::from_str_radix(
-            std::str::from_utf8(&src[..pos])
-                .map_err(|_| "bad chunk")?
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim(),
-            16,
-        )
-        .map_err(|_| "bad chunk hex")?;
-        src = &src[pos + 2..];
-        if n == 0 {
-            return Ok(out);
-        }
-        if src.len() < n + 2 {
-            return Err("truncated chunk body".into());
-        }
-        out.extend_from_slice(&src[..n]);
-        src = &src[n + 2..];
-    }
-}
-fn post_chat_completion(
-    server: &LoopbackServer,
-    model_id: &str,
-    system: &str,
-    user: &str,
-    max_tokens: i32,
-    disable_thinking: bool,
-    timeout: Duration,
-) -> Result<String, String> {
-    let mut body = serde_json::json!({"model": model_id, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}], "max_tokens": max_tokens});
-    if disable_thinking {
-        body["reasoning_effort"] = serde_json::json!("none");
-        body["chat_template_kwargs"] = serde_json::json!({"enable_thinking": false});
-    }
-    let payload = body.to_string();
-    let req = format!("POST /v1/chat/completions HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", server.host_header, payload.len());
-    let mut stream = TcpStream::connect_timeout(&server.addr, Duration::from_secs(10))
-        .map_err(|e| format!("connect: {e}"))?;
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
-    stream
-        .write_all(req.as_bytes())
-        .map_err(|e| format!("write: {e}"))?;
-    let mut resp = Vec::new();
-    stream
-        .read_to_end(&mut resp)
-        .map_err(|e| format!("read: {e}"))?;
-    let split = resp
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or("malformed HTTP response")?;
-    let hdr = std::str::from_utf8(&resp[..split]).map_err(|_| "non-UTF8 headers")?;
-    let status = hdr
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|s| s.parse::<u16>().ok())
-        .unwrap_or(0);
-    if !(200..300).contains(&status) {
-        return Err(format!("server returned HTTP {status}"));
-    }
-    let chunked = hdr.lines().any(|l| {
-        l.to_ascii_lowercase().starts_with("transfer-encoding:")
-            && l.to_ascii_lowercase().contains("chunked")
-    });
-    let raw = if chunked {
-        decode_chunked(&resp[split + 4..])?
-    } else {
-        resp[split + 4..].to_vec()
-    };
-    serde_json::from_slice::<serde_json::Value>(&raw)
-        .map_err(|e| format!("bad JSON: {e}"))?
-        .pointer("/choices/0/message/content")
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
-        .ok_or_else(|| "missing choices[0].message.content".into())
 }
 fn render_summary_row(
     set_name: &str,
@@ -672,7 +550,7 @@ fn run_eval_macos(set_path: &Path, args: &crate::cli::CliArgs) -> Result<bool, S
         (
             model_id.to_string(),
             Some((
-                parse_loopback_server(raw)?,
+                normalize_eval_server_url(raw)?,
                 model_id.to_string(),
                 !args.allow_thinking,
             )),
@@ -699,16 +577,10 @@ fn run_eval_macos(set_path: &Path, args: &crate::cli::CliArgs) -> Result<bool, S
         return Err(format!("eval set is empty: {}", set_path.display()));
     }
 
-    let rt = if server_target.is_none() {
-        Some(
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|err| format!("failed to start eval runtime: {err}"))?,
-        )
-    } else {
-        None
-    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| format!("failed to start eval runtime: {err}"))?;
     let started = Instant::now();
     let all_backtrack = entries.iter().all(|e| matches!(e, EvalEntry::Backtrack(_)));
     let mut rows = Vec::with_capacity(entries.len());
@@ -721,18 +593,19 @@ fn run_eval_macos(set_path: &Path, args: &crate::cli::CliArgs) -> Result<bool, S
         );
         let pre_text = crate::audio_toolkit::text::rewrite_spoken_self_corrections(entry.input());
         let (system_prompt, user_content) = cleanup_messages(&template, &pre_text);
-        let generated = match (&server_target, &rt) {
-            (Some((srv, mid, no_think)), _) => post_chat_completion(
-                srv,
-                mid,
-                &system_prompt,
-                &user_content,
-                entry.max_tokens(),
-                *no_think,
-                Duration::from_secs(120),
-            )
-            .map(|raw| crate::local_llm::strip_think_blocks(&raw)),
-            (None, Some(rt)) => rt
+        let generated = match &server_target {
+            Some((base_url, mid, no_think)) => rt
+                .block_on(crate::llm_client::send_local_chat_completion(
+                    base_url,
+                    mid,
+                    Some(&system_prompt),
+                    &user_content,
+                    *no_think,
+                    Some(entry.max_tokens() as u32),
+                    Duration::from_secs(120),
+                ))
+                .map_err(|err| err.to_string()),
+            None => rt
                 .block_on(crate::local_llm::generate_text(
                     args.eval_model.as_deref().unwrap(),
                     &system_prompt,
@@ -742,7 +615,6 @@ fn run_eval_macos(set_path: &Path, args: &crate::cli::CliArgs) -> Result<bool, S
                     None,
                 ))
                 .map_err(|err| err.to_string()),
-            _ => unreachable!(),
         };
         let scored_text = match entry {
             EvalEntry::Backtrack(item) => eval_pasted_output(
@@ -1258,6 +1130,7 @@ mod tests {
 
     #[test]
     fn loopback_server_url_validation_accepts_loopback_and_rejects_remote() {
+        use std::net::Ipv4Addr;
         let p = "http";
         for ok in [
             "http://localhost:1234",
@@ -1265,7 +1138,8 @@ mod tests {
             &format!("{p}://{}:1234", Ipv4Addr::LOCALHOST),
             &format!("{p}://[{}]:1234/v1", std::net::Ipv6Addr::LOCALHOST),
         ] {
-            assert!(parse_loopback_server(ok).is_ok(), "accept {ok}");
+            let norm = normalize_eval_server_url(ok).unwrap_or_else(|e| panic!("accept {ok}: {e}"));
+            assert!(norm.ends_with("/v1"), "expected /v1 suffix for {norm}");
         }
         for bad in [
             "https://example.invalid:1234",
@@ -1276,12 +1150,14 @@ mod tests {
             "http://localhost",
             "http://localhost:1234?a=1",
         ] {
-            assert!(parse_loopback_server(bad).is_err(), "reject {bad}");
+            assert!(normalize_eval_server_url(bad).is_err(), "reject {bad}");
         }
     }
 
     #[test]
     fn mock_loopback_server_scores_items_and_reports_latency() {
+        use std::io::{Read, Write};
+        use std::net::Ipv4Addr;
         let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let p = "http";
         let srv_url = format!("{p}://{}", listener.local_addr().unwrap());
@@ -1289,24 +1165,31 @@ mod tests {
             let (mut s, _) = listener.accept().unwrap();
             let mut buf = [0u8; 4096];
             let n = s.read(&mut buf).unwrap();
-            let body = r#"{"choices":[{"message":{"content":"Send it to Devon."}}]}"#;
-            s.write_all(format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n", body.len()).as_bytes()).unwrap();
+            let body =
+                r#"{"choices":[{"message":{"content":"Send <think>hidden</think>it to Devon."}}]}"#;
+            s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n", body.len()).as_bytes()).unwrap();
             String::from_utf8_lossy(&buf[..n]).into_owned()
         });
-        let server = parse_loopback_server(&srv_url).unwrap();
-        let reply = post_chat_completion(
-            &server,
-            "stub-model",
-            "sys",
-            "Send to Hannah, no, Devon.",
-            64,
-            true,
-            Duration::from_secs(5),
-        )
-        .unwrap();
+        let base_url = normalize_eval_server_url(&srv_url).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let reply = rt
+            .block_on(crate::llm_client::send_local_chat_completion(
+                &base_url,
+                "stub-model",
+                Some("sys"),
+                "Send to Hannah, no, Devon.",
+                true,
+                Some(64),
+                Duration::from_secs(5),
+            ))
+            .unwrap();
         let req = handle.join().unwrap();
         assert!(
             reply == "Send it to Devon."
+                && req.contains("\"max_tokens\":64")
                 && req.contains("\"enable_thinking\":false")
                 && req.contains("\"reasoning_effort\":\"none\"")
         );

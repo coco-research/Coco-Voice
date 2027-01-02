@@ -20,6 +20,8 @@ mod macos {
 
     use anyhow::{bail, Context, Result};
     use clap::Parser;
+    use coco_voice_lib::llm_client::LocalServerNotes;
+    use coco_voice_lib::local_server::validate_loopback_base_url;
     use coco_voice_lib::meeting_notes_runner::{
         release_local_llm_model, LocalLlmError, LocalLlmNotes, NotesGenerator,
     };
@@ -47,147 +49,20 @@ mod macos {
         fixtures_dir: PathBuf,
     }
 
-    #[derive(Clone)]
-    struct LoopbackServer {
-        addr: std::net::SocketAddr,
-        host_header: String,
-    }
-
-    fn parse_loopback_server(raw: &str) -> Result<LoopbackServer> {
-        use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-        let rest = raw
-            .trim()
-            .strip_prefix("http://")
-            .context("server must use http:// on loopback")?;
-        if rest.contains(['?', '#', '@']) {
-            bail!("server URL must not contain userinfo, query, or fragment");
-        }
-        let trimmed = rest.trim_end_matches('/');
-        let authority = trimmed
-            .strip_suffix("/v1")
-            .unwrap_or(trimmed)
-            .trim_end_matches('/');
-        if authority.contains('/') {
-            bail!("server URL must have no path other than optional /v1");
-        }
-        let (host, port_s) = if let Some(a) = authority.strip_prefix('[') {
-            a.split_once("]:")
-        } else {
-            authority.rsplit_once(':')
-        }
-        .context("server must specify :port")?;
-        let port: u16 = port_s
-            .parse()
-            .ok()
-            .filter(|p| *p > 0)
-            .context("invalid server port")?;
-        let ip = if host.eq_ignore_ascii_case("localhost") {
-            IpAddr::V4(Ipv4Addr::LOCALHOST)
-        } else {
-            let p: IpAddr = host
-                .parse()
-                .context("host must be loopback IP or localhost")?;
-            if !p.is_loopback() {
-                bail!("host must be loopback");
-            }
-            p
-        };
-        Ok(LoopbackServer {
-            addr: SocketAddr::new(ip, port),
-            host_header: authority.to_string(),
-        })
-    }
-
-    struct LoopbackNotes {
-        server: LoopbackServer,
-        model_id: String,
-        disable_thinking: bool,
-    }
-    impl LoopbackNotes {
-        fn new(server: LoopbackServer, model_id: String, disable_thinking: bool) -> Self {
-            Self {
-                server,
-                model_id,
-                disable_thinking,
-            }
-        }
-    }
-    impl NotesGenerator for LoopbackNotes {
-        fn generate(&mut self, prompt: &str) -> Result<String> {
-            use std::io::{Read, Write};
-            let mut body = serde_json::json!({ "model": self.model_id, "messages": [{ "role": "user", "content": prompt }] });
-            if self.disable_thinking {
-                body["reasoning_effort"] = serde_json::json!("none");
-                body["chat_template_kwargs"] = serde_json::json!({ "enable_thinking": false });
-            }
-            let payload = body.to_string();
-            let req = format!("POST /v1/chat/completions HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", self.server.host_header, payload.len());
-            let mut stream = std::net::TcpStream::connect_timeout(
-                &self.server.addr,
-                std::time::Duration::from_secs(10),
-            )?;
-            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(300)));
-            stream.write_all(req.as_bytes())?;
-            let mut resp = Vec::new();
-            stream.read_to_end(&mut resp)?;
-            let split = resp
-                .windows(4)
-                .position(|w| w == b"\r\n\r\n")
-                .context("malformed HTTP response")?;
-            let headers = std::str::from_utf8(&resp[..split])?;
-            let status = headers
-                .lines()
-                .next()
-                .and_then(|l| l.split_whitespace().nth(1))
-                .and_then(|s| s.parse::<u16>().ok())
-                .unwrap_or(0);
-            if !(200..300).contains(&status) {
-                bail!("server returned HTTP {status}");
-            }
-            let mut raw = &resp[split + 4..];
-            let chunked = headers.lines().any(|l| {
-                l.to_ascii_lowercase().starts_with("transfer-encoding:")
-                    && l.to_ascii_lowercase().contains("chunked")
-            });
-            let decoded = if chunked {
-                let mut out = Vec::new();
-                loop {
-                    let p = raw
-                        .windows(2)
-                        .position(|w| w == b"\r\n")
-                        .context("bad chunk")?;
-                    let n = usize::from_str_radix(
-                        std::str::from_utf8(&raw[..p])?
-                            .split(';')
-                            .next()
-                            .unwrap_or("")
-                            .trim(),
-                        16,
-                    )?;
-                    raw = &raw[p + 2..];
-                    if n == 0 {
-                        break out;
-                    }
-                    if raw.len() < n + 2 {
-                        bail!("truncated chunk body");
-                    }
-                    out.extend_from_slice(&raw[..n]);
-                    raw = &raw[n + 2..];
-                }
-            } else {
-                raw.to_vec()
-            };
-            let json: serde_json::Value = serde_json::from_slice(&decoded)?;
-            json.pointer("/choices/0/message/content")
-                .and_then(|v| v.as_str())
-                .map(str::to_string)
-                .context("missing choices[0].message.content")
+    fn normalize_eval_server_url(raw: &str) -> Result<String> {
+        let valid = validate_loopback_base_url(raw).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let rest = &valid["http://".len()..];
+        let path = rest.find('/').map_or("", |i| &rest[i..]);
+        match path {
+            "" => Ok(format!("{valid}/v1")),
+            "/v1" => Ok(valid),
+            _ => bail!("server URL must have no path other than optional /v1"),
         }
     }
 
     enum EvalGen {
         Local(LocalLlmNotes),
-        Server(LoopbackNotes),
+        Server(LocalServerNotes),
     }
     impl NotesGenerator for EvalGen {
         fn generate(&mut self, p: &str) -> Result<String> {
@@ -211,7 +86,7 @@ mod macos {
     }
     enum EvalTarget {
         Local(PathBuf),
-        Server(LoopbackServer, String, bool),
+        Server(String, String, bool),
     }
 
     #[derive(Deserialize)]
@@ -464,9 +339,10 @@ mod macos {
 
         let inner = match target {
             EvalTarget::Local(model) => EvalGen::Local(LocalLlmNotes::new(model.to_path_buf())),
-            EvalTarget::Server(srv, mid, no_think) => {
-                EvalGen::Server(LoopbackNotes::new(srv.clone(), mid.clone(), *no_think))
-            }
+            EvalTarget::Server(base_url, mid, no_think) => EvalGen::Server(
+                LocalServerNotes::new_with_thinking(base_url.clone(), mid.clone(), *no_think)
+                    .map_err(|e| anyhow::anyhow!("{e}"))?,
+            ),
         };
         let mut recorder = Recorder {
             inner,
@@ -523,7 +399,7 @@ mod macos {
                 .context("--model-id is required with --server")?;
             (
                 mid.clone(),
-                EvalTarget::Server(parse_loopback_server(raw)?, mid, !args.allow_thinking),
+                EvalTarget::Server(normalize_eval_server_url(raw)?, mid, !args.allow_thinking),
             )
         } else {
             let model = args
@@ -640,7 +516,7 @@ mod macos {
         #[test]
         fn loopback_notes_generator_calls_mock_server_and_rejects_remote() {
             use std::io::{Read, Write};
-            assert!(parse_loopback_server("https://example.invalid:1234").is_err());
+            assert!(normalize_eval_server_url("https://example.invalid:1234").is_err());
             let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
             let p = "http";
             let url = format!("{p}://{}", listener.local_addr().unwrap());
@@ -648,10 +524,10 @@ mod macos {
                 let (mut s, _) = listener.accept().unwrap();
                 let mut buf = [0u8; 4096];
                 let n = s.read(&mut buf).unwrap();
-                let body = r#"{"choices":[{"message":{"content":"SUMMARY: Ok [S1]"}}]}"#;
+                let body = r#"{"choices":[{"message":{"content":"SUMMARY: <think>hidden</think>Ok [S1]"}}]}"#;
                 s.write_all(
                     format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     )
                     .as_bytes(),
@@ -659,13 +535,18 @@ mod macos {
                 .unwrap();
                 String::from_utf8_lossy(&buf[..n]).into_owned()
             });
-            let mut gen = LoopbackNotes::new(
-                parse_loopback_server(&url).unwrap(),
+            let mut gen = LocalServerNotes::new_with_thinking(
+                normalize_eval_server_url(&url).unwrap(),
                 "stub-notes".into(),
                 true,
-            );
+            )
+            .unwrap();
             assert_eq!(gen.generate("Transcript line").unwrap(), "SUMMARY: Ok [S1]");
-            assert!(handle.join().unwrap().contains("\"enable_thinking\":false"));
+            let req = handle.join().unwrap();
+            assert!(req.contains("\"content\":\"You write meeting notes.\""));
+            assert!(req.contains("\"max_tokens\":1024"));
+            assert!(req.contains("\"enable_thinking\":false"));
+            assert!(req.contains("\"reasoning_effort\":\"none\""));
         }
     }
 }
