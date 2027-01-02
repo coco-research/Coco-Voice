@@ -114,28 +114,63 @@ pub fn purge_expired_audio_at(
     Ok(purged)
 }
 
-/// Delete every meeting through [`MeetingsStore::delete_meeting`].
+/// Delete every meeting through [`MeetingsStore::delete_meeting`] and always
+/// attempt to remove pre-update migration backups, reporting any failure.
 pub fn delete_all_in_store(store: &MeetingsStore) -> Result<DeleteAllMeetingsResult, String> {
-    let rows = store.list_meetings().map_err(|e| e.to_string())?;
     let mut deleted_count = 0usize;
     let mut audio_left_count = 0usize;
-    for row in rows {
-        match store.delete_meeting(row.id).map_err(|e| e.to_string())? {
-            DeleteOutcome::Deleted => {
-                deleted_count += 1;
-            }
-            DeleteOutcome::DeletedAudioLeft { .. } => {
-                deleted_count += 1;
-                audio_left_count += 1;
+    let mut delete_err: Option<String> = None;
+    let mut failed_deletes = 0usize;
+    match store.list_meetings() {
+        Ok(rows) => {
+            for row in rows {
+                match store.delete_meeting(row.id) {
+                    Ok(DeleteOutcome::Deleted) => {
+                        deleted_count += 1;
+                    }
+                    Ok(DeleteOutcome::DeletedAudioLeft { .. }) => {
+                        deleted_count += 1;
+                        audio_left_count += 1;
+                    }
+                    Err(err) => {
+                        failed_deletes += 1;
+                        if delete_err.is_none() {
+                            delete_err = Some(err.to_string());
+                        }
+                    }
+                }
             }
         }
+        Err(err) => {
+            delete_err = Some(err.to_string());
+        }
     }
-    store
+    let delete_err = delete_err.map(|first| {
+        if failed_deletes > 1 {
+            format!("{first} ({failed_deletes} meetings failed to delete)")
+        } else {
+            first
+        }
+    });
+    let backup_err = store
         .remove_migration_backups()
-        .map_err(|e| e.to_string())?;
-    Ok(DeleteAllMeetingsResult {
-        deleted_count,
-        audio_left_count,
+        .err()
+        .map(|e| e.to_string());
+    match (delete_err, backup_err) {
+        (None, None) => Ok(DeleteAllMeetingsResult {
+            deleted_count,
+            audio_left_count,
+        }),
+        (Some(del), None) => Err(del),
+        (None, Some(bak)) => Err(format!("backup cleanup failed: {bak}")),
+        (Some(del), Some(bak)) => Err(format!("{del}; backup cleanup failed: {bak}")),
+    }
+    .map_err(|err| {
+        if audio_left_count > 0 {
+            format!("{err} ({audio_left_count} deleted meetings have audio remaining)")
+        } else {
+            err
+        }
     })
 }
 
@@ -713,5 +748,116 @@ mod tests {
         assert_eq!(res.deleted_count, 1);
         assert!(store.meeting(mid).is_err());
         assert!(!bak8.exists() && !bak7.exists() && !stale_tmp.exists());
+    }
+
+    #[test]
+    fn delete_all_still_removes_backups_and_other_meetings_when_one_delete_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let mdir = dir.path().join("meetings");
+        fs::create_dir_all(&mdir).unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let (m1, _, _) = seed_meeting_with_audio(&store, dir.path(), "Blocked delete");
+        let (m2, _, _) = seed_meeting_with_audio(&store, dir.path(), "Other meeting");
+        let bak8 = mdir.join("meetings.db.pre-v8.bak");
+        let bak7 = mdir.join("meetings.db.pre-v7.bak");
+        let stale_tmp = mdir.join(".meetings.db.pre-v8.1.0.bak.tmp");
+        fs::write(&bak8, b"v8-backup-bytes").unwrap();
+        fs::write(&bak7, b"v7-backup-bytes").unwrap();
+        fs::write(&stale_tmp, b"tmp-bytes").unwrap();
+
+        let conn = rusqlite::Connection::open(store.db_path()).unwrap();
+        conn.execute(
+            &format!(
+                "CREATE TRIGGER fail_delete_m1 BEFORE DELETE ON meetings \
+                 WHEN OLD.id = {m1} \
+                 BEGIN SELECT RAISE(ABORT, 'simulated delete failure'); END;"
+            ),
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        let err = delete_all_in_store(&store).unwrap_err();
+        assert!(
+            err.contains("simulated delete failure"),
+            "expected delete error to be reported, got: {err}"
+        );
+        assert!(
+            !bak8.exists() && !bak7.exists() && !stale_tmp.exists(),
+            "pre-update backups must be removed even when an earlier meeting delete fails"
+        );
+        assert!(
+            store.meeting(m2).is_err(),
+            "other meetings should still be deleted when one meeting delete fails"
+        );
+        assert!(
+            store.meeting(m1).is_ok(),
+            "the meeting whose delete was blocked remains in the store"
+        );
+    }
+
+    #[test]
+    fn delete_all_still_removes_backups_when_listing_meetings_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let mdir = dir.path().join("meetings");
+        fs::create_dir_all(&mdir).unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let bak8 = mdir.join("meetings.db.pre-v8.bak");
+        let stale_tmp = mdir.join(".meetings.db.pre-v8.1.0.bak.tmp");
+        fs::write(&bak8, b"v8-backup-bytes").unwrap();
+        fs::write(&stale_tmp, b"tmp-bytes").unwrap();
+
+        // Corrupt the database file with bad bytes so listing meetings fails.
+        fs::write(store.db_path(), b"not-a-valid-sqlite-db\x00\xff").unwrap();
+
+        let err = delete_all_in_store(&store).unwrap_err();
+        assert!(!err.is_empty());
+        assert!(
+            !bak8.exists() && !stale_tmp.exists(),
+            "backups must still be removed even when listing meetings fails"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_all_reports_both_delete_and_backup_cleanup_failures() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // SAFETY: geteuid takes no arguments and has no caller-side safety requirements.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mdir = dir.path().join("meetings");
+        fs::create_dir_all(&mdir).unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let (m1, _, _) = seed_meeting_with_audio(&store, dir.path(), "Blocked delete");
+        let bak8 = mdir.join("meetings.db.pre-v8.bak");
+        fs::write(&bak8, b"v8-backup-bytes").unwrap();
+
+        let conn = rusqlite::Connection::open(store.db_path()).unwrap();
+        conn.execute(
+            &format!(
+                "CREATE TRIGGER fail_delete_both BEFORE DELETE ON meetings \
+                 WHEN OLD.id = {m1} \
+                 BEGIN SELECT RAISE(ABORT, 'simulated delete failure'); END;"
+            ),
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        // Lock directory write permission so both DB delete and backup unlink fail.
+        fs::set_permissions(&mdir, fs::Permissions::from_mode(0o500)).unwrap();
+        let res = delete_all_in_store(&store);
+        fs::set_permissions(&mdir, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let err = res.unwrap_err();
+        let (del_part, bak_part) = err
+            .split_once("; backup cleanup failed: ")
+            .unwrap_or_else(|| panic!("expected both delete and backup failures, got: {err}"));
+        assert!(!del_part.is_empty());
+        assert!(!bak_part.is_empty());
+        assert!(bak8.exists());
     }
 }
