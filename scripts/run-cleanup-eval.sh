@@ -12,6 +12,30 @@ need_val() {
     case "$2" in -*) die "$1 requires a value, got option '$2'" ;; esac
 }
 
+REPORT_TITLE="# Local model eval comparison"
+is_eval_report() {
+    local f="$1"
+    local line_bytes=$(( ${#REPORT_TITLE} + 1 ))
+    if LC_ALL=C head -c "$line_bytes" "$f" 2>/dev/null | cmp -s - <(printf '%s\n' "$REPORT_TITLE"); then
+        return 0
+    fi
+    cmp -s "$f" <(printf '%s' "$REPORT_TITLE") 2>/dev/null
+}
+validate_out_target() {
+    local out_lower
+    out_lower="$(printf '%s' "$OUT" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+    case "$out_lower" in
+        *.jsonl) die "--eval-out cannot end in .jsonl: $OUT" ;;
+    esac
+    [ ! -L "$OUT" ] || die "--eval-out cannot be a symlink: $OUT"
+    [ ! -d "$OUT" ] || die "--eval-out points to a directory: $OUT"
+    [ ! -e "$OUT" ] || [ -f "$OUT" ] || die "--eval-out must be a regular file: $OUT"
+    if [ -f "$OUT" ]; then
+        [ -r "$OUT" ] || die "cannot read existing output file: $OUT"
+        is_eval_report "$OUT" || die "refusing to overwrite non-report file (expected first line '$REPORT_TITLE'): $OUT"
+    fi
+}
+
 MODEL=""; SERVER=""; MODEL_ID=""; PROMPT=""; OUT=""; SET_RAW=""; NOTES_DIR=""; THINK_FLAG=""; APPEND=0; ALL=0
 POS_ARGS=()
 while [ "$#" -gt 0 ]; do
@@ -64,9 +88,7 @@ if [ -z "$MODEL" ] && [ -z "$SERVER" ]; then
 fi
 [ -z "$MODEL" ] || [ -f "$MODEL" ] || die "Eval model not found: $MODEL"
 [ -z "$OUT" ] && OUT="$(abs "cleanup-eval-$(date +%Y-%m-%d-%H%M%S).md")"
-[ ! -L "$OUT" ] || die "--eval-out cannot be a symlink: $OUT"
-[ ! -d "$OUT" ] || die "--eval-out points to a directory: $OUT"
-[ ! -e "$OUT" ] || [ -f "$OUT" ] || die "--eval-out must be a regular file: $OUT"
+validate_out_target
 
 ORIG_PWD="$PWD"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -241,9 +263,7 @@ while ! mkdir "$lock_path" 2>/dev/null; do
     sleep 0.05
 done
 LOCK_DIR="$lock_path"
-[ ! -L "$OUT" ] || die "--eval-out cannot be a symlink: $OUT"
-[ ! -d "$OUT" ] || die "--eval-out points to a directory: $OUT"
-[ ! -e "$OUT" ] || [ -f "$OUT" ] || die "--eval-out must be a regular file: $OUT"
+validate_out_target
 OUT_TMP="$(mktemp "$OUT_DIR/.cleanup-eval.tmp.XXXXXX")"
 if [ "$APPEND" -eq 1 ] && [ -f "$OUT" ]; then
     existing_hdr="$(awk '/^\| Model \|/ { print; exit }' "$OUT")"
@@ -259,7 +279,7 @@ if [ "$APPEND" -eq 1 ] && [ -f "$OUT" ]; then
     printf '%s' "$DETAILS" >> "$OUT_TMP"
 else
     [ ! -f "$OUT" ] || cp -p "$OUT" "$OUT_TMP"
-    printf '# Local model eval comparison\n\n%s\n%s\n%s\n%s' "$HDR" "$SEP" "$ROW" "$DETAILS" > "$OUT_TMP"
+    printf '%s\n\n%s\n%s\n%s\n%s' "$REPORT_TITLE" "$HDR" "$SEP" "$ROW" "$DETAILS" > "$OUT_TMP"
 fi
 mv "$OUT_TMP" "$OUT"
 OUT_TMP=""

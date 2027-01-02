@@ -133,6 +133,128 @@ describe("run-cleanup-eval.sh safety and summary invariants", () => {
     }
   });
 
+  test("refuses overwriting .jsonl or non-report files while allowing overwrite of prior comparison reports", () => {
+    const dir = mkdtempSync(join(tmpdir(), "eval-script-overwrite-"));
+    try {
+      const fakeBin = makeFakeBin(dir);
+      const model = join(dir, "m.gguf");
+      const setA = join(dir, "a.jsonl");
+      const setB = join(dir, "b.jsonl");
+      const bytesA = Buffer.from('{"id":"a1","spoken":"keep a"}\n');
+      const bytesB = Buffer.from('{"id":"b1","spoken":"keep b intact"}\n');
+      writeFileSync(model, "fake-gguf");
+      writeFileSync(setA, bytesA);
+      writeFileSync(setB, bytesB);
+
+      // (1) Legacy positional second arg pointing at a .jsonl dataset.
+      const r1 = runScript(["--eval-model", model, setA, setB], {
+        COCO_EVAL_BIN: fakeBin,
+      });
+      expect(r1.status).toBe(2);
+      expect(r1.stderr).toContain(".jsonl");
+      expect(readFileSync(setB).equals(bytesB)).toBe(true);
+      expect(readFileSync(setA).equals(bytesA)).toBe(true);
+
+      // (2) --set a.jsonl --eval-out b.jsonl.
+      const r2 = runScript(
+        ["--eval-model", model, "--set", setA, "--eval-out", setB],
+        { COCO_EVAL_BIN: fakeBin },
+      );
+      expect(r2.status).toBe(2);
+      expect(r2.stderr).toContain(".jsonl");
+      expect(readFileSync(setB).equals(bytesB)).toBe(true);
+
+      // (3) --set b.jsonl --eval-out b.jsonl (self-overwrite).
+      const r3 = runScript(
+        ["--eval-model", model, "--set", setB, "--eval-out", setB],
+        { COCO_EVAL_BIN: fakeBin },
+      );
+      expect(r3.status).toBe(2);
+      expect(r3.stderr).toContain(".jsonl");
+      expect(readFileSync(setB).equals(bytesB)).toBe(true);
+
+      // Non-existent .jsonl output name is also refused.
+      const freshJsonl = join(dir, "new-out.jsonl");
+      const rNewJsonl = runScript(
+        ["--eval-model", model, "--set", setA, "--eval-out", freshJsonl],
+        { COCO_EVAL_BIN: fakeBin },
+      );
+      expect(rNewJsonl.status).toBe(2);
+      expect(existsSync(freshJsonl)).toBe(false);
+
+      // Existing non-report text file (and bad-byte prefix) is refused and untouched.
+      const notesTxt = join(dir, "notes.txt");
+      const notesBytes = Buffer.from("user notes — do not overwrite\n");
+      writeFileSync(notesTxt, notesBytes);
+      const rTxt = runScript(
+        ["--eval-model", model, "--set", setA, "--eval-out", notesTxt],
+        { COCO_EVAL_BIN: fakeBin },
+      );
+      expect(rTxt.status).toBe(2);
+      expect(rTxt.stderr).toContain("non-report file");
+      expect(readFileSync(notesTxt).equals(notesBytes)).toBe(true);
+
+      const badBytesFile = join(dir, "bad.md");
+      const badBytes = Buffer.from([
+        ...Buffer.from("# Local model eval comparison"),
+        0x00,
+        0xff,
+        0x0a,
+      ]);
+      writeFileSync(badBytesFile, badBytes);
+      const rBad = runScript(
+        ["--eval-model", model, "--set", setA, "--eval-out", badBytesFile],
+        { COCO_EVAL_BIN: fakeBin },
+      );
+      expect(rBad.status).toBe(2);
+      expect(readFileSync(badBytesFile).equals(badBytes)).toBe(true);
+
+      // Existing prior comparison report MAY be overwritten.
+      const oldReport = join(dir, "old-report.md");
+      writeFileSync(
+        oldReport,
+        "# Local model eval comparison\n\n| Model | Status |\n",
+      );
+      const rOld = runScript(
+        [...SRV_ARGS, "model-new", "--set", setA, "--eval-out", oldReport],
+        { COCO_EVAL_BIN: fakeBin },
+      );
+      expect(rOld.status).toBe(0);
+      const updated = readFileSync(oldReport, "utf8");
+      expect(updated.startsWith("# Local model eval comparison\n")).toBe(true);
+      expect(updated).toContain("| model-new |");
+
+      // Under-lock check: if a non-report file appears at --eval-out while the eval is running, refuse and keep it intact.
+      const racedOut = join(dir, "raced-report.md");
+      const raceBin = join(dir, "race-bin.sh");
+      writeFileSync(
+        raceBin,
+        `#!/usr/bin/env bash
+set -euo pipefail
+OUT=""
+while [ "$#" -gt 0 ]; do case "$1" in --eval-out) OUT="$2"; shift 2 ;; *) shift ;; esac; done
+printf 'created mid-run\\n' > "$RACE_TARGET"
+cat > "$OUT" <<EOF
+# Cleanup eval
+- Meaning kept: 4/4 PASS (bar: all takes)
+Latency: 8.00 s total (2.00 sec/sentence, 4 sentences)
+| a.jsonl | m | 4/4 | 2.00 | PASS |
+EOF
+`,
+      );
+      chmodSync(raceBin, 0o755);
+      const rRace = runScript(
+        [...SRV_ARGS, "model-race", "--set", setA, "--eval-out", racedOut],
+        { COCO_EVAL_BIN: raceBin, RACE_TARGET: racedOut },
+      );
+      expect(rRace.status).toBe(2);
+      expect(rRace.stderr).toContain("non-report file");
+      expect(readFileSync(racedOut, "utf8")).toBe("created mid-run\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   test("High 2: refuses mixing --eval-model with --eval-server and refuses --eval-model-id without --eval-server", () => {
     const dir = mkdtempSync(join(tmpdir(), "eval-script-h2-"));
     try {
@@ -209,7 +331,7 @@ describe("run-cleanup-eval.sh safety and summary invariants", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   test("appends inside summary table, preserves 0600/0644 permissions, rejects mismatched columns and symlinks, and keeps holder lock on killed waiter", async () => {
     const dir = mkdtempSync(join(tmpdir(), "eval-script-append-"));
@@ -364,7 +486,7 @@ describe("run-cleanup-eval.sh safety and summary invariants", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   test("survives early crashes, silent exit-0, malformed reports, and preserves partial-failure stderr", () => {
     const dir = mkdtempSync(join(tmpdir(), "eval-script-fail-"));
@@ -543,5 +665,5 @@ exit 1
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });
