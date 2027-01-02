@@ -511,16 +511,6 @@ fn parse_eval_entries(text: &str) -> Result<Vec<EvalEntry>, String> {
     }
     Ok(entries)
 }
-fn normalize_eval_server_url(raw: &str) -> Result<String, String> {
-    let valid = crate::local_server::validate_loopback_base_url(raw)?;
-    let rest = &valid["http://".len()..];
-    let path = rest.find('/').map_or("", |i| &rest[i..]);
-    match path {
-        "" => Ok(format!("{valid}/v1")),
-        "/v1" => Ok(valid),
-        _ => Err("eval server URL must have no path other than optional /v1".into()),
-    }
-}
 fn render_summary_row(
     set_name: &str,
     model: &str,
@@ -550,7 +540,7 @@ fn run_eval_macos(set_path: &Path, args: &crate::cli::CliArgs) -> Result<bool, S
         (
             model_id.to_string(),
             Some((
-                normalize_eval_server_url(raw)?,
+                crate::local_server::normalize_loopback_v1_url(raw)?,
                 model_id.to_string(),
                 !args.allow_thinking,
             )),
@@ -601,7 +591,7 @@ fn run_eval_macos(set_path: &Path, args: &crate::cli::CliArgs) -> Result<bool, S
                     Some(&system_prompt),
                     &user_content,
                     *no_think,
-                    Some(entry.max_tokens() as u32),
+                    u32::try_from(entry.max_tokens()).ok(),
                     Duration::from_secs(120),
                 ))
                 .map_err(|err| err.to_string()),
@@ -641,6 +631,8 @@ fn run_eval_macos(set_path: &Path, args: &crate::cli::CliArgs) -> Result<bool, S
             score,
         });
     }
+    // `process::exit` runs ggml's static destructors, and ggml-metal asserts if a
+    // model is still resident. Nothing between the first take and here returns early.
     if server_target.is_none() {
         crate::local_llm::release_model();
     }
@@ -1138,7 +1130,8 @@ mod tests {
             &format!("{p}://{}:1234", Ipv4Addr::LOCALHOST),
             &format!("{p}://[{}]:1234/v1", std::net::Ipv6Addr::LOCALHOST),
         ] {
-            let norm = normalize_eval_server_url(ok).unwrap_or_else(|e| panic!("accept {ok}: {e}"));
+            let norm = crate::local_server::normalize_loopback_v1_url(ok)
+                .unwrap_or_else(|e| panic!("accept {ok}: {e}"));
             assert!(norm.ends_with("/v1"), "expected /v1 suffix for {norm}");
         }
         for bad in [
@@ -1150,27 +1143,23 @@ mod tests {
             "http://localhost",
             "http://localhost:1234?a=1",
         ] {
-            assert!(normalize_eval_server_url(bad).is_err(), "reject {bad}");
+            assert!(
+                crate::local_server::normalize_loopback_v1_url(bad).is_err(),
+                "reject {bad}"
+            );
         }
     }
 
     #[test]
     fn mock_loopback_server_scores_items_and_reports_latency() {
-        use std::io::{Read, Write};
         use std::net::Ipv4Addr;
         let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let p = "http";
         let srv_url = format!("{p}://{}", listener.local_addr().unwrap());
         let handle = std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 4096];
-            let n = s.read(&mut buf).unwrap();
-            let body =
-                r#"{"choices":[{"message":{"content":"Send <think>hidden</think>it to Devon."}}]}"#;
-            s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n", body.len()).as_bytes()).unwrap();
-            String::from_utf8_lossy(&buf[..n]).into_owned()
+            crate::llm_client::tests::serve_one(&listener, "Send <think>hidden</think>it to Devon.")
         });
-        let base_url = normalize_eval_server_url(&srv_url).unwrap();
+        let base_url = crate::local_server::normalize_loopback_v1_url(&srv_url).unwrap();
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -1187,12 +1176,10 @@ mod tests {
             ))
             .unwrap();
         let req = handle.join().unwrap();
-        assert!(
-            reply == "Send it to Devon."
-                && req.contains("\"max_tokens\":64")
-                && req.contains("\"enable_thinking\":false")
-                && req.contains("\"reasoning_effort\":\"none\"")
-        );
+        assert_eq!(reply, "Send it to Devon.");
+        assert_eq!(req["max_tokens"], 64);
+        assert_eq!(req["chat_template_kwargs"]["enable_thinking"], false);
+        assert_eq!(req["reasoning_effort"], "none");
         assert!(render_summary_row(
             "backtrack-30.jsonl",
             "stub-model",

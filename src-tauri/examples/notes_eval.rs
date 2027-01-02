@@ -21,7 +21,7 @@ mod macos {
     use anyhow::{bail, Context, Result};
     use clap::Parser;
     use coco_voice_lib::llm_client::LocalServerNotes;
-    use coco_voice_lib::local_server::validate_loopback_base_url;
+    use coco_voice_lib::local_server::normalize_loopback_v1_url;
     use coco_voice_lib::meeting_notes_runner::{
         release_local_llm_model, LocalLlmError, LocalLlmNotes, NotesGenerator,
     };
@@ -49,15 +49,8 @@ mod macos {
         fixtures_dir: PathBuf,
     }
 
-    fn normalize_eval_server_url(raw: &str) -> Result<String> {
-        let valid = validate_loopback_base_url(raw).map_err(|e| anyhow::anyhow!("{e}"))?;
-        let rest = &valid["http://".len()..];
-        let path = rest.find('/').map_or("", |i| &rest[i..]);
-        match path {
-            "" => Ok(format!("{valid}/v1")),
-            "/v1" => Ok(valid),
-            _ => bail!("server URL must have no path other than optional /v1"),
-        }
+    fn eval_server_url(raw: &str) -> Result<String> {
+        normalize_loopback_v1_url(raw).map_err(|e| anyhow::anyhow!("{e}"))
     }
 
     enum EvalGen {
@@ -389,6 +382,25 @@ mod macos {
         Ok((passed, seconds))
     }
 
+    fn run_fixtures_with_release<F, R>(
+        fixtures: &[Fixture],
+        mut eval_one: F,
+        release: R,
+    ) -> Result<(usize, f64)>
+    where
+        F: FnMut(&Fixture) -> Result<(bool, f64)>,
+        R: FnOnce(),
+    {
+        let result = fixtures.iter().try_fold((0usize, 0.0f64), |(p, s), f| {
+            let (ok, dt) = eval_one(f)?;
+            Ok((p + usize::from(ok), s + dt))
+        });
+        // `process::exit` runs ggml's static destructors, and ggml-metal asserts if a
+        // model is still resident. Release before propagating any fixture error.
+        release();
+        result
+    }
+
     pub(super) fn run() -> Result<()> {
         let args = Args::parse();
         let (label, target) = if let Some(raw) = args.server.as_deref() {
@@ -399,7 +411,7 @@ mod macos {
                 .context("--model-id is required with --server")?;
             (
                 mid.clone(),
-                EvalTarget::Server(normalize_eval_server_url(raw)?, mid, !args.allow_thinking),
+                EvalTarget::Server(eval_server_url(raw)?, mid, !args.allow_thinking),
             )
         } else {
             let model = args
@@ -424,16 +436,15 @@ mod macos {
         println!("Model: {label}");
         println!("| Fixture | Result | Seconds | S/D/A/Q | Strict owners | Prose owners | Q | D1 | #398 | StoppedEarly | NOTE/stray |");
         println!("| --- | --- | ---: | --- | --- | --- | --- | --- | ---: | ---: | --- |");
-        let (passed, secs) =
-            fixtures
-                .iter()
-                .try_fold((0usize, 0.0f64), |(p, s), f| -> Result<_> {
-                    let (ok, dt) = eval_meeting(f, &target)?;
-                    Ok((p + usize::from(ok), s + dt))
-                })?;
-        if matches!(target, EvalTarget::Local(_)) {
-            release_local_llm_model();
-        }
+        let (passed, secs) = run_fixtures_with_release(
+            &fixtures,
+            |f| eval_meeting(f, &target),
+            || {
+                if matches!(target, EvalTarget::Local(_)) {
+                    release_local_llm_model();
+                }
+            },
+        )?;
         println!(
             "\nScore: {passed}/{} clean meetings ({:.2} s/meeting)",
             FIXTURE_IDS.len(),
@@ -513,40 +524,116 @@ mod macos {
             }
         }
 
+        fn serve_one_json(
+            listener: &std::net::TcpListener,
+            reply_content: &str,
+        ) -> serde_json::Value {
+            use std::io::{Read, Write};
+            use std::time::Duration;
+            let dl = Instant::now() + Duration::from_secs(3);
+            listener.set_nonblocking(true).unwrap();
+            let mut s = loop {
+                match listener.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < dl, "mock accept timeout");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(e) => panic!("accept: {e}"),
+                }
+            };
+            let _ = (
+                s.set_nonblocking(false),
+                s.set_read_timeout(Some(Duration::from_secs(3))),
+            );
+            let (mut buf, mut tmp, mut end, mut cl) = (Vec::new(), [0u8; 2048], 0, 0);
+            while end == 0 || buf.len() < end + cl {
+                let n = s.read(&mut tmp).unwrap();
+                assert!(n > 0);
+                buf.extend_from_slice(&tmp[..n]);
+                if end == 0 {
+                    if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        end = p + 4;
+                        cl = String::from_utf8_lossy(&buf[..p])
+                            .lines()
+                            .find_map(|l| {
+                                let (k, v) = l.split_once(':')?;
+                                k.eq_ignore_ascii_case("content-length")
+                                    .then(|| v.trim().parse().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                    }
+                }
+            }
+            let body =
+                serde_json::json!({"choices":[{"message":{"content":reply_content}}]}).to_string();
+            s.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+            serde_json::from_slice(&buf[end..end + cl]).unwrap()
+        }
+
+        #[test]
+        fn releases_model_even_when_a_fixture_errors() {
+            let fixtures = vec![
+                Fixture {
+                    id: "M1".into(),
+                    title: "One".into(),
+                    notepad: vec![],
+                    segments: vec![],
+                },
+                Fixture {
+                    id: "M2".into(),
+                    title: "Two".into(),
+                    notepad: vec![],
+                    segments: vec![],
+                },
+            ];
+            let mut released = false;
+            let err = run_fixtures_with_release(
+                &fixtures,
+                |f| {
+                    if f.id == "M2" {
+                        bail!("synthetic meeting failure");
+                    }
+                    Ok((true, 0.5))
+                },
+                || {
+                    released = true;
+                },
+            )
+            .unwrap_err();
+            assert!(released, "model must be released before error propagation");
+            assert!(err.to_string().contains("synthetic meeting failure"));
+        }
+
         #[test]
         fn loopback_notes_generator_calls_mock_server_and_rejects_remote() {
-            use std::io::{Read, Write};
-            assert!(normalize_eval_server_url("https://example.invalid:1234").is_err());
+            assert!(eval_server_url("https://example.invalid:1234").is_err());
             let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
             let p = "http";
             let url = format!("{p}://{}", listener.local_addr().unwrap());
             let handle = std::thread::spawn(move || {
-                let (mut s, _) = listener.accept().unwrap();
-                let mut buf = [0u8; 4096];
-                let n = s.read(&mut buf).unwrap();
-                let body = r#"{"choices":[{"message":{"content":"SUMMARY: <think>hidden</think>Ok [S1]"}}]}"#;
-                s.write_all(
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    )
-                    .as_bytes(),
-                )
-                .unwrap();
-                String::from_utf8_lossy(&buf[..n]).into_owned()
+                serve_one_json(&listener, "SUMMARY: <think>hidden</think>Ok [S1]")
             });
             let mut gen = LocalServerNotes::new_with_thinking(
-                normalize_eval_server_url(&url).unwrap(),
+                eval_server_url(&url).unwrap(),
                 "stub-notes".into(),
                 true,
             )
             .unwrap();
             assert_eq!(gen.generate("Transcript line").unwrap(), "SUMMARY: Ok [S1]");
             let req = handle.join().unwrap();
-            assert!(req.contains("\"content\":\"You write meeting notes.\""));
-            assert!(req.contains("\"max_tokens\":1024"));
-            assert!(req.contains("\"enable_thinking\":false"));
-            assert!(req.contains("\"reasoning_effort\":\"none\""));
+            assert_eq!(req["messages"][0]["content"], "You write meeting notes.");
+            assert_eq!(req["max_tokens"], 1024);
+            assert_eq!(req["chat_template_kwargs"]["enable_thinking"], false);
+            assert_eq!(req["reasoning_effort"], "none");
         }
     }
 }
