@@ -1582,9 +1582,9 @@
       "saveFailed": "保存できませんでした。もう一度お試しください。"
     },
     "localServers": {
-      "title": "この Mac のローカルサーバー",
+      "title": "このコンピューターのローカルサーバー",
       "description": "LM Studio、Bionic、Ollama で動作中のモデルを、追加ダウンロードなしで使います。",
-      "noneFound": "この Mac でローカルサーバーが見つかりません。",
+      "noneFound": "このコンピューターでローカルサーバーが見つかりません。",
       "cleanupAndNotes": "整形とメモ",
       "cleanupOnly": "整形のみ",
       "notesOnly": "メモのみ",

@@ -1582,9 +1582,9 @@
       "saveFailed": "Opslaan mislukt. Probeer het opnieuw."
     },
     "localServers": {
-      "title": "Lokale servers op deze Mac",
+      "title": "Lokale servers op deze computer",
       "description": "Gebruik een model dat al draait in LM Studio, Bionic of Ollama zonder een tweede kopie te downloaden.",
-      "noneFound": "Geen lokale server gevonden op deze Mac.",
+      "noneFound": "Geen lokale server gevonden op deze computer.",
       "cleanupAndNotes": "Opschonen en notities",
       "cleanupOnly": "Alleen opschonen",
       "notesOnly": "Alleen notities",

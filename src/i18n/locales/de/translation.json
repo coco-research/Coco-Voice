@@ -1582,9 +1582,9 @@
       "saveFailed": "Speichern fehlgeschlagen. Erneut versuchen."
     },
     "localServers": {
-      "title": "Lokale Server auf diesem Mac",
+      "title": "Lokale Server auf diesem Computer",
       "description": "Nutze ein Modell, das bereits in LM Studio, Bionic oder Ollama läuft, ohne eine zweite Kopie herunterzuladen.",
-      "noneFound": "Kein lokaler Server auf diesem Mac gefunden.",
+      "noneFound": "Kein lokaler Server auf diesem Computer gefunden.",
       "cleanupAndNotes": "Bereinigung & Notizen",
       "cleanupOnly": "Nur Bereinigung",
       "notesOnly": "Nur Notizen",

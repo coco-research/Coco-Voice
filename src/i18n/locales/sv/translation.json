@@ -1582,9 +1582,9 @@
       "saveFailed": "Kunde inte spara. Försök igen."
     },
     "localServers": {
-      "title": "Lokala servrar på denna Mac",
+      "title": "Lokala servrar på den här datorn",
       "description": "Använd en modell som redan körs i LM Studio, Bionic eller Ollama utan att hämta en till kopia.",
-      "noneFound": "Ingen lokal server hittades på denna Mac.",
+      "noneFound": "Ingen lokal server hittades på den här datorn.",
       "cleanupAndNotes": "Rensning och anteckningar",
       "cleanupOnly": "Endast rensning",
       "notesOnly": "Endast anteckningar",
