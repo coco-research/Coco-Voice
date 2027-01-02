@@ -1418,12 +1418,26 @@
       "updateReadyNote": "Налична актуализация: {{version}}",
       "updatesOffSummaryDesc": "github.com (проверката за актуализации е изключена в Настройки)"
     },
+    "hardwareModel": {
+      "badge": "Препоръчано за този Mac",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "Най-подходящо за {{ramGb}} GB памет и вашия език.",
+      "reasonBalanced16Gb": "Балансиран избор с {{languageCount}} езика за {{ramGb}} GB памет.",
+      "reasonBalanced16GbUnlisted": "Балансиран избор за {{ramGb}} GB памет.",
+      "reasonLarge24Gb": "Най-точният проверен модел за {{ramGb}} GB памет.",
+      "reasonHeadroom64Gb": "Най-точният проверен модел с резерв при {{ramGb}} GB памет.",
+      "reasonLanguageFallback": "Многоезичен избор за {{language}}.",
+      "reasonLanguageFallbackAuto": "Многоезичен избор за автоматично разпознаване на език.",
+      "reasonLanguageUnlisted": "Никой проверен модел не включва {{language}}; използва се най-широкият многоезичен избор.",
+      "reasonDefault": "Балансиран модел с {{languageCount}} езика за локално почистване.",
+      "reasonDefaultUnlisted": "Балансиран модел за локално почистване."
+    },
     "models": {
       "cleanupNotesHeading": "Обработка и бележки: работи на този Mac",
       "deleteButton": "Изтрий",
       "downloadButton": "Изтегли",
       "inUse": "Използва се",
-      "qwenDescription": "Обработка, бележки от срещи и Въпроси · 2.5 GB · Apache-2.0",
+      "qwenDescription": "Обработка, бележки от срещи и Въпроси · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Търсене на модели",
       "showFewerSpeech": "Покажи по-малко",

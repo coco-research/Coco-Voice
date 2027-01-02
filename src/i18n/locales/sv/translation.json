@@ -1418,12 +1418,26 @@
       "updateReadyNote": "Uppdatering klar: {{version}}",
       "updatesOffSummaryDesc": "github.com (uppdateringskontroll är avstängd i Inställningar)"
     },
+    "hardwareModel": {
+      "badge": "Rekommenderas för denna Mac",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "Bästa valet för {{ramGb}} GB minne och ditt språk.",
+      "reasonBalanced16Gb": "Balanserat val med {{languageCount}} språk för {{ramGb}} GB minne.",
+      "reasonBalanced16GbUnlisted": "Balanserat val för {{ramGb}} GB minne.",
+      "reasonLarge24Gb": "Mest träffsäkra verifierade modell för {{ramGb}} GB minne.",
+      "reasonHeadroom64Gb": "Mest träffsäkra verifierade modell med god marginal på {{ramGb}} GB.",
+      "reasonLanguageFallback": "Flerspråkigt val för {{language}}.",
+      "reasonLanguageFallbackAuto": "Flerspråkigt val för automatisk språkdetektering.",
+      "reasonLanguageUnlisted": "Ingen kontrollerad modell listar {{language}}; bredaste flerspråkiga valet används.",
+      "reasonDefault": "Balanserad modell med {{languageCount}} språk för lokal rensning.",
+      "reasonDefaultUnlisted": "Balanserad modell för lokal rensning."
+    },
     "models": {
       "cleanupNotesHeading": "Rensning och anteckningar: körs på denna Mac",
       "deleteButton": "Radera",
       "downloadButton": "Ladda ned",
       "inUse": "Används",
-      "qwenDescription": "Rensning, mötesanteckningar och Fråga · 2,5 GB · Apache-2.0",
+      "qwenDescription": "Rensning, mötesanteckningar och Fråga · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Sök modeller",
       "showFewerSpeech": "Visa färre",

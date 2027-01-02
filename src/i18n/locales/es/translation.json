@@ -1418,12 +1418,26 @@
       "updateReadyNote": "Actualización lista: {{version}}",
       "updatesOffSummaryDesc": "github.com (la búsqueda de actualizaciones está desactivada en Configuración)"
     },
+    "hardwareModel": {
+      "badge": "Recomendado para este Mac",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "La mejor opción para {{ramGb}} GB de memoria y tu idioma.",
+      "reasonBalanced16Gb": "Opción equilibrada de {{languageCount}} idiomas para {{ramGb}} GB de memoria.",
+      "reasonBalanced16GbUnlisted": "Opción equilibrada para {{ramGb}} GB de memoria.",
+      "reasonLarge24Gb": "Modelo verificado de mayor precisión para {{ramGb}} GB de memoria.",
+      "reasonHeadroom64Gb": "Modelo verificado de mayor precisión con margen de sobra en {{ramGb}} GB.",
+      "reasonLanguageFallback": "Opción multilingüe para {{language}}.",
+      "reasonLanguageFallbackAuto": "Opción multilingüe para detección automática.",
+      "reasonLanguageUnlisted": "Ningún modelo verificado incluye {{language}}; se usa la opción multilingüe más amplia.",
+      "reasonDefault": "Modelo equilibrado de {{languageCount}} idiomas para limpieza local.",
+      "reasonDefaultUnlisted": "Modelo equilibrado para limpieza local."
+    },
     "models": {
       "cleanupNotesHeading": "Limpieza y notas: funciona en este Mac",
       "deleteButton": "Eliminar",
       "downloadButton": "Descargar",
       "inUse": "En uso",
-      "qwenDescription": "Limpieza, notas de reuniones y Preguntar · 2.5 GB · Apache-2.0",
+      "qwenDescription": "Limpieza, notas de reuniones y Preguntar · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Buscar modelos",
       "showFewerSpeech": "Mostrar menos",

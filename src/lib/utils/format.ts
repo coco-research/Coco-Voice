@@ -19,3 +19,9 @@ export const formatModelSize = (sizeMb: number | null | undefined): string => {
 
   return `${formatter.format(sizeMb)} MB`;
 };
+
+export const formatCleanModelSize = (
+  sizeMb: number | null | undefined,
+): string => {
+  return formatModelSize(sizeMb).replace(/([.,])0(?=\s*(?:MB|GB)\b)/, "");
+};

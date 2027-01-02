@@ -1418,12 +1418,26 @@
       "updateReadyNote": "Mise à jour prête : {{version}}",
       "updatesOffSummaryDesc": "github.com (la recherche de mises à jour est désactivée dans Paramètres)"
     },
+    "hardwareModel": {
+      "badge": "Recommandé pour ce Mac",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "Meilleur choix pour {{ramGb}} Go de mémoire et votre langue.",
+      "reasonBalanced16Gb": "Choix équilibré en {{languageCount}} langues pour {{ramGb}} Go de mémoire.",
+      "reasonBalanced16GbUnlisted": "Choix équilibré pour {{ramGb}} Go de mémoire.",
+      "reasonLarge24Gb": "Modèle vérifié le plus précis pour {{ramGb}} Go de mémoire.",
+      "reasonHeadroom64Gb": "Modèle vérifié le plus précis avec une large marge sur {{ramGb}} Go.",
+      "reasonLanguageFallback": "Choix multilingue pour {{language}}.",
+      "reasonLanguageFallbackAuto": "Choix multilingue pour la détection automatique.",
+      "reasonLanguageUnlisted": "Aucun modèle vérifié n’inclut {{language}} ; utilisation du choix multilingue le plus large.",
+      "reasonDefault": "Modèle équilibré en {{languageCount}} langues pour le nettoyage local.",
+      "reasonDefaultUnlisted": "Modèle équilibré pour le nettoyage local."
+    },
     "models": {
       "cleanupNotesHeading": "Nettoyage et notes : fonctionne sur ce Mac",
       "deleteButton": "Supprimer",
       "downloadButton": "Télécharger",
       "inUse": "En cours d'utilisation",
-      "qwenDescription": "Nettoyage, notes de réunion et Questions · 2,5 Go · Apache-2.0",
+      "qwenDescription": "Nettoyage, notes de réunion et Questions · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Rechercher des modèles",
       "showFewerSpeech": "Afficher moins",

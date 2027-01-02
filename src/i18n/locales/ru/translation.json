@@ -1418,12 +1418,26 @@
       "updateReadyNote": "Обновление готово: {{version}}",
       "updatesOffSummaryDesc": "github.com (проверка обновлений отключена в Настройках)"
     },
+    "hardwareModel": {
+      "badge": "Рекомендуется для этого Mac",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "Лучший выбор для {{ramGb}} ГБ памяти и вашего языка.",
+      "reasonBalanced16Gb": "Сбалансированный выбор на {{languageCount}} языках для {{ramGb}} ГБ памяти.",
+      "reasonBalanced16GbUnlisted": "Сбалансированный выбор для {{ramGb}} ГБ памяти.",
+      "reasonLarge24Gb": "Самая точная проверенная модель для {{ramGb}} ГБ памяти.",
+      "reasonHeadroom64Gb": "Самая точная проверенная модель с запасом на {{ramGb}} ГБ.",
+      "reasonLanguageFallback": "Многоязычный выбор для {{language}}.",
+      "reasonLanguageFallbackAuto": "Многоязычный выбор для автоопределения языка.",
+      "reasonLanguageUnlisted": "Ни одна проверенная модель не указывает {{language}}; используется самый широкий многоязычный вариант.",
+      "reasonDefault": "Сбалансированная модель на {{languageCount}} языках для локальной обработки.",
+      "reasonDefaultUnlisted": "Сбалансированная модель для локальной обработки."
+    },
     "models": {
       "cleanupNotesHeading": "Очистка и заметки: работает на этом Mac",
       "deleteButton": "Удалить",
       "downloadButton": "Скачать",
       "inUse": "Используется",
-      "qwenDescription": "Очистка, заметки встреч и Вопросы · 2,5 ГБ · Apache-2.0",
+      "qwenDescription": "Очистка, заметки встреч и Вопросы · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Поиск моделей",
       "showFewerSpeech": "Показать меньше",

@@ -1418,12 +1418,26 @@
       "updateReadyNote": "更新已就緒：{{version}}",
       "updatesOffSummaryDesc": "github.com (已在設定中關閉更新檢查)"
     },
+    "hardwareModel": {
+      "badge": "推薦用於此 Mac",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "最適合 {{ramGb}} GB 記憶體與目前語言。",
+      "reasonBalanced16Gb": "適合 {{ramGb}} GB 記憶體的均衡 {{languageCount}} 語言選擇。",
+      "reasonBalanced16GbUnlisted": "適合 {{ramGb}} GB 記憶體的均衡選擇。",
+      "reasonLarge24Gb": "適合 {{ramGb}} GB 記憶體的最高準確度已驗證模型。",
+      "reasonHeadroom64Gb": "在 {{ramGb}} GB 記憶體上餘量充足的最高準確度已驗證模型。",
+      "reasonLanguageFallback": "適用於 {{language}} 的多語言選擇。",
+      "reasonLanguageFallbackAuto": "適用於自動語言偵測的多語言選擇。",
+      "reasonLanguageUnlisted": "沒有已驗證模型列出 {{language}}；將使用涵蓋最廣的多語言選擇。",
+      "reasonDefault": "適合本機整理的均衡 {{languageCount}} 語言模型。",
+      "reasonDefaultUnlisted": "適合本機整理的均衡模型。"
+    },
     "models": {
       "cleanupNotesHeading": "潤飾與筆記：在此 Mac 上執行",
       "deleteButton": "刪除",
       "downloadButton": "下載",
       "inUse": "使用中",
-      "qwenDescription": "潤飾、會議筆記與提問 · 2.5 GB · Apache-2.0",
+      "qwenDescription": "潤飾、會議筆記與提問 · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "搜尋模型",
       "showFewerSpeech": "收合",

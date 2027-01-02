@@ -1418,12 +1418,26 @@
       "updateReadyNote": "עדכון מוכן: {{version}}",
       "updatesOffSummaryDesc": "github.com (בדיקת העדכונים כבויה בהגדרות)"
     },
+    "hardwareModel": {
+      "badge": "מומלץ עבור Mac זה",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "ההתאמה הטובה ביותר עבור {{ramGb}} GB זיכרון והשפה שלך.",
+      "reasonBalanced16Gb": "בחירה מאוזנת ל-{{languageCount}} שפות עבור {{ramGb}} GB זיכרון.",
+      "reasonBalanced16GbUnlisted": "בחירה מאוזנת עבור {{ramGb}} GB זיכרון.",
+      "reasonLarge24Gb": "המודל המאומת המדויק ביותר עבור {{ramGb}} GB זיכרון.",
+      "reasonHeadroom64Gb": "המודל המאומת המדויק ביותר עם מרווח נוח על {{ramGb}} GB.",
+      "reasonLanguageFallback": "בחירה רב-לשונית עבור {{language}}.",
+      "reasonLanguageFallbackAuto": "בחירה רב-לשונית לזיהוי שפה אוטומטי.",
+      "reasonLanguageUnlisted": "אף מודל בדוק אינו מפרט את {{language}}; נעשה שימוש בבחירה הרב-לשונית הרחבה ביותר.",
+      "reasonDefault": "מודל מאוזן ל-{{languageCount}} שפות לניקוי מקומי.",
+      "reasonDefaultUnlisted": "מודל מאוזן לניקוי מקומי."
+    },
     "models": {
       "cleanupNotesHeading": "ניקוי וסיכומים: רץ על ה-Mac הזה",
       "deleteButton": "מחק",
       "downloadButton": "הורד",
       "inUse": "בשימוש",
-      "qwenDescription": "ניקוי, סיכומי פגישות ושאלות · 2.5 GB · Apache-2.0",
+      "qwenDescription": "ניקוי, סיכומי פגישות ושאלות · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "חפש מודלים",
       "showFewerSpeech": "הצג פחות",

@@ -4,7 +4,12 @@ import { Trans, useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { RefreshCcw } from "lucide-react";
-import { commands, type ModelInfo, type SavedBlock } from "@/bindings";
+import {
+  commands,
+  type HardwareModelRecommendation,
+  type ModelInfo,
+  type SavedBlock,
+} from "@/bindings";
 import { CleanupMark } from "@/components/shared/CleanupMark";
 import {
   CLEANUP_NOTE,
@@ -12,6 +17,8 @@ import {
   type CleanupStrings,
 } from "@/lib/utils/cleanupStatus";
 import { formatDownloadFailure } from "@/lib/utils/downloadFailure";
+import { formatCleanModelSize } from "@/lib/utils/format";
+import { LANGUAGES } from "@/lib/constants/languages";
 import { useModelStore } from "@/stores/modelStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 
@@ -104,6 +111,90 @@ const isDownloaded = async (modelId: string) => {
   } catch {
     return false;
   }
+};
+
+function formatLanguageName(code: string, uiLocale: string): string {
+  const trimmed = code.trim();
+  if (!trimmed) return code;
+  try {
+    const displayNames = new Intl.DisplayNames([uiLocale, "en"], {
+      type: "language",
+    });
+    const name = displayNames.of(trimmed);
+    if (name && name.toLowerCase() !== trimmed.toLowerCase()) {
+      return name;
+    }
+  } catch {
+    // Fall back to the static language list if Intl.DisplayNames rejects the tag.
+  }
+  const match = LANGUAGES.find(
+    (lang) => lang.value.toLowerCase() === trimmed.toLowerCase(),
+  );
+  return match?.label ?? trimmed;
+}
+
+export const HardwareModelRecommendationNote: React.FC<{
+  recommendation?: HardwareModelRecommendation | null;
+}> = ({ recommendation: override }) => {
+  const { t, i18n } = useTranslation();
+  const selectedLanguage = useSettingsStore(
+    (s) => s.settings?.selected_language ?? "en",
+  );
+  const [loaded, setLoaded] = useState<HardwareModelRecommendation | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (override !== undefined) return;
+    if (typeof commands.getRecommendedCleanupModel !== "function") return;
+    let active = true;
+    void commands
+      .getRecommendedCleanupModel()
+      .then((res) => {
+        if (active) setLoaded(res.status === "ok" ? res.data : null);
+      })
+      .catch(() => {
+        if (active) setLoaded(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [override, selectedLanguage]);
+
+  const rec = override !== undefined ? override : loaded;
+  if (!rec) return null;
+
+  const formattedParams = rec.reason_params.language
+    ? {
+        ...rec.reason_params,
+        language: formatLanguageName(
+          rec.reason_params.language,
+          i18n.language || "en",
+        ),
+      }
+    : rec.reason_params;
+
+  return (
+    <div
+      data-testid="hardware-model-recommendation"
+      className="rounded-lg border border-mid-gray/20 bg-mid-gray/5 px-3 py-2 text-xs"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold text-logo-primary">
+          {t("v022.hardwareModel.badge")}
+        </span>
+        <span className="font-medium text-text">
+          {t("v022.hardwareModel.summary", {
+            model: rec.display_name,
+            size: formatCleanModelSize(rec.size_mb),
+          })}
+        </span>
+      </div>
+      <p className="mt-0.5 text-mid-gray">
+        {t(rec.reason_key, formattedParams)}
+      </p>
+    </div>
+  );
 };
 
 export const LocalLlmModelRow: React.FC<{ modelId: string }> = ({
@@ -259,37 +350,40 @@ export const LocalLlmModelRow: React.FC<{ modelId: string }> = ({
   }
 
   return (
-    <SettingContainer
-      title={t("settings.postProcessing.api.localLlm.title")}
-      description={t("settings.postProcessing.api.localLlm.description")}
-      descriptionMode="tooltip"
-      layout={showFailure ? "stacked" : "horizontal"}
-      grouped={true}
-    >
-      {showFailure && failure ? (
-        <div className="flex items-center justify-between gap-3">
-          <p
-            role="alert"
-            data-testid="local-llm-download-error"
-            className="text-xs text-red-600 dark:text-red-400"
-          >
-            {formatDownloadFailure(failure, t)}
-          </p>
-          <div className="shrink-0">{modelAction}</div>
-        </div>
-      ) : (
-        <div className="flex items-center gap-2">
-          {progressBar}
-          <span className="text-sm text-text/70 whitespace-nowrap">
-            <span aria-live="polite">{livePhrase}</span>
-            {percentSuffix !== "" && (
-              <span aria-hidden="true">{percentSuffix}</span>
-            )}
-          </span>
-          {modelAction}
-        </div>
-      )}
-    </SettingContainer>
+    <div className="space-y-2">
+      <SettingContainer
+        title={t("settings.postProcessing.api.localLlm.title")}
+        description={t("settings.postProcessing.api.localLlm.description")}
+        descriptionMode="tooltip"
+        layout={showFailure ? "stacked" : "horizontal"}
+        grouped={true}
+      >
+        {showFailure && failure ? (
+          <div className="flex items-center justify-between gap-3">
+            <p
+              role="alert"
+              data-testid="local-llm-download-error"
+              className="text-xs text-red-600 dark:text-red-400"
+            >
+              {formatDownloadFailure(failure, t)}
+            </p>
+            <div className="shrink-0">{modelAction}</div>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            {progressBar}
+            <span className="text-sm text-text/70 whitespace-nowrap">
+              <span aria-live="polite">{livePhrase}</span>
+              {percentSuffix !== "" && (
+                <span aria-hidden="true">{percentSuffix}</span>
+              )}
+            </span>
+            {modelAction}
+          </div>
+        )}
+      </SettingContainer>
+      <HardwareModelRecommendationNote />
+    </div>
   );
 };
 

@@ -1418,12 +1418,26 @@
       "updateReadyNote": "アップデート準備完了：{{version}}",
       "updatesOffSummaryDesc": "github.com (設定でアップデート確認がオフです)"
     },
+    "hardwareModel": {
+      "badge": "この Mac におすすめ",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "{{ramGb}} GB のメモリと言語に最適な選択です。",
+      "reasonBalanced16Gb": "{{ramGb}} GBメモリ向けのバランスの取れた{{languageCount}}言語モデルです。",
+      "reasonBalanced16GbUnlisted": "{{ramGb}} GBメモリ向けのバランスの取れたモデルです。",
+      "reasonLarge24Gb": "{{ramGb}} GB のメモリ向けの最高精度の検証済みモデルです。",
+      "reasonHeadroom64Gb": "{{ramGb}} GB の余裕あるメモリ向けの最高精度の検証済みモデルです。",
+      "reasonLanguageFallback": "{{language}}向けの多言語モデルです。",
+      "reasonLanguageFallbackAuto": "自動言語検出向けの多言語モデルです。",
+      "reasonLanguageUnlisted": "{{language}}を明記した検証済みモデルがないため、最も広い多言語モデルを選びます。",
+      "reasonDefault": "ローカル整形向けのバランスの取れた{{languageCount}}言語モデルです。",
+      "reasonDefaultUnlisted": "ローカル整形向けのバランスの取れたモデルです。"
+    },
     "models": {
       "cleanupNotesHeading": "整形とノート：この Mac で動作",
       "deleteButton": "削除",
       "downloadButton": "ダウンロード",
       "inUse": "使用中",
-      "qwenDescription": "整形・会議ノート・質問 · 2.5 GB · Apache-2.0",
+      "qwenDescription": "整形・会議ノート・質問 · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "モデルを検索",
       "showFewerSpeech": "表示を減らす",

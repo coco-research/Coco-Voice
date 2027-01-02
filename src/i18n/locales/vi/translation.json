@@ -1418,12 +1418,26 @@
       "updateReadyNote": "Bản cập nhật đã sẵn sàng: {{version}}",
       "updatesOffSummaryDesc": "github.com (kiểm tra cập nhật đang tắt trong Cài đặt)"
     },
+    "hardwareModel": {
+      "badge": "Khuyên dùng cho máy Mac này",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "Phù hợp nhất cho {{ramGb}} GB bộ nhớ và ngôn ngữ của bạn.",
+      "reasonBalanced16Gb": "Lựa chọn cân bằng {{languageCount}} ngôn ngữ cho {{ramGb}} GB bộ nhớ.",
+      "reasonBalanced16GbUnlisted": "Lựa chọn cân bằng cho {{ramGb}} GB bộ nhớ.",
+      "reasonLarge24Gb": "Mô hình đã kiểm chứng chính xác nhất cho {{ramGb}} GB bộ nhớ.",
+      "reasonHeadroom64Gb": "Mô hình đã kiểm chứng chính xác nhất, dư dả trên {{ramGb}} GB.",
+      "reasonLanguageFallback": "Lựa chọn đa ngôn ngữ cho {{language}}.",
+      "reasonLanguageFallbackAuto": "Lựa chọn đa ngôn ngữ cho nhận diện ngôn ngữ tự động.",
+      "reasonLanguageUnlisted": "Không có mô hình đã kiểm tra nào liệt kê {{language}}; dùng lựa chọn đa ngôn ngữ rộng nhất.",
+      "reasonDefault": "Mô hình cân bằng {{languageCount}} ngôn ngữ cho làm sạch cục bộ.",
+      "reasonDefaultUnlisted": "Mô hình cân bằng cho làm sạch cục bộ."
+    },
     "models": {
       "cleanupNotesHeading": "Làm sạch và ghi chú: chạy trên máy Mac này",
       "deleteButton": "Xóa",
       "downloadButton": "Tải xuống",
       "inUse": "Đang dùng",
-      "qwenDescription": "Làm sạch, ghi chú cuộc họp và Hỏi · 2,5 GB · Apache-2.0",
+      "qwenDescription": "Làm sạch, ghi chú cuộc họp và Hỏi · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Tìm mô hình",
       "showFewerSpeech": "Hiện ít hơn",

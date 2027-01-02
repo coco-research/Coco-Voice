@@ -1418,12 +1418,26 @@
       "updateReadyNote": "Aktualizace připravena: {{version}}",
       "updatesOffSummaryDesc": "github.com (kontrola aktualizací je v Nastavení vypnutá)"
     },
+    "hardwareModel": {
+      "badge": "Doporučeno pro tento Mac",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "Nejlepší volba pro {{ramGb}} GB paměti a váš jazyk.",
+      "reasonBalanced16Gb": "Vyvážená volba pro {{languageCount}} jazyků při {{ramGb}} GB paměti.",
+      "reasonBalanced16GbUnlisted": "Vyvážená volba pro {{ramGb}} GB paměti.",
+      "reasonLarge24Gb": "Nejpřesnější ověřený model pro {{ramGb}} GB paměti.",
+      "reasonHeadroom64Gb": "Nejpřesnější ověřený model s dostatkem rezervy na {{ramGb}} GB.",
+      "reasonLanguageFallback": "Vícejazyčná volba pro {{language}}.",
+      "reasonLanguageFallbackAuto": "Vícejazyčná volba pro automatické rozpoznání jazyka.",
+      "reasonLanguageUnlisted": "Žádný ověřený model neuvádí {{language}}; používá se nejširší vícejazyčná volba.",
+      "reasonDefault": "Vyvážený model pro {{languageCount}} jazyků pro místní úpravy.",
+      "reasonDefaultUnlisted": "Vyvážený model pro místní úpravy."
+    },
     "models": {
       "cleanupNotesHeading": "Úpravy a poznámky: běží na tomto Macu",
       "deleteButton": "Smazat",
       "downloadButton": "Stáhnout",
       "inUse": "Používá se",
-      "qwenDescription": "Úpravy, poznámky ze schůzek a Dotazy · 2.5 GB · Apache-2.0",
+      "qwenDescription": "Úpravy, poznámky ze schůzek a Dotazy · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Hledat modely",
       "showFewerSpeech": "Zobrazit méně",

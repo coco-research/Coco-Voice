@@ -1418,12 +1418,26 @@
       "updateReadyNote": "업데이트 준비됨: {{version}}",
       "updatesOffSummaryDesc": "github.com (설정에서 업데이트 확인 꺼짐)"
     },
+    "hardwareModel": {
+      "badge": "이 Mac에 권장",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "{{ramGb}} GB 메모리와 선택 언어에 가장 적합합니다.",
+      "reasonBalanced16Gb": "{{ramGb}} GB 메모리에 균형 잡힌 {{languageCount}}개 언어 선택입니다.",
+      "reasonBalanced16GbUnlisted": "{{ramGb}} GB 메모리에 균형 잡힌 선택입니다.",
+      "reasonLarge24Gb": "{{ramGb}} GB 메모리용 최고 정확도 검증 모델입니다.",
+      "reasonHeadroom64Gb": "{{ramGb}} GB에서 여유롭게 동작하는 최고 정확도 검증 모델입니다.",
+      "reasonLanguageFallback": "{{language}}용 다국어 선택입니다.",
+      "reasonLanguageFallbackAuto": "자동 언어 감지용 다국어 선택입니다.",
+      "reasonLanguageUnlisted": "검증된 모델 중 {{language}}을(를) 명시한 모델이 없어 가장 넓은 다국어 모델을 사용합니다.",
+      "reasonDefault": "로컬 다듬기용 균형 잡힌 {{languageCount}}개 언어 모델입니다.",
+      "reasonDefaultUnlisted": "로컬 다듬기용 균형 잡힌 모델입니다."
+    },
     "models": {
       "cleanupNotesHeading": "정리 및 노트: 이 Mac에서 실행",
       "deleteButton": "삭제",
       "downloadButton": "다운로드",
       "inUse": "사용 중",
-      "qwenDescription": "정리, 회의 노트 및 질문 · 2.5 GB · Apache-2.0",
+      "qwenDescription": "정리, 회의 노트 및 질문 · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "모델 검색",
       "showFewerSpeech": "간략히 보기",

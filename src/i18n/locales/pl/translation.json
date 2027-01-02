@@ -1418,12 +1418,26 @@
       "updateReadyNote": "Aktualizacja gotowa: {{version}}",
       "updatesOffSummaryDesc": "github.com (sprawdzanie aktualizacji jest wyłączone w Ustawieniach)"
     },
+    "hardwareModel": {
+      "badge": "Zalecane dla tego Maca",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "Najlepszy wybór dla {{ramGb}} GB pamięci i Twojego języka.",
+      "reasonBalanced16Gb": "Zrównoważony wybór w {{languageCount}} językach dla {{ramGb}} GB pamięci.",
+      "reasonBalanced16GbUnlisted": "Zrównoważony wybór dla {{ramGb}} GB pamięci.",
+      "reasonLarge24Gb": "Najdokładniejszy zweryfikowany model dla {{ramGb}} GB pamięci.",
+      "reasonHeadroom64Gb": "Najdokładniejszy zweryfikowany model z dużym zapasem przy {{ramGb}} GB.",
+      "reasonLanguageFallback": "Wielojęzyczny wybór dla {{language}}.",
+      "reasonLanguageFallbackAuto": "Wielojęzyczny wybór dla automatycznego wykrywania języka.",
+      "reasonLanguageUnlisted": "Żaden sprawdzony model nie wymienia {{language}}; używany jest najszerszy model wielojęzyczny.",
+      "reasonDefault": "Zrównoważony model z {{languageCount}} językami do lokalnego czyszczenia.",
+      "reasonDefaultUnlisted": "Zrównoważony model do lokalnego czyszczenia."
+    },
     "models": {
       "cleanupNotesHeading": "Oczyszczanie i notatki: działa na tym Macu",
       "deleteButton": "Usuń",
       "downloadButton": "Pobierz",
       "inUse": "W użyciu",
-      "qwenDescription": "Oczyszczanie, notatki ze spotkań i Pytaj · 2,5 GB · Apache-2.0",
+      "qwenDescription": "Oczyszczanie, notatki ze spotkań i Pytaj · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Szukaj modeli",
       "showFewerSpeech": "Pokaż mniej",

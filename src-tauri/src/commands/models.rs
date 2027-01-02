@@ -23,6 +23,22 @@ pub async fn get_model_info(
     Ok(model_manager.get_model_info(&model_id))
 }
 
+/// Read-only clean-up model recommendation for this Mac's RAM and dictation
+/// language. Never mutates persisted model selections.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_recommended_cleanup_model(
+    app_handle: AppHandle,
+) -> Result<Option<crate::hardware_tier::HardwareModelRecommendation>, String> {
+    let language = get_settings(&app_handle).selected_language;
+    Ok(
+        crate::hardware_tier::recommend_cleanup_model_for_current_platform(
+            &language,
+            &crate::catalog::CATALOG,
+        ),
+    )
+}
+
 /// Re-scan local sources (custom models dir + shared HF cache) for models added
 /// since launch
 #[tauri::command]

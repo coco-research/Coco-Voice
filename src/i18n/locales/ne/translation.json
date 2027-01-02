@@ -1418,12 +1418,26 @@
       "updateReadyNote": "अपडेट तयार छ: {{version}}",
       "updatesOffSummaryDesc": "github.com (सेटिङहरूमा अपडेट जाँच बन्द छ)"
     },
+    "hardwareModel": {
+      "badge": "यो Mac का लागि सिफारिस गरिएको",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "{{ramGb}} GB मेमोरी र तपाईंको भाषाका लागि सबैभन्दा उपयुक्त।",
+      "reasonBalanced16Gb": "{{ramGb}} GB मेमोरीका लागि सन्तुलित {{languageCount}}-भाषा छनोट।",
+      "reasonBalanced16GbUnlisted": "{{ramGb}} GB मेमोरीका लागि सन्तुलित छनोट।",
+      "reasonLarge24Gb": "{{ramGb}} GB मेमोरीका लागि सबैभन्दा सटीक प्रमाणित मोडेल।",
+      "reasonHeadroom64Gb": "{{ramGb}} GB मेमोरीमा पर्याप्त खाली स्थानसहित सबैभन्दा सटीक प्रमाणित मोडेल।",
+      "reasonLanguageFallback": "{{language}} का लागि बहुभाषी छनोट।",
+      "reasonLanguageFallbackAuto": "स्वचालित भाषा पहिचानका लागि बहुभाषी छनोट।",
+      "reasonLanguageUnlisted": "कुनै जाँचिएको मोडेलमा {{language}} सूचीबद्ध छैन; सबैभन्दा फराकिलो बहुभाषी छनोट प्रयोग हुँदैछ।",
+      "reasonDefault": "स्थानीय सफाइका लागि सन्तुलित {{languageCount}}-भाषा मोडेल।",
+      "reasonDefaultUnlisted": "स्थानीय सफाइका लागि सन्तुलित मोडेल।"
+    },
     "models": {
       "cleanupNotesHeading": "सफाइ र नोट: यसै Mac मा चल्छ",
       "deleteButton": "मेटाउनुहोस्",
       "downloadButton": "डाउनलोड",
       "inUse": "प्रयोगमा",
-      "qwenDescription": "सफाइ, बैठक नोट र सोधपुछ · 2.5 GB · Apache-2.0",
+      "qwenDescription": "सफाइ, बैठक नोट र सोधपुछ · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "मोडेल खोज्नुहोस्",
       "showFewerSpeech": "कम देखाउनुहोस्",

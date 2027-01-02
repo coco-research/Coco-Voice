@@ -1418,12 +1418,26 @@
       "updateReadyNote": "Update ready: {{version}}",
       "updatesOffSummaryDesc": "github.com (update check is off in Settings)"
     },
+    "hardwareModel": {
+      "badge": "Recommended for this Mac",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "Best fit for {{ramGb}} GB memory and your language.",
+      "reasonBalanced16Gb": "Balanced {{languageCount}}-language fit for {{ramGb}} GB memory.",
+      "reasonBalanced16GbUnlisted": "Balanced fit for {{ramGb}} GB memory.",
+      "reasonLarge24Gb": "Highest-accuracy verified model for {{ramGb}} GB memory.",
+      "reasonHeadroom64Gb": "Highest-accuracy verified model with room to spare on {{ramGb}} GB.",
+      "reasonLanguageFallback": "Multilingual pick for {{language}}.",
+      "reasonLanguageFallbackAuto": "Multilingual pick for auto language detection.",
+      "reasonLanguageUnlisted": "No checked model lists {{language}}; using the broadest multilingual pick.",
+      "reasonDefault": "Balanced {{languageCount}}-language model for on-device clean-up.",
+      "reasonDefaultUnlisted": "Balanced model for on-device clean-up."
+    },
     "models": {
       "cleanupNotesHeading": "Clean-up and notes: runs on this Mac",
       "deleteButton": "Delete",
       "downloadButton": "Download",
       "inUse": "In use",
-      "qwenDescription": "Clean-up, meeting notes and Ask · 2.5 GB · Apache-2.0",
+      "qwenDescription": "Clean-up, meeting notes and Ask · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Search models",
       "showFewerSpeech": "Show fewer",

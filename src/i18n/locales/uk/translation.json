@@ -1418,12 +1418,26 @@
       "updateReadyNote": "Оновлення готове: {{version}}",
       "updatesOffSummaryDesc": "github.com (перевірку оновлень вимкнено в Налаштуваннях)"
     },
+    "hardwareModel": {
+      "badge": "Рекомендовано для цього Mac",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "Найкращий вибір для {{ramGb}} ГБ пам’яті та вашої мови.",
+      "reasonBalanced16Gb": "Збалансований вибір із {{languageCount}} мовами для {{ramGb}} ГБ пам’яті.",
+      "reasonBalanced16GbUnlisted": "Збалансований вибір для {{ramGb}} ГБ пам’яті.",
+      "reasonLarge24Gb": "Найточніша перевірена модель для {{ramGb}} ГБ пам’яті.",
+      "reasonHeadroom64Gb": "Найточніша перевірена модель із запасом на {{ramGb}} ГБ.",
+      "reasonLanguageFallback": "Багатомовний вибір для {{language}}.",
+      "reasonLanguageFallbackAuto": "Багатомовний вибір для автовизначення мови.",
+      "reasonLanguageUnlisted": "Жодна перевірена модель не вказує {{language}}; використовується найширший багатомовний варіант.",
+      "reasonDefault": "Збалансована модель із {{languageCount}} мовами для локального очищення.",
+      "reasonDefaultUnlisted": "Збалансована модель для локального очищення."
+    },
     "models": {
       "cleanupNotesHeading": "Очищення та нотатки: працює на цьому Mac",
       "deleteButton": "Видалити",
       "downloadButton": "Завантажити",
       "inUse": "Використовується",
-      "qwenDescription": "Очищення, нотатки зустрічей і Запитання · 2,5 ГБ · Apache-2.0",
+      "qwenDescription": "Очищення, нотатки зустрічей і Запитання · {{size}} · Apache-2.0",
       "qwenTitle": "Qwen3-4B",
       "searchModels": "Пошук моделей",
       "showFewerSpeech": "Показати менше",
