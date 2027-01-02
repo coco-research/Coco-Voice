@@ -55,6 +55,7 @@ pub const MEETING_NOTES_PROGRESS_EVENT: &str = "meeting-notes-progress";
 pub const MEETING_NOTES_SO_FAR_EVENT: &str = "meeting-notes-so-far";
 pub const MEETING_NOTES_READY_EVENT: &str = "meeting-notes-ready";
 pub const MEETING_NOTES_FAILED_EVENT: &str = "meeting-notes-failed";
+pub const MEETING_NOTES_FALLBACK_EVENT: &str = "meeting-notes-fallback";
 pub const MEETING_SPEAKERS_READY_EVENT: &str = "meeting-speakers-ready";
 pub const MEETING_EXTRAS_READY_EVENT: &str = "meeting-extras-ready";
 
@@ -1699,26 +1700,266 @@ fn finish_notes_failure(
     AfterStopOutcome::Failed { reason }
 }
 
-/// Resolve the on-device clean-up model path on macOS only.
+/// Tries a local-server notes generator first; if the server does not answer
+/// (any non-timeout/non-cancel error), falls back to the in-app on-device model
+/// and notifies once in a single line (log + optional callback).
+pub(crate) struct FallbackNotesGenerator<P, F> {
+    primary: P,
+    fallback: Option<F>,
+    fell_back: bool,
+    notified: bool,
+    on_fallback: Option<Box<dyn FnMut() + Send>>,
+}
+
+impl<P, F> FallbackNotesGenerator<P, F> {
+    pub(crate) fn new(
+        primary: P,
+        fallback: Option<F>,
+        on_fallback: Option<Box<dyn FnMut() + Send>>,
+    ) -> Self {
+        Self {
+            primary,
+            fallback,
+            fell_back: false,
+            notified: false,
+            on_fallback,
+        }
+    }
+
+    fn trigger_fallback(&mut self) {
+        self.fell_back = true;
+        if !self.notified {
+            self.notified = true;
+            log::warn!(
+                "meeting notes: local server did not answer; falling back to on-device model"
+            );
+            if let Some(cb) = self.on_fallback.as_mut() {
+                cb();
+            }
+        }
+    }
+}
+
+impl<P: NotesGenerator, F: NotesGenerator> NotesGenerator for FallbackNotesGenerator<P, F> {
+    fn call_timeout(&self) -> Duration {
+        if self.fell_back {
+            if let Some(f) = self.fallback.as_ref() {
+                return f.call_timeout();
+            }
+        }
+        let p = self.primary.call_timeout();
+        self.fallback
+            .as_ref()
+            .map_or(p, |f| p.max(f.call_timeout()))
+    }
+
+    fn context_window(&mut self) -> Result<usize> {
+        if self.fell_back {
+            if let Some(f) = self.fallback.as_mut() {
+                return f.context_window();
+            }
+        }
+        match self.primary.context_window() {
+            Ok(v) => Ok(v),
+            Err(err)
+                if !err.is::<crate::meeting_notes_runner::NotesTimedOut>()
+                    && self.fallback.is_some() =>
+            {
+                self.trigger_fallback();
+                self.fallback.as_mut().unwrap().context_window()
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn context_window_with_deadline(
+        &mut self,
+        call: &crate::meeting_notes_runner::NotesCall,
+    ) -> Result<usize> {
+        if self.fell_back {
+            if let Some(f) = self.fallback.as_mut() {
+                return f.context_window_with_deadline(call);
+            }
+        }
+        match self.primary.context_window_with_deadline(call) {
+            Ok(v) => Ok(v),
+            Err(err)
+                if !err.is::<crate::meeting_notes_runner::NotesTimedOut>()
+                    && !call.cancel.load(Ordering::Acquire)
+                    && self.fallback.is_some() =>
+            {
+                self.trigger_fallback();
+                self.fallback
+                    .as_mut()
+                    .unwrap()
+                    .context_window_with_deadline(call)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn generate(&mut self, prompt: &str) -> Result<String> {
+        if self.fell_back {
+            if let Some(f) = self.fallback.as_mut() {
+                return f.generate(prompt);
+            }
+        }
+        match self.primary.generate(prompt) {
+            Ok(text) => Ok(text),
+            Err(err)
+                if !err.is::<crate::meeting_notes_runner::NotesTimedOut>()
+                    && self.fallback.is_some() =>
+            {
+                self.trigger_fallback();
+                self.fallback.as_mut().unwrap().generate(prompt)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn generate_with_deadline(
+        &mut self,
+        prompt: &str,
+        call: &crate::meeting_notes_runner::NotesCall,
+    ) -> Result<String> {
+        if self.fell_back {
+            if let Some(f) = self.fallback.as_mut() {
+                return f.generate_with_deadline(prompt, call);
+            }
+        }
+        match self.primary.generate_with_deadline(prompt, call) {
+            Ok(text) => Ok(text),
+            Err(err)
+                if !err.is::<crate::meeting_notes_runner::NotesTimedOut>()
+                    && !call.cancel.load(Ordering::Acquire)
+                    && self.fallback.is_some() =>
+            {
+                self.trigger_fallback();
+                self.fallback
+                    .as_mut()
+                    .unwrap()
+                    .generate_with_deadline(prompt, call)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn set_job_piece_count(&mut self, n: usize) {
+        self.primary.set_job_piece_count(n);
+        if let Some(f) = self.fallback.as_mut() {
+            f.set_job_piece_count(n);
+        }
+    }
+
+    fn extra_prompt_tokens(&self) -> usize {
+        if self.fell_back {
+            if let Some(f) = self.fallback.as_ref() {
+                return f.extra_prompt_tokens();
+            }
+        }
+        self.primary.extra_prompt_tokens()
+    }
+}
+
 #[cfg(target_os = "macos")]
-fn resolve_local_notes_generator(
+enum ResolvedNotesGenerator {
+    OnDevice(crate::meeting_notes_runner::LocalLlmNotes),
+    LocalServer(
+        FallbackNotesGenerator<
+            crate::llm_client::LocalServerNotes,
+            crate::meeting_notes_runner::LocalLlmNotes,
+        >,
+    ),
+}
+
+#[cfg(target_os = "macos")]
+macro_rules! fwd_notes {
+    ($self:expr, $m:ident $(, $a:expr)*) => {
+        match $self {
+            Self::OnDevice(g) => g.$m($($a),*),
+            Self::LocalServer(g) => g.$m($($a),*),
+        }
+    };
+}
+
+#[cfg(target_os = "macos")]
+impl NotesGenerator for ResolvedNotesGenerator {
+    fn generate(&mut self, p: &str) -> Result<String> {
+        fwd_notes!(self, generate, p)
+    }
+    fn call_timeout(&self) -> Duration {
+        fwd_notes!(self, call_timeout)
+    }
+    fn generate_with_deadline(
+        &mut self,
+        p: &str,
+        c: &crate::meeting_notes_runner::NotesCall,
+    ) -> Result<String> {
+        fwd_notes!(self, generate_with_deadline, p, c)
+    }
+    fn context_window_with_deadline(
+        &mut self,
+        c: &crate::meeting_notes_runner::NotesCall,
+    ) -> Result<usize> {
+        fwd_notes!(self, context_window_with_deadline, c)
+    }
+    fn context_window(&mut self) -> Result<usize> {
+        fwd_notes!(self, context_window)
+    }
+    fn set_job_piece_count(&mut self, n: usize) {
+        fwd_notes!(self, set_job_piece_count, n)
+    }
+    fn extra_prompt_tokens(&self) -> usize {
+        fwd_notes!(self, extra_prompt_tokens)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn resolve_on_device_notes_generator(
     app: &AppHandle,
-) -> Result<crate::meeting_notes_runner::LocalLlmNotes, NotesFailReason> {
-    let app_settings = settings::get_settings(app);
+    app_settings: &settings::AppSettings,
+) -> Option<crate::meeting_notes_runner::LocalLlmNotes> {
     let model_id = app_settings
         .post_process_models
         .get(LOCAL_LLM_PROVIDER_ID)
         .map(String::as_str)
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(LOCAL_LLM_DEFAULT_MODEL_ID);
-    let Some(mm) = app.try_state::<Arc<ModelManager>>() else {
-        return Err(NotesFailReason::NoModel);
-    };
+    let mm = app.try_state::<Arc<ModelManager>>()?;
     let model_path = mm
         .get_model_path(model_id)
         .or_else(|_| mm.get_model_path(LOCAL_LLM_DEFAULT_MODEL_ID))
-        .map_err(|_| NotesFailReason::NoModel)?;
-    Ok(crate::meeting_notes_runner::LocalLlmNotes::new(model_path))
+        .ok()?;
+    Some(crate::meeting_notes_runner::LocalLlmNotes::new(model_path))
+}
+
+/// Resolve the local notes generator on macOS: prefers a user-selected loopback
+/// server (dedicated notes model or active `custom` loopback provider), with
+/// automatic fallback to the in-app on-device GGUF when the server is off.
+#[cfg(target_os = "macos")]
+fn resolve_local_notes_generator(
+    app: &AppHandle,
+) -> Result<ResolvedNotesGenerator, NotesFailReason> {
+    let app_settings = settings::get_settings(app);
+    let on_device = resolve_on_device_notes_generator(app, &app_settings);
+    if let Some((base_url, model)) = crate::local_server::selected_local_notes_server(&app_settings)
+    {
+        if let Ok(server) = crate::llm_client::LocalServerNotes::new(base_url, model) {
+            let emit_app = app.clone();
+            return Ok(ResolvedNotesGenerator::LocalServer(
+                FallbackNotesGenerator::new(
+                    server,
+                    on_device,
+                    Some(Box::new(move || {
+                        let _ = emit_app.emit(MEETING_NOTES_FALLBACK_EVENT, "local_server_offline");
+                    })),
+                ),
+            ));
+        }
+    }
+    on_device
+        .map(ResolvedNotesGenerator::OnDevice)
+        .ok_or(NotesFailReason::NoModel)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -3647,5 +3888,61 @@ mod tests {
             .expect("second rolling tick must process the next bounded piece");
         assert_eq!(gen.prompts.len(), 2);
         assert!(second.lines.len() >= 2);
+    }
+
+    #[test]
+    fn local_server_notes_falls_back_to_in_app_model_when_server_is_off() {
+        use std::sync::atomic::AtomicUsize;
+
+        // Bind then drop an ephemeral loopback listener so the port is guaranteed closed.
+        let closed_port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let closed_url = crate::local_server::loopback_v1_base_url(closed_port);
+        let server = crate::llm_client::LocalServerNotes::new(
+            closed_url,
+            "muse-glimmer-1.5-30b-assistant".into(),
+        )
+        .unwrap();
+
+        struct FakeInApp {
+            calls: usize,
+        }
+        impl NotesGenerator for FakeInApp {
+            fn generate(&mut self, _prompt: &str) -> Result<String> {
+                self.calls += 1;
+                Ok("SUMMARY: Generated by in-app fallback [S1]".to_string())
+            }
+        }
+
+        let fallback_notices = Arc::new(AtomicUsize::new(0));
+        let notice_counter = Arc::clone(&fallback_notices);
+        let mut gen = FallbackNotesGenerator::new(
+            server,
+            Some(FakeInApp { calls: 0 }),
+            Some(Box::new(move || {
+                notice_counter.fetch_add(1, Ordering::SeqCst);
+            })),
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = MeetingsStore::open(dir.path()).unwrap();
+        let (id, _, _) = seed_meeting_with_audio(&store, dir.path());
+
+        let outcome =
+            crate::meeting_notes_runner::generate_meeting_notes(&store, id, &mut gen, &mut |_| {})
+                .expect("notes must succeed via in-app fallback when local server is off");
+        assert!(!outcome.notes.is_empty());
+        assert!(outcome.notes[0].text.contains("in-app fallback"));
+        assert_eq!(
+            fallback_notices.load(Ordering::SeqCst),
+            1,
+            "fallback notice must fire exactly once"
+        );
+        // Subsequent call stays on fallback without re-notifying.
+        let reply = gen.generate("next").unwrap();
+        assert!(reply.contains("in-app fallback"));
+        assert_eq!(fallback_notices.load(Ordering::SeqCst), 1);
     }
 }

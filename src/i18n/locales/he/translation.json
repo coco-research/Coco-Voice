@@ -1580,6 +1580,17 @@
       "removeBlockButton": "הסר מקטע",
       "removeWordAria": "הסר את {{word}}",
       "saveFailed": "לא ניתן היה לשמור. נסה שוב."
+    },
+    "localServers": {
+      "title": "שרתים מקומיים ב-Mac זה",
+      "description": "השתמש במודל שכבר פועל ב-LM Studio, Bionic או Ollama בלי להוריד עותק נוסף.",
+      "noneFound": "לא נמצא שרת מקומי ב-Mac זה.",
+      "cleanupAndNotes": "ניקוי והערות",
+      "notesOnly": "הערות בלבד",
+      "useForNotes": "השתמש להערות",
+      "inUseForNotes": "בשימוש להערות",
+      "clearNotesModel": "אפס הערות",
+      "notesFallbackNotice": "השרת המקומי לא פעל — נעשה שימוש במודל שבאפליקציה עבור ההערות."
     }
   },
   "app": {

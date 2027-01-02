@@ -1580,6 +1580,17 @@
       "removeBlockButton": "Usuń blok",
       "removeWordAria": "Usuń {{word}}",
       "saveFailed": "Nie udało się zapisać. Spróbuj ponownie."
+    },
+    "localServers": {
+      "title": "Lokalne serwery na tym Macu",
+      "description": "Użyj modelu uruchomionego już w LM Studio, Bionic lub Ollama bez pobierania drugiej kopii.",
+      "noneFound": "Nie znaleziono lokalnego serwera na tym Macu.",
+      "cleanupAndNotes": "Czyszczenie i notatki",
+      "notesOnly": "Tylko notatki",
+      "useForNotes": "Użyj do notatek",
+      "inUseForNotes": "Używany do notatek",
+      "clearNotesModel": "Resetuj notatki",
+      "notesFallbackNotice": "Lokalny serwer nie działał — do notatek użyto modelu w aplikacji."
     }
   },
   "app": {

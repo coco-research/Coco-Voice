@@ -1580,6 +1580,17 @@
       "removeBlockButton": "Bloğu kaldır",
       "removeWordAria": "{{word}} sözcüğünü kaldır",
       "saveFailed": "Kaydedilemedi. Tekrar deneyin."
+    },
+    "localServers": {
+      "title": "Bu Mac'teki yerel sunucular",
+      "description": "Ekstra kopya indirmeden LM Studio, Bionic veya Ollama'da çalışan bir modeli kullanın.",
+      "noneFound": "Bu Mac'te yerel sunucu bulunamadı.",
+      "cleanupAndNotes": "Düzenleme ve notlar",
+      "notesOnly": "Yalnızca notlar",
+      "useForNotes": "Notlar için kullan",
+      "inUseForNotes": "Notlar için kullanımda",
+      "clearNotesModel": "Notları sıfırla",
+      "notesFallbackNotice": "Yerel sunucu çalışmıyordu — notlar için uygulamadaki model kullanıldı."
     }
   },
   "app": {

@@ -1580,6 +1580,17 @@
       "removeBlockButton": "Odebrat blok",
       "removeWordAria": "Odebrat {{word}}",
       "saveFailed": "Nepodařilo se uložit. Zkuste to znovu."
+    },
+    "localServers": {
+      "title": "Lokální servery na tomto Macu",
+      "description": "Použijte model, který už běží v LM Studio, Bionic nebo Ollama, bez stahování další kopie.",
+      "noneFound": "Na tomto Macu nebyl nalezen žádný lokální server.",
+      "cleanupAndNotes": "Úpravy a poznámky",
+      "notesOnly": "Jen poznámky",
+      "useForNotes": "Použít pro poznámky",
+      "inUseForNotes": "Používá se pro poznámky",
+      "clearNotesModel": "Obnovit poznámky",
+      "notesFallbackNotice": "Místní server neběžel — pro poznámky byl použit model v aplikaci."
     }
   },
   "app": {

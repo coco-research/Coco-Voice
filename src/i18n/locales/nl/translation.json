@@ -1580,6 +1580,17 @@
       "removeBlockButton": "Blok verwijderen",
       "removeWordAria": "{{word}} verwijderen",
       "saveFailed": "Opslaan mislukt. Probeer het opnieuw."
+    },
+    "localServers": {
+      "title": "Lokale servers op deze Mac",
+      "description": "Gebruik een model dat al draait in LM Studio, Bionic of Ollama zonder een tweede kopie te downloaden.",
+      "noneFound": "Geen lokale server gevonden op deze Mac.",
+      "cleanupAndNotes": "Opschonen en notities",
+      "notesOnly": "Alleen notities",
+      "useForNotes": "Gebruiken voor notities",
+      "inUseForNotes": "In gebruik voor notities",
+      "clearNotesModel": "Notities resetten",
+      "notesFallbackNotice": "Lokale server reageerde niet — het model in de app is gebruikt voor notities."
     }
   },
   "app": {

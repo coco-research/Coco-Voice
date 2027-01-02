@@ -1580,6 +1580,17 @@
       "removeBlockButton": "Видалити блок",
       "removeWordAria": "Видалити {{word}}",
       "saveFailed": "Не вдалося зберегти. Спробуйте ще раз."
+    },
+    "localServers": {
+      "title": "Локальні сервери на цьому Mac",
+      "description": "Використовуйте модель, яка вже запущена в LM Studio, Bionic або Ollama, без повторного завантаження.",
+      "noneFound": "Локальний сервер на цьому Mac не знайдено.",
+      "cleanupAndNotes": "Очищення й нотатки",
+      "notesOnly": "Лише нотатки",
+      "useForNotes": "Використовувати для нотаток",
+      "inUseForNotes": "Використовується для нотаток",
+      "clearNotesModel": "Скинути нотатки",
+      "notesFallbackNotice": "Локальний сервер не працює — для нотаток використано модель у застосунку."
     }
   },
   "app": {

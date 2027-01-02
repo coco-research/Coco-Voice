@@ -707,6 +707,38 @@ async rescanLocalModels() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async discoverLocalServers() : Promise<Result<LocalServerStatus[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("discover_local_servers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async selectLocalServerModel(baseUrl: string, model: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("select_local_server_model", { baseUrl, model }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async selectLocalNotesServerModel(baseUrl: string, model: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("select_local_notes_server_model", { baseUrl, model }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async clearLocalNotesServerModel() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_local_notes_server_model") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async updateMicrophoneMode(alwaysOn: boolean) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_microphone_mode", { alwaysOn }) };
@@ -1178,7 +1210,12 @@ clipboard_handling_user_set?: boolean;
 /**
  * One-time notice after the macOS default moves to copy-to-clipboard.
  */
-clipboard_default_notice_pending?: boolean; auto_submit?: boolean; auto_submit_key?: AutoSubmitKey; post_process_enabled?: boolean; post_process_provider_id?: string; post_process_providers?: PostProcessProvider[]; post_process_api_keys?: SecretMap; post_process_models?: Partial<{ [key in string]: string }>; post_process_prompts?: LLMPrompt[]; post_process_selected_prompt_id?: string | null; 
+clipboard_default_notice_pending?: boolean; auto_submit?: boolean; auto_submit_key?: AutoSubmitKey; post_process_enabled?: boolean; post_process_provider_id?: string; post_process_providers?: PostProcessProvider[]; post_process_api_keys?: SecretMap; post_process_models?: Partial<{ [key in string]: string }>; 
+/**
+ * Dedicated loopback local server URL and model for meeting notes (e.g. a
+ * notes-only model like Muse Glimmer), independent of instant clean-up.
+ */
+meeting_notes_local_server_url?: string | null; meeting_notes_local_server_model?: string | null; post_process_prompts?: LLMPrompt[]; post_process_selected_prompt_id?: string | null; 
 /**
  * Enables the explicit iterative-correction feature. When on, the dedicated
  * "correction" hotkey (empty by default; assigned in settings) lets the user
@@ -1244,6 +1281,8 @@ reset_bindings: string[] }
 export type KeepDictationsChoice = { kind: "never" } | { kind: "hours24" } | { kind: "days30" } | { kind: "forever" } | { kind: "keep_latest"; count: number } | { kind: "days3" } | { kind: "weeks2" } | { kind: "months3" }
 export type KeyboardImplementation = "tauri" | "coco_voice_keys"
 export type LLMPrompt = { id: string; name: string; prompt: string }
+export type LocalServerModel = { server_id: string; server_label: string; base_url: string; id: string; cleanup_eligible: boolean; notes_eligible: boolean; supports_thinking_off: boolean }
+export type LocalServerStatus = { server_id: string; label: string; base_url: string; reachable: boolean; models: LocalServerModel[] }
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
 /**
  * Why a model is tagged: the numbers from its measured run.

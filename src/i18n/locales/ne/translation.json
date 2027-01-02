@@ -1580,6 +1580,17 @@
       "removeBlockButton": "ब्लक हटाउनुहोस्",
       "removeWordAria": "{{word}} हटाउनुहोस्",
       "saveFailed": "बचत गर्न सकिएन। फेरि प्रयास गर्नुहोस्।"
+    },
+    "localServers": {
+      "title": "यस Mac मा स्थानीय सर्भरहरू",
+      "description": "अर्को प्रति डाउनलोड नगरी LM Studio, Bionic, वा Ollama मा चलिरहेको मोडेल प्रयोग गर्नुहोस्।",
+      "noneFound": "यस Mac मा कुनै स्थानीय सर्भर भेटिएन।",
+      "cleanupAndNotes": "सफाइ र नोटहरू",
+      "notesOnly": "नोटहरू मात्र",
+      "useForNotes": "नोटका लागि प्रयोग गर्नुहोस्",
+      "inUseForNotes": "नोटका लागि प्रयोगमा",
+      "clearNotesModel": "नोट रिसेट गर्नुहोस्",
+      "notesFallbackNotice": "स्थानीय सर्भर चलेको थिएन — नोटका लागि एपभित्रको मोडेल प्रयोग गरियो।"
     }
   },
   "app": {

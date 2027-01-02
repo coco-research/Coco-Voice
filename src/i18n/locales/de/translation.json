@@ -1580,6 +1580,17 @@
       "removeBlockButton": "Baustein entfernen",
       "removeWordAria": "{{word}} entfernen",
       "saveFailed": "Speichern fehlgeschlagen. Erneut versuchen."
+    },
+    "localServers": {
+      "title": "Lokale Server auf diesem Mac",
+      "description": "Nutze ein Modell, das bereits in LM Studio, Bionic oder Ollama läuft, ohne eine zweite Kopie herunterzuladen.",
+      "noneFound": "Kein lokaler Server auf diesem Mac gefunden.",
+      "cleanupAndNotes": "Bereinigung & Notizen",
+      "notesOnly": "Nur Notizen",
+      "useForNotes": "Für Notizen nutzen",
+      "inUseForNotes": "Für Notizen aktiv",
+      "clearNotesModel": "Notizen zurücksetzen",
+      "notesFallbackNotice": "Lokaler Server lief nicht — Notizen wurden mit dem Modell in der App erstellt."
     }
   },
   "app": {

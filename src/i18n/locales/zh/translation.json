@@ -1580,6 +1580,17 @@
       "removeBlockButton": "移除片段",
       "removeWordAria": "移除 {{word}}",
       "saveFailed": "保存失败，请重试。"
+    },
+    "localServers": {
+      "title": "此 Mac 上的本地服务器",
+      "description": "直接使用已在 LM Studio、Bionic 或 Ollama 中运行的模型，无需再次下载。",
+      "noneFound": "未在此 Mac 上发现本地服务器。",
+      "cleanupAndNotes": "清理与笔记",
+      "notesOnly": "仅限笔记",
+      "useForNotes": "用于会议笔记",
+      "inUseForNotes": "会议笔记使用中",
+      "clearNotesModel": "重置笔记模型",
+      "notesFallbackNotice": "本地服务器未运行 — 已改用应用内模型生成笔记。"
     }
   },
   "app": {

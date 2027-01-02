@@ -1580,6 +1580,17 @@
       "removeBlockButton": "Eliminar bloque",
       "removeWordAria": "Eliminar {{word}}",
       "saveFailed": "No se pudo guardar. Inténtalo de nuevo."
+    },
+    "localServers": {
+      "title": "Servidores locales en este Mac",
+      "description": "Usa un modelo que ya esté en ejecución en LM Studio, Bionic u Ollama sin descargar otra copia.",
+      "noneFound": "No se encontró ningún servidor local en este Mac.",
+      "cleanupAndNotes": "Limpieza y notas",
+      "notesOnly": "Solo notas",
+      "useForNotes": "Usar para notas",
+      "inUseForNotes": "En uso para notas",
+      "clearNotesModel": "Restablecer notas",
+      "notesFallbackNotice": "El servidor local no estaba activo — se usó el modelo de la app para las notas."
     }
   },
   "app": {

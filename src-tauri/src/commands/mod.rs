@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod history;
 pub mod models;
+pub mod post_process;
 pub mod transcription;
 
 use crate::settings::{update_settings, AppSettings, LogLevel};

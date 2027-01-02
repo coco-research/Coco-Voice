@@ -1,3 +1,7 @@
+#[cfg(feature = "meetings")]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "meetings")]
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::settings::PostProcessProvider;
@@ -8,6 +12,9 @@ use serde_json::Value;
 
 const LLM_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const LLM_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub const LOCAL_PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
+#[cfg(feature = "meetings")]
+pub const LOCAL_NOTES_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Serialize)]
 struct ChatMessage {
@@ -42,11 +49,15 @@ struct ChatCompletionRequest {
     model: String,
     messages: Vec<ChatMessage>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     response_format: Option<ResponseFormat>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning: Option<ReasoningConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chat_template_kwargs: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -273,12 +284,19 @@ pub async fn send_chat_completion_with_schema(
         },
     });
 
+    let chat_template_kwargs = (provider.id == "custom"
+        && crate::local_server::validate_loopback_base_url(&provider.base_url).is_ok()
+        && reasoning_effort.as_deref() == Some("none"))
+    .then(|| serde_json::json!({ "enable_thinking": false }));
+
     let request_body = ChatCompletionRequest {
         model: model.to_string(),
         messages,
+        max_tokens: None,
         response_format,
         reasoning_effort,
         reasoning,
+        chat_template_kwargs,
     };
 
     let response = client
@@ -407,6 +425,217 @@ pub async fn fetch_models(
     Ok(models)
 }
 
+fn create_loopback_client(timeout: Duration) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout)
+        .connect_timeout(timeout)
+        .build()
+        .map_err(|e| request_error("Failed to build loopback client", e))
+}
+
+pub async fn probe_loopback_models_at(
+    server_id: &str,
+    label: &str,
+    base_url: &str,
+    timeout: Duration,
+) -> crate::local_server::LocalServerStatus {
+    let valid = crate::local_server::validate_loopback_base_url(base_url).ok();
+    let final_url = valid.clone().unwrap_or_else(|| base_url.into());
+    let mut models = Vec::new();
+    let mut reachable = false;
+    if let (Some(u), Ok(client)) = (valid, create_loopback_client(timeout)) {
+        if let Ok(resp) = client.get(format!("{u}/models")).send().await {
+            if resp.status().is_success() {
+                if let Ok(parsed) = resp.json::<Value>().await {
+                    models = crate::local_server::build_local_models(
+                        server_id,
+                        label,
+                        &u,
+                        crate::local_server::parse_models_response(&parsed),
+                    );
+                    reachable = true;
+                }
+            }
+        }
+    }
+    crate::local_server::LocalServerStatus {
+        server_id: server_id.into(),
+        label: label.into(),
+        base_url: final_url,
+        reachable,
+        models,
+    }
+}
+
+pub async fn discover_local_servers() -> Vec<crate::local_server::LocalServerStatus> {
+    let [(id0, lbl0, p0), (id1, lbl1, p1)] = crate::local_server::KNOWN_LOCAL_SERVERS;
+    let (u0, u1) = (
+        crate::local_server::loopback_v1_base_url(p0),
+        crate::local_server::loopback_v1_base_url(p1),
+    );
+    let (a, b) = tokio::join!(
+        probe_loopback_models_at(id0, lbl0, &u0, LOCAL_PROBE_TIMEOUT),
+        probe_loopback_models_at(id1, lbl1, &u1, LOCAL_PROBE_TIMEOUT),
+    );
+    vec![a, b]
+}
+
+pub async fn send_local_chat_completion(
+    base_url: &str,
+    model: &str,
+    system_prompt: Option<&str>,
+    user_content: &str,
+    disable_thinking: bool,
+    max_tokens: Option<u32>,
+    timeout: Duration,
+) -> Result<String, LlmRequestError> {
+    let valid = crate::local_server::validate_loopback_base_url(base_url)?;
+    let model = model.trim();
+    if model.is_empty() {
+        return Err("No local server model selected.".to_string().into());
+    }
+    let messages: Vec<ChatMessage> = system_prompt
+        .map(|s| ChatMessage {
+            role: "system".into(),
+            content: s.into(),
+        })
+        .into_iter()
+        .chain(std::iter::once(ChatMessage {
+            role: "user".into(),
+            content: user_content.into(),
+        }))
+        .collect();
+    let body = ChatCompletionRequest {
+        model: model.into(),
+        messages,
+        max_tokens,
+        response_format: None,
+        reasoning_effort: disable_thinking.then(|| "none".into()),
+        reasoning: None,
+        chat_template_kwargs: disable_thinking
+            .then(|| serde_json::json!({ "enable_thinking": false })),
+    };
+    let resp = create_loopback_client(timeout)?
+        .post(format!("{valid}/chat/completions"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| request_error("Local server request failed", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("Local server request failed ({})", resp.status().as_u16()).into());
+    }
+    let parsed: ChatCompletionResponse = resp
+        .json()
+        .await
+        .map_err(|e| request_error("Failed to parse local server response", e))?;
+    let text = parsed
+        .choices
+        .into_iter()
+        .next()
+        .and_then(|c| c.message.content)
+        .unwrap_or_default();
+    Ok(crate::local_server::strip_think_blocks(&text))
+}
+
+#[cfg(feature = "meetings")]
+async fn wait_for_cancel(cancel: &Arc<AtomicBool>) {
+    while !cancel.load(Ordering::Acquire) {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+#[cfg(feature = "meetings")]
+pub struct LocalServerNotes {
+    base_url: String,
+    model: String,
+    disable_thinking: bool,
+}
+
+#[cfg(feature = "meetings")]
+impl LocalServerNotes {
+    pub fn new(base_url: String, model: String) -> Result<Self, String> {
+        let disable_thinking = crate::local_server::classify_local_model(&model).2;
+        Self::new_with_thinking(base_url, model, disable_thinking)
+    }
+
+    pub fn new_with_thinking(
+        base_url: String,
+        model: String,
+        disable_thinking: bool,
+    ) -> Result<Self, String> {
+        let valid = crate::local_server::validate_loopback_base_url(&base_url)?;
+        let model = model.trim().to_string();
+        if model.is_empty() {
+            return Err("No local server model selected.".into());
+        }
+        Ok(Self {
+            base_url: valid,
+            model,
+            disable_thinking,
+        })
+    }
+
+    fn notes_max_tokens() -> u32 {
+        crate::meeting_notes_pieces::NOTES_MAX_TOKENS as u32
+    }
+}
+
+#[cfg(feature = "meetings")]
+impl crate::meeting_notes_runner::NotesGenerator for LocalServerNotes {
+    fn call_timeout(&self) -> Duration {
+        LOCAL_NOTES_TIMEOUT
+    }
+    fn context_window(&mut self) -> Result<usize, anyhow::Error> {
+        Ok(crate::meeting_notes_runner::DEFAULT_LOCAL_NOTES_N_CTX)
+    }
+    fn generate(&mut self, prompt: &str) -> Result<String, anyhow::Error> {
+        tauri::async_runtime::block_on(send_local_chat_completion(
+            &self.base_url,
+            &self.model,
+            Some("You write meeting notes."),
+            prompt,
+            self.disable_thinking,
+            Some(Self::notes_max_tokens()),
+            LOCAL_NOTES_TIMEOUT,
+        ))
+        .map_err(|e| anyhow::anyhow!("{e}"))
+    }
+    fn generate_with_deadline(
+        &mut self,
+        prompt: &str,
+        call: &crate::meeting_notes_runner::NotesCall,
+    ) -> Result<String, anyhow::Error> {
+        let remaining = call.remaining();
+        if remaining.is_zero() || call.cancel.load(Ordering::Acquire) {
+            return Err(crate::meeting_notes_runner::NotesTimedOut.into());
+        }
+        let timeout = remaining.min(LOCAL_NOTES_TIMEOUT);
+        let cancel = Arc::clone(&call.cancel);
+        tauri::async_runtime::block_on(async {
+            let fut = send_local_chat_completion(
+                &self.base_url,
+                &self.model,
+                Some("You write meeting notes."),
+                prompt,
+                self.disable_thinking,
+                Some(Self::notes_max_tokens()),
+                timeout,
+            );
+            tokio::select! {
+                biased;
+                _ = wait_for_cancel(&cancel) => Err(crate::meeting_notes_runner::NotesTimedOut.into()),
+                res = tokio::time::timeout(timeout, fut) => match res {
+                    Ok(Ok(text)) => Ok(text),
+                    Ok(Err(e)) => Err(anyhow::anyhow!("{e}")),
+                    Err(_) => Err(crate::meeting_notes_runner::NotesTimedOut.into()),
+                },
+            }
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -515,5 +744,234 @@ mod tests {
                 .expect_err("the peer sends no response")
                 .is_timeout());
         });
+    }
+
+    fn serve_one(listener: &std::net::TcpListener, reply: &str) -> Value {
+        use std::io::{Read, Write};
+        let dl = std::time::Instant::now() + Duration::from_secs(3);
+        listener.set_nonblocking(true).unwrap();
+        let mut s = loop {
+            match listener.accept() {
+                Ok((s, _)) => break s,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(std::time::Instant::now() < dl, "mock accept timeout");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => panic!("accept: {e}"),
+            }
+        };
+        let _ = (
+            s.set_nonblocking(false),
+            s.set_read_timeout(Some(Duration::from_secs(3))),
+        );
+        let (mut buf, mut tmp, mut end, mut cl) = (Vec::new(), [0u8; 2048], 0, 0);
+        while end == 0 || buf.len() < end + cl {
+            let n = s.read(&mut tmp).unwrap();
+            assert!(n > 0);
+            buf.extend_from_slice(&tmp[..n]);
+            if end == 0 {
+                if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    end = p + 4;
+                    cl = String::from_utf8_lossy(&buf[..p])
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                }
+            }
+        }
+        let body = if buf.starts_with(b"GET ") {
+            reply.to_string()
+        } else {
+            serde_json::json!({"choices":[{"message":{"content":reply}}]}).to_string()
+        };
+        let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        s.write_all(resp.as_bytes()).unwrap();
+        if buf.starts_with(b"GET ") {
+            serde_json::json!({"req": String::from_utf8_lossy(&buf[..end])})
+        } else {
+            serde_json::from_slice(&buf[end..end + cl]).unwrap()
+        }
+    }
+
+    #[test]
+    fn local_server_probe_and_chat_enforce_loopback_and_thinking_toggle() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = crate::local_server::loopback_v1_base_url(listener.local_addr().unwrap().port());
+        let remote = format!("{}://example.invalid/v1", "https");
+        let list = r#"{"data":[{"id":"qwen/qwen4-35b-a3b"},{"id":"muse-glimmer-1.5-30b-assistant"},{"id":"text-embedding-nomic-embed-text-v1.5"}]}"#;
+        listener.set_nonblocking(true).unwrap();
+        tauri::async_runtime::block_on(async {
+            assert!(send_local_chat_completion(
+                &base,
+                "  ",
+                None,
+                "hi",
+                true,
+                Some(512),
+                LOCAL_PROBE_TIMEOUT
+            )
+            .await
+            .is_err());
+            assert!(send_local_chat_completion(
+                &remote,
+                "qwen4",
+                None,
+                "hi",
+                true,
+                Some(512),
+                LOCAL_PROBE_TIMEOUT
+            )
+            .await
+            .is_err());
+            assert!(
+                !probe_loopback_models_at("bad", "Bad", &remote, Duration::from_millis(300))
+                    .await
+                    .reachable
+            );
+            assert!(
+                listener.accept().is_err(),
+                "no request before selection or to remote"
+            );
+        });
+        let srv = std::thread::spawn(move || {
+            let out: Vec<_> = [
+                list,
+                "prefix <think>x</think>hello world",
+                "DECISION: Ship [S1]",
+            ]
+            .into_iter()
+            .map(|r| serve_one(&listener, r))
+            .collect();
+            drop(listener);
+            out
+        });
+        let (st, r1, r2) = tauri::async_runtime::block_on(async {
+            let st = probe_loopback_models_at(
+                "lm_studio",
+                "LM Studio / Bionic",
+                &base,
+                LOCAL_PROBE_TIMEOUT,
+            )
+            .await;
+            let r1 = send_local_chat_completion(
+                &base,
+                "qwen/qwen4-35b-a3b",
+                Some("Clean."),
+                "hi",
+                true,
+                Some(512),
+                Duration::from_secs(3),
+            )
+            .await
+            .unwrap();
+            let r2 = send_local_chat_completion(
+                &base,
+                "muse-glimmer-1.5-30b-assistant",
+                Some("Notes."),
+                "tx",
+                false,
+                Some(1024),
+                Duration::from_secs(3),
+            )
+            .await
+            .unwrap();
+            (st, r1, r2)
+        });
+        let seen = srv.join().unwrap();
+        assert!(
+            st.reachable
+                && st.models.len() == 2
+                && st.models[0].cleanup_eligible
+                && !st.models[1].cleanup_eligible
+                && st.models[1].notes_eligible
+        );
+        assert!(seen[0]["req"]
+            .as_str()
+            .unwrap()
+            .starts_with("GET /v1/models "));
+        assert_eq!(
+            (r1.as_str(), r2.as_str()),
+            ("prefix hello world", "DECISION: Ship [S1]")
+        );
+        assert_eq!(seen[1]["max_tokens"], 512);
+        assert_eq!(seen[2]["max_tokens"], 1024);
+        assert_eq!(seen[1]["reasoning_effort"], "none");
+        assert_eq!(seen[1]["chat_template_kwargs"]["enable_thinking"], false);
+        assert!(
+            seen[2].get("reasoning_effort").is_none()
+                && seen[2].get("chat_template_kwargs").is_none()
+        );
+        let closed = tauri::async_runtime::block_on(probe_loopback_models_at(
+            "lm_studio",
+            "LM Studio / Bionic",
+            &base,
+            Duration::from_millis(300),
+        ));
+        assert!(!closed.reachable && closed.models.is_empty());
+    }
+
+    #[cfg(feature = "meetings")]
+    #[test]
+    fn local_server_notes_generator_sends_max_tokens_and_honours_cancel() {
+        use crate::meeting_notes_runner::{NotesCall, NotesGenerator, NotesTimedOut};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = crate::local_server::loopback_v1_base_url(listener.local_addr().unwrap().port());
+        let srv = std::thread::spawn(move || {
+            (0..2)
+                .map(|_| serve_one(&listener, "SUMMARY: Ok [S1]"))
+                .collect::<Vec<_>>()
+        });
+        let mut qwen = LocalServerNotes::new(base.clone(), "qwen/qwen4-35b-a3b".into()).unwrap();
+        let mut muse =
+            LocalServerNotes::new(base, "muse-glimmer-1.5-30b-assistant".into()).unwrap();
+        assert_eq!(
+            (
+                qwen.generate("n").unwrap().as_str(),
+                muse.generate("n").unwrap().as_str()
+            ),
+            ("SUMMARY: Ok [S1]", "SUMMARY: Ok [S1]")
+        );
+        let seen = srv.join().unwrap();
+        assert!(seen[0]["reasoning_effort"] == "none" && seen[1].get("reasoning_effort").is_none());
+        assert_eq!(
+            seen[0]["max_tokens"],
+            crate::meeting_notes_pieces::NOTES_MAX_TOKENS as u64
+        );
+        assert_eq!(
+            seen[1]["max_tokens"],
+            crate::meeting_notes_pieces::NOTES_MAX_TOKENS as u64
+        );
+
+        // L3: stalled loopback peer is aborted promptly when NotesCall deadline/cancel triggers.
+        let stalled = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let stalled_base =
+            crate::local_server::loopback_v1_base_url(stalled.local_addr().unwrap().port());
+        let holder = std::thread::spawn(move || {
+            if let Ok((_sock, _)) = stalled.accept() {
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        });
+        let mut cancelled_notes =
+            LocalServerNotes::new(stalled_base, "qwen/qwen4-35b-a3b".into()).unwrap();
+        let started = std::time::Instant::now();
+        let err = NotesCall::run(Duration::from_millis(150), |call| {
+            cancelled_notes.generate_with_deadline("prompt", call)
+        })
+        .unwrap_err();
+        assert!(
+            err.is::<NotesTimedOut>(),
+            "expected NotesTimedOut, got {err}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "cancel should abort quickly, took {:?}",
+            started.elapsed()
+        );
+        let _ = holder.join();
     }
 }
