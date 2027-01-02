@@ -21,9 +21,16 @@ pub struct LocalServerModel {
     pub server_label: String,
     pub base_url: String,
     pub id: String,
+    pub size_bytes: Option<u64>,
     pub cleanup_eligible: bool,
     pub notes_eligible: bool,
     pub supports_thinking_off: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawLocalModel {
+    pub id: String,
+    pub size_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -92,21 +99,77 @@ pub fn validate_loopback_base_url(raw: &str) -> Result<String, String> {
     Ok(format!("http://{canon_host}:{port}{path}"))
 }
 
-pub fn parse_models_response(parsed: &serde_json::Value) -> Vec<String> {
-    let raw: Vec<&str> = if let Some(data) = parsed.get("data").and_then(|v| v.as_array()) {
-        data.iter()
-            .filter_map(|e| e.get("id").or_else(|| e.get("name"))?.as_str())
-            .collect()
-    } else if let Some(arr) = parsed.as_array() {
-        arr.iter().filter_map(|v| v.as_str()).collect()
-    } else {
-        Vec::new()
-    };
+pub fn normalize_loopback_v1_url(raw: &str) -> Result<String, String> {
+    let valid = validate_loopback_base_url(raw)?;
+    let rest = &valid["http://".len()..];
+    let path = rest.find('/').map_or("", |i| &rest[i..]);
+    match path {
+        "" => Ok(format!("{valid}/v1")),
+        "/v1" => Ok(valid),
+        _ => Err("Local server URL must have no path other than optional /v1.".into()),
+    }
+}
+
+pub fn parse_models_response(parsed: &serde_json::Value) -> Vec<RawLocalModel> {
+    let raw: Vec<(&str, Option<u64>)> =
+        if let Some(data) = parsed.get("data").and_then(|v| v.as_array()) {
+            data.iter()
+                .filter_map(|e| {
+                    let id = e.get("id").or_else(|| e.get("name"))?.as_str()?;
+                    let size_bytes = e
+                        .get("size_bytes")
+                        .or_else(|| e.get("size"))
+                        .or_else(|| e.get("meta").and_then(|m| m.get("size")))
+                        .and_then(|v| v.as_u64())
+                        .filter(|&b| b > 0);
+                    Some((id, size_bytes))
+                })
+                .collect()
+        } else if let Some(arr) = parsed.as_array() {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| (s, None)))
+                .collect()
+        } else {
+            Vec::new()
+        };
     raw.into_iter()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+        .filter_map(|(s, size_bytes)| {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| RawLocalModel {
+                id: trimmed.to_string(),
+                size_bytes,
+            })
+        })
         .collect()
+}
+
+pub fn parse_ollama_tags_sizes(
+    parsed: &serde_json::Value,
+) -> std::collections::HashMap<String, u64> {
+    let mut out = std::collections::HashMap::new();
+    let Some(models) = parsed.get("models").and_then(|v| v.as_array()) else {
+        return out;
+    };
+    for entry in models {
+        let Some(size) = entry
+            .get("size")
+            .and_then(|v| v.as_u64())
+            .filter(|&b| b > 0)
+        else {
+            continue;
+        };
+        for key in ["name", "model"] {
+            if let Some(name) = entry
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                out.insert(name.to_string(), size);
+            }
+        }
+    }
+    out
 }
 
 /// Returns `(cleanup_eligible, notes_eligible, supports_thinking_off)`.
@@ -128,22 +191,23 @@ pub fn build_local_models(
     server_id: &str,
     server_label: &str,
     base_url: &str,
-    raw_ids: Vec<String>,
+    raw_models: Vec<RawLocalModel>,
 ) -> Vec<LocalServerModel> {
     let mut seen = std::collections::HashSet::new();
-    raw_ids
+    raw_models
         .into_iter()
-        .filter_map(|id| {
+        .filter_map(|raw| {
             let (cleanup_eligible, notes_eligible, supports_thinking_off) =
-                classify_local_model(&id);
-            if (!cleanup_eligible && !notes_eligible) || !seen.insert(id.clone()) {
+                classify_local_model(&raw.id);
+            if (!cleanup_eligible && !notes_eligible) || !seen.insert(raw.id.clone()) {
                 return None;
             }
             Some(LocalServerModel {
                 server_id: server_id.into(),
                 server_label: server_label.into(),
                 base_url: base_url.into(),
-                id,
+                id: raw.id,
+                size_bytes: raw.size_bytes,
                 cleanup_eligible,
                 notes_eligible,
                 supports_thinking_off,
@@ -183,30 +247,20 @@ pub(crate) fn strip_think_blocks(text: &str) -> String {
     strip_delimited_blocks(text, "<think>", "</think>")
 }
 
-/// Returns `Some((validated_loopback_base_url, model_id))` when either a
-/// dedicated notes local server is chosen or `"custom"` is active on loopback,
-/// with a notes-eligible model selected.
+/// Returns `Some((validated_loopback_base_url, model_id))` when a notes-eligible
+/// model on a loopback server is explicitly selected for meeting notes.
+/// Clean-up selection (`post_process_provider_id == "custom"`) is independent
+/// and never implicitly changes the meeting-notes model.
 pub fn selected_local_notes_server(settings: &AppSettings) -> Option<(String, String)> {
-    if let (Some(raw_url), Some(raw_model)) = (
-        settings.meeting_notes_local_server_url.as_deref(),
-        settings.meeting_notes_local_server_model.as_deref(),
-    ) {
-        let model = raw_model.trim();
-        if !model.is_empty() && classify_local_model(model).1 {
-            if let Ok(url) = validate_loopback_base_url(raw_url) {
-                return Some((url, model.to_string()));
-            }
-        }
-    }
-    if settings.post_process_provider_id != "custom" {
-        return None;
-    }
-    let model = settings.post_process_models.get("custom")?.trim();
+    let (raw_url, raw_model) = (
+        settings.meeting_notes_local_server_url.as_deref()?,
+        settings.meeting_notes_local_server_model.as_deref()?,
+    );
+    let model = raw_model.trim();
     if model.is_empty() || !classify_local_model(model).1 {
         return None;
     }
-    let url =
-        validate_loopback_base_url(&settings.post_process_provider("custom")?.base_url).ok()?;
+    let url = validate_loopback_base_url(raw_url).ok()?;
     Some((url, model.to_string()))
 }
 
@@ -245,46 +299,72 @@ mod tests {
     }
 
     #[test]
-    fn parses_models_and_classifies_capabilities() {
-        let parsed = json!({"data":[{"id":"qwen/qwen4-35b-a3b"},{"id":"muse-glimmer-1.5-30b-assistant"},{"id":"text-embedding-nomic-embed-text-v1.5"},{"id":"phonon-40m-multilingual"},{"id":"qwen/qwen4-35b-a3b"},{"id":"  "}]});
+    fn normalizes_loopback_v1_urls() {
+        let p = "http";
+        let v4 = Ipv4Addr::LOCALHOST;
+        let v6 = format!("[{}]", Ipv6Addr::LOCALHOST);
+        assert_eq!(
+            normalize_loopback_v1_url(&format!("{p}://{v4}:1234")).unwrap(),
+            loopback_v1_base_url(1234)
+        );
+        assert_eq!(
+            normalize_loopback_v1_url(&format!("{p}://{v4}:1234/v1/")).unwrap(),
+            loopback_v1_base_url(1234)
+        );
+        assert_eq!(
+            normalize_loopback_v1_url(&format!("{p}://{v6}:11434")).unwrap(),
+            format!("{p}://{v6}:11434/v1")
+        );
+        assert!(normalize_loopback_v1_url(&format!("{p}://{v4}:1234/other")).is_err());
+        assert!(normalize_loopback_v1_url(&format!("{p}s://example.invalid:1234")).is_err());
+    }
+
+    #[test]
+    fn parses_models_sizes_and_classifies_capabilities() {
+        let parsed = json!({"data":[
+            {"id":"qwen/qwen4-35b-a3b","size_bytes":21474836480u64},
+            {"id":"muse-glimmer-1.5-30b-assistant","size":0},
+            {"id":"text-embedding-nomic-embed-text-v1.5"},
+            {"id":"phonon-40m-multilingual"},
+            {"id":"qwen/qwen4-35b-a3b"},
+            {"id":"  "}
+        ]});
         let m = build_local_models(
             LM_STUDIO_SERVER_ID,
             "LM Studio / Bionic",
             &loopback_v1_base_url(1234),
             parse_models_response(&parsed),
         );
-        assert!(m.len() == 2 && m[0].cleanup_eligible && m[0].supports_thinking_off);
+        assert_eq!(m.len(), 2);
+        assert!(m[0].cleanup_eligible && m[0].supports_thinking_off);
+        assert_eq!(m[0].size_bytes, Some(21_474_836_480));
         assert!(!m[1].cleanup_eligible && m[1].notes_eligible && !m[1].supports_thinking_off);
+        assert_eq!(m[1].size_bytes, None);
         assert_eq!(
             parse_models_response(&json!(["llama3.2"])),
-            vec!["llama3.2"]
+            vec![RawLocalModel {
+                id: "llama3.2".into(),
+                size_bytes: None
+            }]
         );
+        let tags = parse_ollama_tags_sizes(
+            &json!({"models":[{"name":"qwen3:8b","model":"qwen3:8b","size":5225388164u64}]}),
+        );
+        assert_eq!(tags.get("qwen3:8b").copied(), Some(5_225_388_164));
     }
 
     #[test]
-    fn selected_local_notes_server_requires_custom_loopback_and_model() {
+    fn selected_local_notes_server_is_independent_of_cleanup_selection() {
         let mut s = crate::settings::get_default_settings();
+        // Selecting a local server for clean-up alone does NOT select it for notes.
         s.post_process_provider_id = "custom".into();
         s.post_process_models
             .insert("custom".into(), "qwen/qwen4-35b-a3b".into());
         s.post_process_provider_mut("custom").unwrap().base_url =
             format!("{}/", loopback_v1_base_url(1234));
-        assert_eq!(
-            selected_local_notes_server(&s),
-            Some((loopback_v1_base_url(1234), "qwen/qwen4-35b-a3b".into()))
-        );
-        s.post_process_models.insert("custom".into(), "  ".into());
-        assert_eq!(selected_local_notes_server(&s), None);
-        s.post_process_models
-            .insert("custom".into(), "muse-glimmer-1.5-30b-assistant".into());
-        s.post_process_provider_mut("custom").unwrap().base_url =
-            format!("{}://api.openai.com/v1", "https");
-        assert_eq!(selected_local_notes_server(&s), None);
-        s.post_process_provider_id = crate::settings::LOCAL_LLM_PROVIDER_ID.into();
-        s.post_process_provider_mut("custom").unwrap().base_url = loopback_v1_base_url(1234);
         assert_eq!(selected_local_notes_server(&s), None);
 
-        // L1: dedicated notes-only model (Muse Glimmer) works while clean-up stays on local_llm.
+        // Selecting a dedicated notes model works regardless of clean-up provider.
         s.meeting_notes_local_server_url = Some(format!("{}/", loopback_v1_base_url(1234)));
         s.meeting_notes_local_server_model = Some("muse-glimmer-1.5-30b-assistant".into());
         assert_eq!(
@@ -294,7 +374,21 @@ mod tests {
                 "muse-glimmer-1.5-30b-assistant".into()
             ))
         );
-        // Embedding model rejected even in dedicated notes fields.
+        s.post_process_provider_id = crate::settings::LOCAL_LLM_PROVIDER_ID.into();
+        assert_eq!(
+            selected_local_notes_server(&s),
+            Some((
+                loopback_v1_base_url(1234),
+                "muse-glimmer-1.5-30b-assistant".into()
+            ))
+        );
+
+        // Remote URL, blank model, and embedding model are rejected.
+        s.meeting_notes_local_server_url = Some(format!("{}://api.openai.com/v1", "https"));
+        assert_eq!(selected_local_notes_server(&s), None);
+        s.meeting_notes_local_server_url = Some(loopback_v1_base_url(1234));
+        s.meeting_notes_local_server_model = Some("  ".into());
+        assert_eq!(selected_local_notes_server(&s), None);
         s.meeting_notes_local_server_model = Some("text-embedding-nomic-embed-text-v1.5".into());
         assert_eq!(selected_local_notes_server(&s), None);
     }
