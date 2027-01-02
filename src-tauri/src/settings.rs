@@ -584,6 +584,12 @@ pub struct AppSettings {
     pub post_process_api_keys: SecretMap,
     #[serde(default = "default_post_process_models")]
     pub post_process_models: HashMap<String, String>,
+    /// Dedicated loopback local server URL and model for meeting notes (e.g. a
+    /// notes-only model like Muse Glimmer), independent of instant clean-up.
+    #[serde(default)]
+    pub meeting_notes_local_server_url: Option<String>,
+    #[serde(default)]
+    pub meeting_notes_local_server_model: Option<String>,
     #[serde(default = "default_post_process_prompts")]
     pub post_process_prompts: Vec<LLMPrompt>,
     #[serde(default = "default_post_process_selected_prompt_id")]
@@ -1468,6 +1474,8 @@ pub fn get_default_settings() -> AppSettings {
         post_process_providers: default_post_process_providers(),
         post_process_api_keys: default_post_process_api_keys(),
         post_process_models: default_post_process_models(),
+        meeting_notes_local_server_url: None,
+        meeting_notes_local_server_model: None,
         post_process_prompts: default_post_process_prompts(),
         post_process_selected_prompt_id: default_post_process_selected_prompt_id(),
         iterative_correction_enabled: default_iterative_correction_enabled(),

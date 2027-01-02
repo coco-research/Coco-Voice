@@ -1586,7 +1586,11 @@
       "description": "השתמש במודל שכבר פועל ב-LM Studio, Bionic או Ollama בלי להוריד עותק נוסף.",
       "noneFound": "לא נמצא שרת מקומי ב-Mac זה.",
       "cleanupAndNotes": "ניקוי והערות",
-      "notesOnly": "הערות בלבד"
+      "notesOnly": "הערות בלבד",
+      "useForNotes": "השתמש להערות",
+      "inUseForNotes": "בשימוש להערות",
+      "clearNotesModel": "אפס הערות",
+      "notesFallbackNotice": "השרת המקומי לא פעל — נעשה שימוש במודל שבאפליקציה עבור ההערות."
     }
   },
   "app": {

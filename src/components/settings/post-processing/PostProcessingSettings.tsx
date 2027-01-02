@@ -809,13 +809,16 @@ const CleanupBanner: React.FC = () => {
   );
 };
 
-const LocalServersSection: React.FC = () => {
+export const LocalServersSection: React.FC<{
+  serversOverride?: LocalServerStatus[];
+}> = ({ serversOverride }) => {
   const { t } = useTranslation();
   const { settings, refreshSettings } = useSettings();
   const [servers, setServers] = useState<LocalServerStatus[]>([]);
   const [checking, setChecking] = useState(false);
   const [selectError, setSelectError] = useState<string | null>(null);
   const probe = useCallback(async () => {
+    if (serversOverride !== undefined) return;
     if (typeof commands.discoverLocalServers !== "function") return;
     setChecking(true);
     setSelectError(null);
@@ -827,21 +830,49 @@ const LocalServersSection: React.FC = () => {
     } finally {
       setChecking(false);
     }
-  }, []);
+  }, [serversOverride]);
   useEffect(() => {
     void probe();
   }, [probe]);
-  const models = servers.flatMap((s) => (s.reachable ? s.models : []));
+  const effectiveServers = serversOverride ?? servers;
+  const models = effectiveServers.flatMap((s) => (s.reachable ? s.models : []));
   const customUrl = settings?.post_process_providers
     ?.find((p) => p.id === "custom")
     ?.base_url?.replace(/\/+$/, "");
   const activeModel = settings?.post_process_models?.custom ?? "";
   const isCustomActive = settings?.post_process_provider_id === "custom";
-  const handleUse = async (baseUrl: string, modelId: string) => {
+  const notesServerUrl = settings?.meeting_notes_local_server_url?.replace(
+    /\/+$/,
+    "",
+  );
+  const notesServerModel = settings?.meeting_notes_local_server_model ?? "";
+  const handleUseCleanup = async (baseUrl: string, modelId: string) => {
     setSelectError(null);
     const errText = t("v022.words.saveFailed");
     try {
       const r = await commands.selectLocalServerModel(baseUrl, modelId);
+      if (r.status === "ok") await refreshSettings();
+      else setSelectError(errText);
+    } catch {
+      setSelectError(errText);
+    }
+  };
+  const handleUseNotes = async (baseUrl: string, modelId: string) => {
+    setSelectError(null);
+    const errText = t("v022.words.saveFailed");
+    try {
+      const r = await commands.selectLocalNotesServerModel(baseUrl, modelId);
+      if (r.status === "ok") await refreshSettings();
+      else setSelectError(errText);
+    } catch {
+      setSelectError(errText);
+    }
+  };
+  const handleClearNotes = async () => {
+    setSelectError(null);
+    const errText = t("v022.words.saveFailed");
+    try {
+      const r = await commands.clearLocalNotesServerModel();
       if (r.status === "ok") await refreshSettings();
       else setSelectError(errText);
     } catch {
@@ -881,14 +912,15 @@ const LocalServersSection: React.FC = () => {
           </p>
         ) : null}
         {models.map((m) => {
-          const inUse =
-            isCustomActive &&
-            customUrl === m.base_url.replace(/\/+$/, "") &&
-            activeModel === m.id;
+          const normUrl = m.base_url.replace(/\/+$/, "");
+          const inUseCleanup =
+            isCustomActive && customUrl === normUrl && activeModel === m.id;
+          const inUseNotes =
+            notesServerUrl === normUrl && notesServerModel === m.id;
           return (
             <div
               key={`${m.server_id}:${m.id}`}
-              className="flex items-center justify-between gap-3 rounded-lg border border-mid-gray/25 bg-background px-3 py-2 text-xs"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-mid-gray/25 bg-background px-3 py-2 text-xs"
             >
               <div className="min-w-0">
                 <div className="truncate font-semibold text-text">{m.id}</div>
@@ -901,21 +933,51 @@ const LocalServersSection: React.FC = () => {
                   )}
                 </div>
               </div>
-              {inUse ? (
-                <span className="shrink-0 font-semibold text-logo-primary">
-                  {t("v022.models.inUse")}
-                </span>
-              ) : (
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  disabled={!m.cleanup_eligible}
-                  onClick={() => void handleUse(m.base_url, m.id)}
-                >
-                  {t("v022.models.useButton")}
-                </Button>
-              )}
+              <div className="flex shrink-0 items-center gap-2">
+                {m.cleanup_eligible ? (
+                  inUseCleanup ? (
+                    <span className="font-semibold text-logo-primary">
+                      {t("v022.models.inUse")}
+                    </span>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={() => void handleUseCleanup(m.base_url, m.id)}
+                    >
+                      {t("v022.models.useButton")}
+                    </Button>
+                  )
+                ) : null}
+                {m.notes_eligible ? (
+                  inUseNotes ? (
+                    <>
+                      <span className="font-semibold text-logo-primary">
+                        {t("v022.localServers.inUseForNotes")}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void handleClearNotes()}
+                      >
+                        {t("v022.localServers.clearNotesModel")}
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant={m.cleanup_eligible ? "secondary" : "primary"}
+                      size="sm"
+                      data-testid={`use-for-notes-${m.id}`}
+                      onClick={() => void handleUseNotes(m.base_url, m.id)}
+                    >
+                      {t("v022.localServers.useForNotes")}
+                    </Button>
+                  )
+                ) : null}
+              </div>
             </div>
           );
         })}

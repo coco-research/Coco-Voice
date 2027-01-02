@@ -31,3 +31,32 @@ pub fn select_local_server_model(
         Ok(())
     })
 }
+
+#[tauri::command]
+#[specta::specta]
+pub fn select_local_notes_server_model(
+    app: AppHandle,
+    base_url: String,
+    model: String,
+) -> Result<(), String> {
+    let validated = validate_loopback_base_url(&base_url)?;
+    let model = model.trim().to_string();
+    if model.is_empty() || !classify_local_model(&model).1 {
+        return Err("Selected local model is not eligible for meeting notes.".into());
+    }
+    settings::update_settings(&app, |s| {
+        s.meeting_notes_local_server_url = Some(validated);
+        s.meeting_notes_local_server_model = Some(model);
+        Ok(())
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn clear_local_notes_server_model(app: AppHandle) -> Result<(), String> {
+    settings::update_settings(&app, |s| {
+        s.meeting_notes_local_server_url = None;
+        s.meeting_notes_local_server_model = None;
+        Ok(())
+    })
+}

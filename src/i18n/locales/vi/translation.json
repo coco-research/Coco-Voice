@@ -1586,7 +1586,11 @@
       "description": "Dùng mô hình đang chạy sẵn trong LM Studio, Bionic hoặc Ollama mà không cần tải bản khác.",
       "noneFound": "Không tìm thấy máy chủ cục bộ trên máy Mac này.",
       "cleanupAndNotes": "Dọn dẹp & ghi chú",
-      "notesOnly": "Chỉ ghi chú"
+      "notesOnly": "Chỉ ghi chú",
+      "useForNotes": "Dùng cho ghi chú",
+      "inUseForNotes": "Đang dùng cho ghi chú",
+      "clearNotesModel": "Đặt lại ghi chú",
+      "notesFallbackNotice": "Máy chủ cục bộ không chạy — đã dùng mô hình trong ứng dụng cho ghi chú."
     }
   },
   "app": {

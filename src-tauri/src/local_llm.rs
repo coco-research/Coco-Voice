@@ -567,12 +567,10 @@ fn tokenize_prompt_parts<T>(
 /// Remove `<think>...</think>` blocks a Qwen3 model may still emit. An unclosed
 /// `<think>` (reasoning cut off by the token limit) drops the rest; a stray
 /// `</think>` (the opening tag was part of the prompt) drops everything before it.
-pub(crate) fn strip_think_blocks(text: &str) -> String {
-    strip_delimited_blocks(text, "<think>", "</think>")
-}
+pub(crate) use crate::local_server::strip_think_blocks;
 
 fn strip_gemma4_channels(text: &str) -> String {
-    strip_delimited_blocks(text, "<|channel>", "<channel|>")
+    crate::local_server::strip_delimited_blocks(text, "<|channel>", "<channel|>")
 }
 
 fn stop_gemma4_turn(text: &mut String) -> bool {
@@ -582,33 +580,6 @@ fn stop_gemma4_turn(text: &mut String) -> bool {
     } else {
         false
     }
-}
-
-fn strip_delimited_blocks(text: &str, open_tag: &str, close_tag: &str) -> String {
-    if !text.contains(open_tag) && !text.contains(close_tag) {
-        return text.to_string();
-    }
-    let mut rest = text;
-    let mut out = String::with_capacity(text.len());
-    while let Some(open) = rest.find(open_tag) {
-        // A close tag before the next open tag has no matching open.
-        if let Some(close) = rest[..open].find(close_tag) {
-            out.clear();
-            rest = &rest[close + close_tag.len()..];
-            continue;
-        }
-        out.push_str(&rest[..open]);
-        match rest[open..].find(close_tag) {
-            Some(close) => rest = &rest[open + close + close_tag.len()..],
-            None => return out.trim().to_string(),
-        }
-    }
-    if let Some(close) = rest.find(close_tag) {
-        out.clear();
-        rest = &rest[close + close_tag.len()..];
-    }
-    out.push_str(rest);
-    out.trim().to_string()
 }
 
 /// Decode one token's bytes with the run's UTF-8 decoder. This is the body of

@@ -1586,7 +1586,11 @@
       "description": "추가 다운로드 없이 LM Studio, Bionic 또는 Ollama에서 실행 중인 모델을 사용합니다.",
       "noneFound": "이 Mac에서 로컬 서버를 찾지 못했습니다.",
       "cleanupAndNotes": "다듬기 및 메모",
-      "notesOnly": "메모 전용"
+      "notesOnly": "메모 전용",
+      "useForNotes": "노트에 사용",
+      "inUseForNotes": "노트에 사용 중",
+      "clearNotesModel": "노트 초기화",
+      "notesFallbackNotice": "로컬 서버가 실행 중이 아니어서 앱 내 모델로 노트를 작성했습니다."
     }
   },
   "app": {

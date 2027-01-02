@@ -1586,7 +1586,11 @@
       "description": "Use um modelo que já está rodando no LM Studio, Bionic ou Ollama sem baixar outra cópia.",
       "noneFound": "Nenhum servidor local encontrado neste Mac.",
       "cleanupAndNotes": "Limpeza e notas",
-      "notesOnly": "Apenas notas"
+      "notesOnly": "Apenas notas",
+      "useForNotes": "Usar para notas",
+      "inUseForNotes": "Em uso para notas",
+      "clearNotesModel": "Redefinir notas",
+      "notesFallbackNotice": "O servidor local não estava ativo — usado o modelo no app para as notas."
     }
   },
   "app": {

@@ -1586,7 +1586,11 @@
       "description": "LM Studio、Bionic、Ollama で動作中のモデルを、追加ダウンロードなしで使います。",
       "noneFound": "この Mac でローカルサーバーが見つかりません。",
       "cleanupAndNotes": "整形とメモ",
-      "notesOnly": "メモのみ"
+      "notesOnly": "メモのみ",
+      "useForNotes": "ノートに使用",
+      "inUseForNotes": "ノートで使用中",
+      "clearNotesModel": "ノートをリセット",
+      "notesFallbackNotice": "ローカルサーバーが停止していたため、アプリ内のモデルでノートを作成しました。"
     }
   },
   "app": {

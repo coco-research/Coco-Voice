@@ -1586,7 +1586,11 @@
       "description": "Använd en modell som redan körs i LM Studio, Bionic eller Ollama utan att hämta en till kopia.",
       "noneFound": "Ingen lokal server hittades på denna Mac.",
       "cleanupAndNotes": "Rensning och anteckningar",
-      "notesOnly": "Endast anteckningar"
+      "notesOnly": "Endast anteckningar",
+      "useForNotes": "Använd för anteckningar",
+      "inUseForNotes": "Används för anteckningar",
+      "clearNotesModel": "Återställ anteckningar",
+      "notesFallbackNotice": "Lokal server kördes inte — använde modellen i appen för anteckningar."
     }
   },
   "app": {

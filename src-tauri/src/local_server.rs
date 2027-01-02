@@ -152,14 +152,57 @@ pub fn build_local_models(
         .collect()
 }
 
-/// Returns `Some((validated_loopback_base_url, model_id))` only when `"custom"`
-/// is active, has a model selected, and resolves strictly to loopback.
+pub(crate) fn strip_delimited_blocks(text: &str, open_tag: &str, close_tag: &str) -> String {
+    if !text.contains(open_tag) && !text.contains(close_tag) {
+        return text.to_string();
+    }
+    let mut rest = text;
+    let mut out = String::with_capacity(text.len());
+    while let Some(open) = rest.find(open_tag) {
+        // A close tag before the next open tag has no matching open.
+        if let Some(close) = rest[..open].find(close_tag) {
+            out.clear();
+            rest = &rest[close + close_tag.len()..];
+            continue;
+        }
+        out.push_str(&rest[..open]);
+        match rest[open..].find(close_tag) {
+            Some(close) => rest = &rest[open + close + close_tag.len()..],
+            None => return out.trim().to_string(),
+        }
+    }
+    if let Some(close) = rest.find(close_tag) {
+        out.clear();
+        rest = &rest[close + close_tag.len()..];
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
+pub(crate) fn strip_think_blocks(text: &str) -> String {
+    strip_delimited_blocks(text, "<think>", "</think>")
+}
+
+/// Returns `Some((validated_loopback_base_url, model_id))` when either a
+/// dedicated notes local server is chosen or `"custom"` is active on loopback,
+/// with a notes-eligible model selected.
 pub fn selected_local_notes_server(settings: &AppSettings) -> Option<(String, String)> {
+    if let (Some(raw_url), Some(raw_model)) = (
+        settings.meeting_notes_local_server_url.as_deref(),
+        settings.meeting_notes_local_server_model.as_deref(),
+    ) {
+        let model = raw_model.trim();
+        if !model.is_empty() && classify_local_model(model).1 {
+            if let Ok(url) = validate_loopback_base_url(raw_url) {
+                return Some((url, model.to_string()));
+            }
+        }
+    }
     if settings.post_process_provider_id != "custom" {
         return None;
     }
     let model = settings.post_process_models.get("custom")?.trim();
-    if model.is_empty() {
+    if model.is_empty() || !classify_local_model(model).1 {
         return None;
     }
     let url =
@@ -240,5 +283,29 @@ mod tests {
         s.post_process_provider_id = crate::settings::LOCAL_LLM_PROVIDER_ID.into();
         s.post_process_provider_mut("custom").unwrap().base_url = loopback_v1_base_url(1234);
         assert_eq!(selected_local_notes_server(&s), None);
+
+        // L1: dedicated notes-only model (Muse Glimmer) works while clean-up stays on local_llm.
+        s.meeting_notes_local_server_url = Some(format!("{}/", loopback_v1_base_url(1234)));
+        s.meeting_notes_local_server_model = Some("muse-glimmer-1.5-30b-assistant".into());
+        assert_eq!(
+            selected_local_notes_server(&s),
+            Some((
+                loopback_v1_base_url(1234),
+                "muse-glimmer-1.5-30b-assistant".into()
+            ))
+        );
+        // Embedding model rejected even in dedicated notes fields.
+        s.meeting_notes_local_server_model = Some("text-embedding-nomic-embed-text-v1.5".into());
+        assert_eq!(selected_local_notes_server(&s), None);
+    }
+
+    #[test]
+    fn strip_think_blocks_keeps_text_before_think_tag() {
+        assert_eq!(
+            strip_think_blocks("Lead text <think>hidden reasoning</think> tail"),
+            "Lead text  tail"
+        );
+        assert_eq!(strip_think_blocks("<think>only</think>result"), "result");
+        assert_eq!(strip_think_blocks("Keep me <think>unclosed"), "Keep me");
     }
 }

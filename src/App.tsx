@@ -165,8 +165,15 @@ function App() {
       const key = pasteNoticeKeys[event.payload];
       if (key) toast(t(key));
     });
+    const unlistenNotesFallback = listen<string>(
+      "meeting-notes-fallback",
+      () => {
+        toast(t("v022.localServers.notesFallbackNotice"));
+      },
+    );
     return () => {
       unlisten.then((fn) => fn());
+      unlistenNotesFallback.then((fn) => fn());
     };
   }, [t]);
 

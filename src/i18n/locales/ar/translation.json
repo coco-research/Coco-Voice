@@ -1586,7 +1586,11 @@
       "description": "استخدم نموذجًا يعمل بالفعل في LM Studio أو Bionic أو Ollama دون تنزيل نسخة أخرى.",
       "noneFound": "لم يُعثر على خادم محلي على هذا الماك.",
       "cleanupAndNotes": "التنقيح والملاحظات",
-      "notesOnly": "الملاحظات فقط"
+      "notesOnly": "الملاحظات فقط",
+      "useForNotes": "استخدام للملاحظات",
+      "inUseForNotes": "قيد الاستخدام للملاحظات",
+      "clearNotesModel": "إعادة ضبط الملاحظات",
+      "notesFallbackNotice": "الخادم المحلي لا يعمل — تم استخدام النموذج داخل التطبيق للملاحظات."
     }
   },
   "app": {
