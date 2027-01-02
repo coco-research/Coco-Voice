@@ -1075,11 +1075,14 @@ export const LocalServersSection: React.FC = () => {
             isCustomActive && customUrl === normUrl && activeModel === row.id;
           const inUseNotes =
             notesServerUrl === normUrl && notesServerModel === row.id;
-          const capabilityLabel = t(
-            row.cleanup_eligible
-              ? "v022.localServers.cleanupAndNotes"
-              : "v022.localServers.notesOnly",
-          );
+          let capabilityLabel: string;
+          if (row.cleanup_eligible && row.notes_eligible) {
+            capabilityLabel = t("v022.localServers.cleanupAndNotes");
+          } else if (row.cleanup_eligible) {
+            capabilityLabel = t("v022.localServers.cleanupOnly");
+          } else {
+            capabilityLabel = t("v022.localServers.notesOnly");
+          }
           const sizeLabel = formatLocalServerModelSize(row.size_bytes, t);
           const reachabilityLabel = t(
             row.reachable
