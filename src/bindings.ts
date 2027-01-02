@@ -1281,7 +1281,7 @@ reset_bindings: string[] }
 export type KeepDictationsChoice = { kind: "never" } | { kind: "hours24" } | { kind: "days30" } | { kind: "forever" } | { kind: "keep_latest"; count: number } | { kind: "days3" } | { kind: "weeks2" } | { kind: "months3" }
 export type KeyboardImplementation = "tauri" | "coco_voice_keys"
 export type LLMPrompt = { id: string; name: string; prompt: string }
-export type LocalServerModel = { server_id: string; server_label: string; base_url: string; id: string; cleanup_eligible: boolean; notes_eligible: boolean; supports_thinking_off: boolean }
+export type LocalServerModel = { server_id: string; server_label: string; base_url: string; id: string; size_bytes: number | null; cleanup_eligible: boolean; notes_eligible: boolean; supports_thinking_off: boolean }
 export type LocalServerStatus = { server_id: string; label: string; base_url: string; reachable: boolean; models: LocalServerModel[] }
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
 /**

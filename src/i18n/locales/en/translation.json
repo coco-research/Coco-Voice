@@ -1587,10 +1587,16 @@
       "noneFound": "No local server found on this Mac.",
       "cleanupAndNotes": "Clean-up & notes",
       "notesOnly": "Notes only",
+      "sizeUnknown": "Size not reported",
+      "reachable": "Reachable",
+      "notReachable": "Not reachable",
+      "useForCleanup": "Use for clean-up",
+      "cleanupSelected": "Clean-up selected",
+      "cleanupDisabledReason": "Thinking stays on — notes only.",
       "useForNotes": "Use for notes",
-      "inUseForNotes": "In use for notes",
+      "notesSelected": "Notes selected",
       "clearNotesModel": "Reset notes",
-      "notesFallbackNotice": "Local server wasn't running — used the model in the app for notes."
+      "notesFallbackNotice": "Using on-device model for this note"
     }
   },
   "app": {

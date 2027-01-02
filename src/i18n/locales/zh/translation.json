@@ -1587,10 +1587,16 @@
       "noneFound": "未在此 Mac 上发现本地服务器。",
       "cleanupAndNotes": "清理与笔记",
       "notesOnly": "仅限笔记",
+      "sizeUnknown": "未提供大小",
+      "reachable": "可连接",
+      "notReachable": "无法连接",
+      "useForCleanup": "用于清理",
+      "cleanupSelected": "已选用于清理",
+      "cleanupDisabledReason": "思考模式保持开启 — 仅限笔记。",
       "useForNotes": "用于会议笔记",
-      "inUseForNotes": "会议笔记使用中",
+      "notesSelected": "已选用于笔记",
       "clearNotesModel": "重置笔记模型",
-      "notesFallbackNotice": "本地服务器未运行 — 已改用应用内模型生成笔记。"
+      "notesFallbackNotice": "这条笔记改用本机内置模型"
     }
   },
   "app": {

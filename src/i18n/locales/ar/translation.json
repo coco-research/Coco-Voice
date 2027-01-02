@@ -1587,10 +1587,16 @@
       "noneFound": "لم يُعثر على خادم محلي على هذا الماك.",
       "cleanupAndNotes": "التنقيح والملاحظات",
       "notesOnly": "الملاحظات فقط",
+      "sizeUnknown": "الحجم غير متوفر",
+      "reachable": "متصل",
+      "notReachable": "غير قابل للوصول",
+      "useForCleanup": "استخدام للتنقيح",
+      "cleanupSelected": "محدد للتنقيح",
+      "cleanupDisabledReason": "التفكير يبقى قيد التشغيل — للملاحظات فقط.",
       "useForNotes": "استخدام للملاحظات",
-      "inUseForNotes": "قيد الاستخدام للملاحظات",
+      "notesSelected": "محدد للملاحظات",
       "clearNotesModel": "إعادة ضبط الملاحظات",
-      "notesFallbackNotice": "الخادم المحلي لا يعمل — تم استخدام النموذج داخل التطبيق للملاحظات."
+      "notesFallbackNotice": "يتم استخدام النموذج الموجود على الجهاز لهذه الملاحظة"
     }
   },
   "app": {

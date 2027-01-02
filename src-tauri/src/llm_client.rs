@@ -456,6 +456,28 @@ pub async fn probe_loopback_models_at(
                         crate::local_server::parse_models_response(&parsed),
                     );
                     reachable = true;
+                    if server_id == crate::local_server::OLLAMA_SERVER_ID
+                        && models.iter().any(|m| m.size_bytes.is_none())
+                    {
+                        if let Some(root) = u.strip_suffix("/v1") {
+                            if let Ok(tags_resp) =
+                                client.get(format!("{root}/api/tags")).send().await
+                            {
+                                if tags_resp.status().is_success() {
+                                    if let Ok(tags_json) = tags_resp.json::<Value>().await {
+                                        let sizes = crate::local_server::parse_ollama_tags_sizes(
+                                            &tags_json,
+                                        );
+                                        for m in &mut models {
+                                            if m.size_bytes.is_none() {
+                                                m.size_bytes = sizes.get(&m.id).copied();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -637,7 +659,7 @@ impl crate::meeting_notes_runner::NotesGenerator for LocalServerNotes {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use tokio::net::TcpListener;
 
@@ -746,7 +768,15 @@ mod tests {
         });
     }
 
-    fn serve_one(listener: &std::net::TcpListener, reply: &str) -> Value {
+    pub(crate) fn serve_one(listener: &std::net::TcpListener, reply: &str) -> Value {
+        serve_one_status(listener, 200, reply)
+    }
+
+    pub(crate) fn serve_one_status(
+        listener: &std::net::TcpListener,
+        status: u16,
+        reply: &str,
+    ) -> Value {
         use std::io::{Read, Write};
         let dl = std::time::Instant::now() + Duration::from_secs(3);
         listener.set_nonblocking(true).unwrap();
@@ -784,12 +814,13 @@ mod tests {
                 }
             }
         }
-        let body = if buf.starts_with(b"GET ") {
+        let body = if buf.starts_with(b"GET ") || status != 200 {
             reply.to_string()
         } else {
             serde_json::json!({"choices":[{"message":{"content":reply}}]}).to_string()
         };
-        let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        let reason = if status == 200 { "OK" } else { "Error" };
+        let resp = format!("HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         s.write_all(resp.as_bytes()).unwrap();
         if buf.starts_with(b"GET ") {
             serde_json::json!({"req": String::from_utf8_lossy(&buf[..end])})
@@ -803,7 +834,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = crate::local_server::loopback_v1_base_url(listener.local_addr().unwrap().port());
         let remote = format!("{}://example.invalid/v1", "https");
-        let list = r#"{"data":[{"id":"qwen/qwen4-35b-a3b"},{"id":"muse-glimmer-1.5-30b-assistant"},{"id":"text-embedding-nomic-embed-text-v1.5"}]}"#;
+        let list = r#"{"data":[{"id":"qwen/qwen4-35b-a3b","size_bytes":21474836480},{"id":"muse-glimmer-1.5-30b-assistant"},{"id":"text-embedding-nomic-embed-text-v1.5"}]}"#;
         listener.set_nonblocking(true).unwrap();
         tauri::async_runtime::block_on(async {
             assert!(send_local_chat_completion(
@@ -887,8 +918,10 @@ mod tests {
             st.reachable
                 && st.models.len() == 2
                 && st.models[0].cleanup_eligible
+                && st.models[0].size_bytes == Some(21_474_836_480)
                 && !st.models[1].cleanup_eligible
                 && st.models[1].notes_eligible
+                && st.models[1].size_bytes.is_none()
         );
         assert!(seen[0]["req"]
             .as_str()

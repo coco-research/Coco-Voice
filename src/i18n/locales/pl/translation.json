@@ -1587,10 +1587,16 @@
       "noneFound": "Nie znaleziono lokalnego serwera na tym Macu.",
       "cleanupAndNotes": "Czyszczenie i notatki",
       "notesOnly": "Tylko notatki",
+      "sizeUnknown": "Rozmiar niepodany",
+      "reachable": "Dostępny",
+      "notReachable": "Niedostępny",
+      "useForCleanup": "Użyj do czyszczenia",
+      "cleanupSelected": "Wybrano do czyszczenia",
+      "cleanupDisabledReason": "Myślenie pozostaje włączone — tylko do notatek.",
       "useForNotes": "Użyj do notatek",
-      "inUseForNotes": "Używany do notatek",
+      "notesSelected": "Wybrano do notatek",
       "clearNotesModel": "Resetuj notatki",
-      "notesFallbackNotice": "Lokalny serwer nie działał — do notatek użyto modelu w aplikacji."
+      "notesFallbackNotice": "Dla tej notatki używany jest model na urządzeniu"
     }
   },
   "app": {

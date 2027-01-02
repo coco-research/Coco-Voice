@@ -1587,10 +1587,16 @@
       "noneFound": "Na tomto Macu nebyl nalezen žádný lokální server.",
       "cleanupAndNotes": "Úpravy a poznámky",
       "notesOnly": "Jen poznámky",
+      "sizeUnknown": "Velikost neuvedena",
+      "reachable": "Dostupný",
+      "notReachable": "Nedostupný",
+      "useForCleanup": "Použít pro úpravy",
+      "cleanupSelected": "Vybráno pro úpravy",
+      "cleanupDisabledReason": "Přemýšlení zůstává zapnuté — jen pro poznámky.",
       "useForNotes": "Použít pro poznámky",
-      "inUseForNotes": "Používá se pro poznámky",
+      "notesSelected": "Vybráno pro poznámky",
       "clearNotesModel": "Obnovit poznámky",
-      "notesFallbackNotice": "Místní server neběžel — pro poznámky byl použit model v aplikaci."
+      "notesFallbackNotice": "Pro tuto poznámku se používá model v zařízení"
     }
   },
   "app": {

@@ -1934,8 +1934,8 @@ fn resolve_on_device_notes_generator(
 }
 
 /// Resolve the local notes generator on macOS: prefers a user-selected loopback
-/// server (dedicated notes model or active `custom` loopback provider), with
-/// automatic fallback to the in-app on-device GGUF when the server is off.
+/// server chosen for meeting notes, with automatic fallback to the in-app
+/// on-device GGUF whenever the server is unavailable or returns an error.
 #[cfg(target_os = "macos")]
 fn resolve_local_notes_generator(
     app: &AppHandle,
@@ -1951,7 +1951,8 @@ fn resolve_local_notes_generator(
                     server,
                     on_device,
                     Some(Box::new(move || {
-                        let _ = emit_app.emit(MEETING_NOTES_FALLBACK_EVENT, "local_server_offline");
+                        let _ =
+                            emit_app.emit(MEETING_NOTES_FALLBACK_EVENT, "local_server_unavailable");
                     })),
                 ),
             ));
@@ -3944,5 +3945,31 @@ mod tests {
         let reply = gen.generate("next").unwrap();
         assert!(reply.contains("in-app fallback"));
         assert_eq!(fallback_notices.load(Ordering::SeqCst), 1);
+
+        // Also falls back cleanly when the local server IS running but returns HTTP 500.
+        let err_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let err_url =
+            crate::local_server::loopback_v1_base_url(err_listener.local_addr().unwrap().port());
+        let srv = std::thread::spawn(move || {
+            crate::llm_client::tests::serve_one_status(&err_listener, 500, "model failed")
+        });
+        let err_server = crate::llm_client::LocalServerNotes::new(
+            err_url,
+            "muse-glimmer-1.5-30b-assistant".into(),
+        )
+        .unwrap();
+        let err_notices = Arc::new(AtomicUsize::new(0));
+        let err_counter = Arc::clone(&err_notices);
+        let mut err_gen = FallbackNotesGenerator::new(
+            err_server,
+            Some(FakeInApp { calls: 0 }),
+            Some(Box::new(move || {
+                err_counter.fetch_add(1, Ordering::SeqCst);
+            })),
+        );
+        let err_reply = err_gen.generate("next").unwrap();
+        let _ = srv.join().unwrap();
+        assert!(err_reply.contains("in-app fallback"));
+        assert_eq!(err_notices.load(Ordering::SeqCst), 1);
     }
 }
