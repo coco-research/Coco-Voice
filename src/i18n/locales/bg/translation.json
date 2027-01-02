@@ -1587,10 +1587,16 @@
       "noneFound": "Не е намерен локален сървър на този Mac.",
       "cleanupAndNotes": "Почистване и бележки",
       "notesOnly": "Само бележки",
+      "sizeUnknown": "Размерът не е посочен",
+      "reachable": "Достъпен",
+      "notReachable": "Недостъпен",
+      "useForCleanup": "Използвай за почистване",
+      "cleanupSelected": "Избран за почистване",
+      "cleanupDisabledReason": "Мисленето остава включено — само за бележки.",
       "useForNotes": "Използвай за бележки",
-      "inUseForNotes": "Използва се за бележки",
+      "notesSelected": "Избран за бележки",
       "clearNotesModel": "Нулирай бележките",
-      "notesFallbackNotice": "Локалният сървър не работеше — за бележките беше използван моделът в приложението."
+      "notesFallbackNotice": "Използва се моделът на устройството за тази бележка"
     }
   },
   "app": {

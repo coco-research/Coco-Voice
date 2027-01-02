@@ -1587,10 +1587,16 @@
       "noneFound": "Không tìm thấy máy chủ cục bộ trên máy Mac này.",
       "cleanupAndNotes": "Dọn dẹp & ghi chú",
       "notesOnly": "Chỉ ghi chú",
+      "sizeUnknown": "Không rõ dung lượng",
+      "reachable": "Có thể kết nối",
+      "notReachable": "Không thể kết nối",
+      "useForCleanup": "Dùng để dọn dẹp",
+      "cleanupSelected": "Đã chọn cho dọn dẹp",
+      "cleanupDisabledReason": "Chế độ suy luận luôn bật — chỉ dành cho ghi chú.",
       "useForNotes": "Dùng cho ghi chú",
-      "inUseForNotes": "Đang dùng cho ghi chú",
+      "notesSelected": "Đã chọn cho ghi chú",
       "clearNotesModel": "Đặt lại ghi chú",
-      "notesFallbackNotice": "Máy chủ cục bộ không chạy — đã dùng mô hình trong ứng dụng cho ghi chú."
+      "notesFallbackNotice": "Đang dùng mô hình trên thiết bị cho ghi chú này"
     }
   },
   "app": {

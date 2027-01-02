@@ -1587,10 +1587,16 @@
       "noneFound": "이 Mac에서 로컬 서버를 찾지 못했습니다.",
       "cleanupAndNotes": "다듬기 및 메모",
       "notesOnly": "메모 전용",
+      "sizeUnknown": "크기 정보 없음",
+      "reachable": "연결 가능",
+      "notReachable": "연결 불가",
+      "useForCleanup": "다듬기에 사용",
+      "cleanupSelected": "다듬기 선택됨",
+      "cleanupDisabledReason": "사고 모드가 항상 켜져 있어 메모 전용입니다.",
       "useForNotes": "노트에 사용",
-      "inUseForNotes": "노트에 사용 중",
+      "notesSelected": "노트 선택됨",
       "clearNotesModel": "노트 초기화",
-      "notesFallbackNotice": "로컬 서버가 실행 중이 아니어서 앱 내 모델로 노트를 작성했습니다."
+      "notesFallbackNotice": "이 노트에는 온디바이스 모델을 사용합니다"
     }
   },
   "app": {

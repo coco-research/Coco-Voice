@@ -1587,10 +1587,16 @@
       "noneFound": "Локальный сервер на этом Mac не найден.",
       "cleanupAndNotes": "Очистка и заметки",
       "notesOnly": "Только заметки",
+      "sizeUnknown": "Размер не указан",
+      "reachable": "Доступен",
+      "notReachable": "Недоступен",
+      "useForCleanup": "Использовать для очистки",
+      "cleanupSelected": "Выбрано для очистки",
+      "cleanupDisabledReason": "Режим размышлений всегда включён — только заметки.",
       "useForNotes": "Использовать для заметок",
-      "inUseForNotes": "Используется для заметок",
+      "notesSelected": "Выбрано для заметок",
       "clearNotesModel": "Сбросить заметки",
-      "notesFallbackNotice": "Локальный сервер не запущен — для заметок использована встроенная модель."
+      "notesFallbackNotice": "Для этой заметки используется встроенная модель"
     }
   },
   "app": {

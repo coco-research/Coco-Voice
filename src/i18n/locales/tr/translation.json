@@ -1587,10 +1587,16 @@
       "noneFound": "Bu Mac'te yerel sunucu bulunamadı.",
       "cleanupAndNotes": "Düzenleme ve notlar",
       "notesOnly": "Yalnızca notlar",
+      "sizeUnknown": "Boyut bildirilmedi",
+      "reachable": "Erişilebilir",
+      "notReachable": "Erişilemez",
+      "useForCleanup": "Düzenleme için kullan",
+      "cleanupSelected": "Düzenleme için seçildi",
+      "cleanupDisabledReason": "Düşünme açık kalır — yalnızca notlar.",
       "useForNotes": "Notlar için kullan",
-      "inUseForNotes": "Notlar için kullanımda",
+      "notesSelected": "Notlar için seçildi",
       "clearNotesModel": "Notları sıfırla",
-      "notesFallbackNotice": "Yerel sunucu çalışmıyordu — notlar için uygulamadaki model kullanıldı."
+      "notesFallbackNotice": "Bu not için cihazdaki model kullanılıyor"
     }
   },
   "app": {

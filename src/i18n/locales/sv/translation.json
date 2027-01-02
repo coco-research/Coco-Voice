@@ -1587,10 +1587,16 @@
       "noneFound": "Ingen lokal server hittades på denna Mac.",
       "cleanupAndNotes": "Rensning och anteckningar",
       "notesOnly": "Endast anteckningar",
+      "sizeUnknown": "Storlek anges ej",
+      "reachable": "Nåbar",
+      "notReachable": "Inte nåbar",
+      "useForCleanup": "Använd för rensning",
+      "cleanupSelected": "Vald för rensning",
+      "cleanupDisabledReason": "Tänkande förblir på — endast anteckningar.",
       "useForNotes": "Använd för anteckningar",
-      "inUseForNotes": "Används för anteckningar",
+      "notesSelected": "Vald för anteckningar",
       "clearNotesModel": "Återställ anteckningar",
-      "notesFallbackNotice": "Lokal server kördes inte — använde modellen i appen för anteckningar."
+      "notesFallbackNotice": "Använder modellen på enheten för denna anteckning"
     }
   },
   "app": {

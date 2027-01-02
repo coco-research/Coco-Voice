@@ -1587,10 +1587,16 @@
       "noneFound": "Geen lokale server gevonden op deze Mac.",
       "cleanupAndNotes": "Opschonen en notities",
       "notesOnly": "Alleen notities",
+      "sizeUnknown": "Grootte niet gemeld",
+      "reachable": "Bereikbaar",
+      "notReachable": "Niet bereikbaar",
+      "useForCleanup": "Gebruiken voor opschonen",
+      "cleanupSelected": "Geselecteerd voor opschonen",
+      "cleanupDisabledReason": "Denken blijft aan — alleen voor notities.",
       "useForNotes": "Gebruiken voor notities",
-      "inUseForNotes": "In gebruik voor notities",
+      "notesSelected": "Geselecteerd voor notities",
       "clearNotesModel": "Notities resetten",
-      "notesFallbackNotice": "Lokale server reageerde niet — het model in de app is gebruikt voor notities."
+      "notesFallbackNotice": "Model op het apparaat wordt gebruikt voor deze notitie"
     }
   },
   "app": {

@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { RefreshCcw } from "lucide-react";
 import {
   commands,
+  type LocalServerModel,
   type LocalServerStatus,
   type ModelInfo,
   type SavedBlock,
@@ -17,6 +18,7 @@ import {
   type CleanupStrings,
 } from "@/lib/utils/cleanupStatus";
 import { formatDownloadFailure } from "@/lib/utils/downloadFailure";
+import { formatModelSize } from "@/lib/utils/format";
 import { useModelStore } from "@/stores/modelStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 
@@ -809,16 +811,48 @@ const CleanupBanner: React.FC = () => {
   );
 };
 
-export const LocalServersSection: React.FC<{
-  serversOverride?: LocalServerStatus[];
-}> = ({ serversOverride }) => {
+type LocalServerDisplayRow = LocalServerModel & { reachable: boolean };
+
+/** Mirrors notes-only classification in `src-tauri/src/local_server.rs` for offline saved rows. */
+const NOTES_ONLY_MODEL_PATTERNS = ["muse-glimmer"] as const;
+
+function isLoopbackUrl(raw: string | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    return (
+      u.protocol === "http:" &&
+      (u.hostname === "127.0.0.1" ||
+        u.hostname === "localhost" ||
+        u.hostname === "[::1]")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isNotesOnlyModelId(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  return NOTES_ONLY_MODEL_PATTERNS.some((pattern) => lower.includes(pattern));
+}
+
+function formatLocalServerModelSize(
+  sizeBytes: number | null,
+  t: TFunction,
+): string {
+  if (sizeBytes === null || !Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+    return t("v022.localServers.sizeUnknown");
+  }
+  return formatModelSize(sizeBytes / (1024 * 1024));
+}
+
+export const LocalServersSection: React.FC = () => {
   const { t } = useTranslation();
   const { settings, refreshSettings } = useSettings();
   const [servers, setServers] = useState<LocalServerStatus[]>([]);
   const [checking, setChecking] = useState(false);
   const [selectError, setSelectError] = useState<string | null>(null);
   const probe = useCallback(async () => {
-    if (serversOverride !== undefined) return;
     if (typeof commands.discoverLocalServers !== "function") return;
     setChecking(true);
     setSelectError(null);
@@ -830,12 +864,11 @@ export const LocalServersSection: React.FC<{
     } finally {
       setChecking(false);
     }
-  }, [serversOverride]);
+  }, []);
   useEffect(() => {
     void probe();
   }, [probe]);
-  const effectiveServers = serversOverride ?? servers;
-  const models = effectiveServers.flatMap((s) => (s.reachable ? s.models : []));
+
   const customUrl = settings?.post_process_providers
     ?.find((p) => p.id === "custom")
     ?.base_url?.replace(/\/+$/, "");
@@ -846,39 +879,170 @@ export const LocalServersSection: React.FC<{
     "",
   );
   const notesServerModel = settings?.meeting_notes_local_server_model ?? "";
-  const handleUseCleanup = async (baseUrl: string, modelId: string) => {
+
+  const displayRows: LocalServerDisplayRow[] = [];
+  const seen = new Set<string>();
+  const labelByUrl = new Map<string, string>();
+  const rowKey = (baseUrl: string, modelId: string) =>
+    `${baseUrl.replace(/\/+$/, "")}::${modelId}`;
+  for (const s of servers) {
+    labelByUrl.set(s.base_url.replace(/\/+$/, ""), s.label);
+    for (const m of s.models) {
+      const k = rowKey(m.base_url, m.id);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      displayRows.push({ ...m, reachable: s.reachable });
+    }
+  }
+  const addSavedOffline = (
+    baseUrl: string | undefined,
+    modelId: string | undefined,
+  ) => {
+    const url = baseUrl?.replace(/\/+$/, "");
+    const id = modelId?.trim();
+    if (!url || !id || !isLoopbackUrl(url)) return;
+    const k = rowKey(url, id);
+    if (seen.has(k)) return;
+    seen.add(k);
+    const notesOnly = isNotesOnlyModelId(id);
+    displayRows.push({
+      server_id: "saved",
+      server_label: labelByUrl.get(url) ?? url,
+      base_url: url,
+      id,
+      size_bytes: null,
+      cleanup_eligible: !notesOnly,
+      notes_eligible: true,
+      supports_thinking_off: !notesOnly,
+      reachable: false,
+    });
+  };
+  if (isCustomActive) addSavedOffline(customUrl, activeModel);
+  addSavedOffline(notesServerUrl, notesServerModel);
+
+  const runModelAction = async (
+    action: () => Promise<{ status: "ok" } | { status: "error" }>,
+  ) => {
     setSelectError(null);
     const errText = t("v022.words.saveFailed");
     try {
-      const r = await commands.selectLocalServerModel(baseUrl, modelId);
+      const r = await action();
       if (r.status === "ok") await refreshSettings();
       else setSelectError(errText);
     } catch {
       setSelectError(errText);
     }
   };
-  const handleUseNotes = async (baseUrl: string, modelId: string) => {
-    setSelectError(null);
-    const errText = t("v022.words.saveFailed");
-    try {
-      const r = await commands.selectLocalNotesServerModel(baseUrl, modelId);
-      if (r.status === "ok") await refreshSettings();
-      else setSelectError(errText);
-    } catch {
-      setSelectError(errText);
+
+  const renderCleanupAction = (
+    row: LocalServerDisplayRow,
+    inUseCleanup: boolean,
+  ) => {
+    if (inUseCleanup) {
+      return (
+        <span
+          data-testid={`cleanup-selected-${row.id}`}
+          className="font-semibold text-logo-primary"
+        >
+          {t("v022.localServers.cleanupSelected")}
+        </span>
+      );
     }
-  };
-  const handleClearNotes = async () => {
-    setSelectError(null);
-    const errText = t("v022.words.saveFailed");
-    try {
-      const r = await commands.clearLocalNotesServerModel();
-      if (r.status === "ok") await refreshSettings();
-      else setSelectError(errText);
-    } catch {
-      setSelectError(errText);
+    if (!row.cleanup_eligible) {
+      const reasonId = `cleanup-disabled-reason-${row.server_id}-${row.id}`;
+      return (
+        <div className="flex flex-col items-end gap-0.5">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled
+            data-testid={`use-for-cleanup-${row.id}`}
+            aria-describedby={reasonId}
+          >
+            {t("v022.localServers.useForCleanup")}
+          </Button>
+          <span
+            id={reasonId}
+            data-testid={`cleanup-disabled-reason-${row.id}`}
+            className="text-[11px] text-mid-gray"
+          >
+            {t("v022.localServers.cleanupDisabledReason")}
+          </span>
+        </div>
+      );
     }
+    return (
+      <Button
+        type="button"
+        variant="primary"
+        size="sm"
+        disabled={!row.reachable}
+        data-testid={`use-for-cleanup-${row.id}`}
+        onClick={() =>
+          void runModelAction(() =>
+            commands.selectLocalServerModel(row.base_url, row.id),
+          )
+        }
+      >
+        {t("v022.localServers.useForCleanup")}
+      </Button>
+    );
   };
+
+  const renderNotesAction = (
+    row: LocalServerDisplayRow,
+    inUseNotes: boolean,
+  ) => {
+    if (inUseNotes) {
+      return (
+        <div className="flex items-center gap-2">
+          <span
+            data-testid={`notes-selected-${row.id}`}
+            className="font-semibold text-logo-primary"
+          >
+            {t("v022.localServers.notesSelected")}
+          </span>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid={`clear-notes-${row.id}`}
+            onClick={() =>
+              void runModelAction(() => commands.clearLocalNotesServerModel())
+            }
+          >
+            {t("v022.localServers.clearNotesModel")}
+          </Button>
+        </div>
+      );
+    }
+    if (!row.notes_eligible) return null;
+    return (
+      <Button
+        type="button"
+        variant={row.cleanup_eligible ? "secondary" : "primary"}
+        size="sm"
+        disabled={!row.reachable}
+        data-testid={`use-for-notes-${row.id}`}
+        onClick={() =>
+          void runModelAction(() =>
+            commands.selectLocalNotesServerModel(row.base_url, row.id),
+          )
+        }
+      >
+        {t("v022.localServers.useForNotes")}
+      </Button>
+    );
+  };
+
+  let statusText: string | null = null;
+  if (checking) {
+    statusText = t("common.loading");
+  } else if (displayRows.length === 0) {
+    statusText = t("v022.localServers.noneFound");
+  }
+
   return (
     <SettingContainer
       title={t("v022.localServers.title")}
@@ -889,13 +1053,7 @@ export const LocalServersSection: React.FC<{
     >
       <div data-testid="local-servers-section" className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-mid-gray">
-            {checking
-              ? t("common.loading")
-              : models.length === 0
-                ? t("v022.localServers.noneFound")
-                : null}
-          </span>
+          <span className="text-xs text-mid-gray">{statusText}</span>
           <Button
             type="button"
             variant="secondary"
@@ -911,72 +1069,42 @@ export const LocalServersSection: React.FC<{
             {selectError}
           </p>
         ) : null}
-        {models.map((m) => {
-          const normUrl = m.base_url.replace(/\/+$/, "");
+        {displayRows.map((row) => {
+          const normUrl = row.base_url.replace(/\/+$/, "");
           const inUseCleanup =
-            isCustomActive && customUrl === normUrl && activeModel === m.id;
+            isCustomActive && customUrl === normUrl && activeModel === row.id;
           const inUseNotes =
-            notesServerUrl === normUrl && notesServerModel === m.id;
+            notesServerUrl === normUrl && notesServerModel === row.id;
+          const capabilityLabel = t(
+            row.cleanup_eligible
+              ? "v022.localServers.cleanupAndNotes"
+              : "v022.localServers.notesOnly",
+          );
+          const sizeLabel = formatLocalServerModelSize(row.size_bytes, t);
+          const reachabilityLabel = t(
+            row.reachable
+              ? "v022.localServers.reachable"
+              : "v022.localServers.notReachable",
+          );
+          const metaLine = [
+            row.server_label,
+            capabilityLabel,
+            sizeLabel,
+            reachabilityLabel,
+          ].join(" · ");
           return (
             <div
-              key={`${m.server_id}:${m.id}`}
+              key={`${row.server_id}:${normUrl}:${row.id}`}
+              data-testid={`local-server-row-${row.id}`}
               className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-mid-gray/25 bg-background px-3 py-2 text-xs"
             >
               <div className="min-w-0">
-                <div className="truncate font-semibold text-text">{m.id}</div>
-                <div className="text-mid-gray">
-                  {m.server_label} ·{" "}
-                  {t(
-                    m.cleanup_eligible
-                      ? "v022.localServers.cleanupAndNotes"
-                      : "v022.localServers.notesOnly",
-                  )}
-                </div>
+                <div className="truncate font-semibold text-text">{row.id}</div>
+                <div className="text-mid-gray">{metaLine}</div>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {m.cleanup_eligible ? (
-                  inUseCleanup ? (
-                    <span className="font-semibold text-logo-primary">
-                      {t("v022.models.inUse")}
-                    </span>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      onClick={() => void handleUseCleanup(m.base_url, m.id)}
-                    >
-                      {t("v022.models.useButton")}
-                    </Button>
-                  )
-                ) : null}
-                {m.notes_eligible ? (
-                  inUseNotes ? (
-                    <>
-                      <span className="font-semibold text-logo-primary">
-                        {t("v022.localServers.inUseForNotes")}
-                      </span>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => void handleClearNotes()}
-                      >
-                        {t("v022.localServers.clearNotesModel")}
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant={m.cleanup_eligible ? "secondary" : "primary"}
-                      size="sm"
-                      data-testid={`use-for-notes-${m.id}`}
-                      onClick={() => void handleUseNotes(m.base_url, m.id)}
-                    >
-                      {t("v022.localServers.useForNotes")}
-                    </Button>
-                  )
-                ) : null}
+              <div className="flex shrink-0 flex-wrap items-start gap-2">
+                {renderCleanupAction(row, inUseCleanup)}
+                {renderNotesAction(row, inUseNotes)}
               </div>
             </div>
           );

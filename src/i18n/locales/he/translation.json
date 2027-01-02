@@ -1587,10 +1587,16 @@
       "noneFound": "לא נמצא שרת מקומי ב-Mac זה.",
       "cleanupAndNotes": "ניקוי והערות",
       "notesOnly": "הערות בלבד",
+      "sizeUnknown": "גודל לא דווח",
+      "reachable": "זמין",
+      "notReachable": "לא זמין",
+      "useForCleanup": "השתמש לניקוי",
+      "cleanupSelected": "נבחר לניקוי",
+      "cleanupDisabledReason": "מצב חשיבה נשאר פעיל — להערות בלבד.",
       "useForNotes": "השתמש להערות",
-      "inUseForNotes": "בשימוש להערות",
+      "notesSelected": "נבחר להערות",
       "clearNotesModel": "אפס הערות",
-      "notesFallbackNotice": "השרת המקומי לא פעל — נעשה שימוש במודל שבאפליקציה עבור ההערות."
+      "notesFallbackNotice": "נעשה שימוש במודל המקומי שבמכשיר עבור הערה זו"
     }
   },
   "app": {
