@@ -58,11 +58,11 @@ pub struct NotesCall {
 }
 
 impl NotesCall {
-    fn remaining(&self) -> Duration {
+    pub(crate) fn remaining(&self) -> Duration {
         self.limit.saturating_sub(self.started.elapsed())
     }
 
-    fn run<T>(limit: Duration, work: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+    pub(crate) fn run<T>(limit: Duration, work: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
         if limit.is_zero() {
             return Err(NotesTimedOut.into());
         }

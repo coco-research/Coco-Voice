@@ -1580,6 +1580,24 @@
       "removeBlockButton": "Ta bort block",
       "removeWordAria": "Ta bort {{word}}",
       "saveFailed": "Kunde inte spara. Försök igen."
+    },
+    "localServers": {
+      "title": "Lokala servrar på den här datorn",
+      "description": "Använd en modell som redan körs i LM Studio, Bionic eller Ollama utan att hämta en till kopia.",
+      "noneFound": "Ingen lokal server hittades på den här datorn.",
+      "cleanupAndNotes": "Rensning och anteckningar",
+      "cleanupOnly": "Endast rensning",
+      "notesOnly": "Endast anteckningar",
+      "sizeUnknown": "Storlek anges ej",
+      "reachable": "Nåbar",
+      "notReachable": "Inte nåbar",
+      "useForCleanup": "Använd för rensning",
+      "cleanupSelected": "Vald för rensning",
+      "cleanupDisabledReason": "Tänkande förblir på. Endast anteckningar.",
+      "useForNotes": "Använd för anteckningar",
+      "notesSelected": "Vald för anteckningar",
+      "clearNotesModel": "Använd modellen i appen",
+      "notesFallbackNotice": "Använder modellen på enheten för denna anteckning"
     }
   },
   "app": {

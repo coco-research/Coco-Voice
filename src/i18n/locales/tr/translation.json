@@ -1580,6 +1580,24 @@
       "removeBlockButton": "Bloğu kaldır",
       "removeWordAria": "{{word}} sözcüğünü kaldır",
       "saveFailed": "Kaydedilemedi. Tekrar deneyin."
+    },
+    "localServers": {
+      "title": "Bu bilgisayardaki yerel sunucular",
+      "description": "Ekstra kopya indirmeden LM Studio, Bionic veya Ollama'da çalışan bir modeli kullanın.",
+      "noneFound": "Bu bilgisayarda yerel sunucu bulunamadı.",
+      "cleanupAndNotes": "Düzenleme ve notlar",
+      "cleanupOnly": "Yalnızca düzenleme",
+      "notesOnly": "Yalnızca notlar",
+      "sizeUnknown": "Boyut bildirilmedi",
+      "reachable": "Erişilebilir",
+      "notReachable": "Erişilemez",
+      "useForCleanup": "Düzenleme için kullan",
+      "cleanupSelected": "Düzenleme için seçildi",
+      "cleanupDisabledReason": "Düşünme açık kalır. Yalnızca notlar.",
+      "useForNotes": "Notlar için kullan",
+      "notesSelected": "Notlar için seçildi",
+      "clearNotesModel": "Uygulamadaki modeli kullan",
+      "notesFallbackNotice": "Bu not için cihazdaki model kullanılıyor"
     }
   },
   "app": {

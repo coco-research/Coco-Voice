@@ -1580,6 +1580,24 @@
       "removeBlockButton": "Премахване на блок",
       "removeWordAria": "Премахване на {{word}}",
       "saveFailed": "Неуспешно запазване. Опитайте отново."
+    },
+    "localServers": {
+      "title": "Локални сървъри на този компютър",
+      "description": "Използвайте модел, който вече работи в LM Studio, Bionic или Ollama, без да изтегляте второ копие.",
+      "noneFound": "Не е намерен локален сървър на този компютър.",
+      "cleanupAndNotes": "Почистване и бележки",
+      "cleanupOnly": "Само почистване",
+      "notesOnly": "Само бележки",
+      "sizeUnknown": "Размерът не е посочен",
+      "reachable": "Достъпен",
+      "notReachable": "Недостъпен",
+      "useForCleanup": "Използвай за почистване",
+      "cleanupSelected": "Избран за почистване",
+      "cleanupDisabledReason": "Мисленето остава включено. Само за бележки.",
+      "useForNotes": "Използвай за бележки",
+      "notesSelected": "Избран за бележки",
+      "clearNotesModel": "Използвай модела в приложението",
+      "notesFallbackNotice": "Използва се моделът на устройството за тази бележка"
     }
   },
   "app": {

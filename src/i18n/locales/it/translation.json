@@ -1580,6 +1580,24 @@
       "removeBlockButton": "Rimuovi blocco",
       "removeWordAria": "Rimuovi {{word}}",
       "saveFailed": "Impossibile salvare. Riprova."
+    },
+    "localServers": {
+      "title": "Server locali su questo computer",
+      "description": "Usa un modello già in esecuzione in LM Studio, Bionic o Ollama senza scaricare un'altra copia.",
+      "noneFound": "Nessun server locale trovato su questo computer.",
+      "cleanupAndNotes": "Pulizia e note",
+      "cleanupOnly": "Solo pulizia",
+      "notesOnly": "Solo note",
+      "sizeUnknown": "Dimensione non indicata",
+      "reachable": "Raggiungibile",
+      "notReachable": "Non raggiungibile",
+      "useForCleanup": "Usa per la pulizia",
+      "cleanupSelected": "Selezionato per la pulizia",
+      "cleanupDisabledReason": "Ragionamento sempre attivo. Solo note.",
+      "useForNotes": "Usa per le note",
+      "notesSelected": "Selezionato per le note",
+      "clearNotesModel": "Usa il modello nell'app",
+      "notesFallbackNotice": "Uso del modello sul dispositivo per questa nota"
     }
   },
   "app": {

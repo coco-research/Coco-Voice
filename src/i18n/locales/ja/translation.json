@@ -1580,6 +1580,24 @@
       "removeBlockButton": "ブロックを削除",
       "removeWordAria": "{{word}} を削除",
       "saveFailed": "保存できませんでした。もう一度お試しください。"
+    },
+    "localServers": {
+      "title": "このコンピューターのローカルサーバー",
+      "description": "LM Studio、Bionic、Ollama で動作中のモデルを、追加ダウンロードなしで使います。",
+      "noneFound": "このコンピューターでローカルサーバーが見つかりません。",
+      "cleanupAndNotes": "整形とメモ",
+      "cleanupOnly": "整形のみ",
+      "notesOnly": "メモのみ",
+      "sizeUnknown": "サイズ不明",
+      "reachable": "接続可能",
+      "notReachable": "接続不可",
+      "useForCleanup": "整形に使用",
+      "cleanupSelected": "整形に選択中",
+      "cleanupDisabledReason": "思考モードが常時オンのため、ノート専用です。",
+      "useForNotes": "ノートに使用",
+      "notesSelected": "ノートに選択中",
+      "clearNotesModel": "アプリ内モデルを使用",
+      "notesFallbackNotice": "このノートにはオンデバイスモデルを使用します"
     }
   },
   "app": {

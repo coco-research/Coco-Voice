@@ -25,9 +25,10 @@ pub mod focused_text;
 mod helpers;
 mod input;
 pub mod last_take;
-mod llm_client;
+pub mod llm_client;
 #[cfg(target_os = "macos")]
 mod local_llm;
+pub mod local_server;
 mod managers;
 pub mod mcp;
 pub mod mcp_store;
@@ -1345,6 +1346,10 @@ fn build_specta_builder() -> Builder<tauri::Wry> {
             commands::models::get_transcription_model_status,
             commands::models::is_model_loading,
             commands::models::rescan_local_models,
+            commands::post_process::discover_local_servers,
+            commands::post_process::select_local_server_model,
+            commands::post_process::select_local_notes_server_model,
+            commands::post_process::clear_local_notes_server_model,
             commands::audio::update_microphone_mode,
             commands::audio::get_microphone_mode,
             commands::audio::get_windows_microphone_permission_status,

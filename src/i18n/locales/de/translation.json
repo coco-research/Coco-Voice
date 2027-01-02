@@ -1580,6 +1580,24 @@
       "removeBlockButton": "Baustein entfernen",
       "removeWordAria": "{{word}} entfernen",
       "saveFailed": "Speichern fehlgeschlagen. Erneut versuchen."
+    },
+    "localServers": {
+      "title": "Lokale Server auf diesem Computer",
+      "description": "Nutze ein Modell, das bereits in LM Studio, Bionic oder Ollama läuft, ohne eine zweite Kopie herunterzuladen.",
+      "noneFound": "Kein lokaler Server auf diesem Computer gefunden.",
+      "cleanupAndNotes": "Bereinigung & Notizen",
+      "cleanupOnly": "Nur Bereinigung",
+      "notesOnly": "Nur Notizen",
+      "sizeUnknown": "Größe nicht gemeldet",
+      "reachable": "Erreichbar",
+      "notReachable": "Nicht erreichbar",
+      "useForCleanup": "Für Bereinigung nutzen",
+      "cleanupSelected": "Für Bereinigung gewählt",
+      "cleanupDisabledReason": "Denken bleibt aktiv. Nur für Notizen.",
+      "useForNotes": "Für Notizen nutzen",
+      "notesSelected": "Für Notizen gewählt",
+      "clearNotesModel": "Modell in der App nutzen",
+      "notesFallbackNotice": "Für diese Notiz wird das Modell auf dem Gerät verwendet"
     }
   },
   "app": {

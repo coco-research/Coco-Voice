@@ -1580,6 +1580,24 @@
       "removeBlockButton": "Blok verwijderen",
       "removeWordAria": "{{word}} verwijderen",
       "saveFailed": "Opslaan mislukt. Probeer het opnieuw."
+    },
+    "localServers": {
+      "title": "Lokale servers op deze computer",
+      "description": "Gebruik een model dat al draait in LM Studio, Bionic of Ollama zonder een tweede kopie te downloaden.",
+      "noneFound": "Geen lokale server gevonden op deze computer.",
+      "cleanupAndNotes": "Opschonen en notities",
+      "cleanupOnly": "Alleen opschonen",
+      "notesOnly": "Alleen notities",
+      "sizeUnknown": "Grootte niet gemeld",
+      "reachable": "Bereikbaar",
+      "notReachable": "Niet bereikbaar",
+      "useForCleanup": "Gebruiken voor opschonen",
+      "cleanupSelected": "Geselecteerd voor opschonen",
+      "cleanupDisabledReason": "Denken blijft aan. Alleen voor notities.",
+      "useForNotes": "Gebruiken voor notities",
+      "notesSelected": "Geselecteerd voor notities",
+      "clearNotesModel": "Model in de app gebruiken",
+      "notesFallbackNotice": "Model op het apparaat wordt gebruikt voor deze notitie"
     }
   },
   "app": {

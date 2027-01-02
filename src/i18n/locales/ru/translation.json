@@ -1580,6 +1580,24 @@
       "removeBlockButton": "Удалить блок",
       "removeWordAria": "Удалить {{word}}",
       "saveFailed": "Не удалось сохранить. Попробуйте ещё раз."
+    },
+    "localServers": {
+      "title": "Локальные серверы на этом компьютере",
+      "description": "Используйте модель, уже запущенную в LM Studio, Bionic или Ollama, без повторной загрузки.",
+      "noneFound": "Локальный сервер на этом компьютере не найден.",
+      "cleanupAndNotes": "Очистка и заметки",
+      "cleanupOnly": "Только очистка",
+      "notesOnly": "Только заметки",
+      "sizeUnknown": "Размер не указан",
+      "reachable": "Доступен",
+      "notReachable": "Недоступен",
+      "useForCleanup": "Использовать для очистки",
+      "cleanupSelected": "Выбрано для очистки",
+      "cleanupDisabledReason": "Режим размышлений всегда включён. Только заметки.",
+      "useForNotes": "Использовать для заметок",
+      "notesSelected": "Выбрано для заметок",
+      "clearNotesModel": "Использовать встроенную модель",
+      "notesFallbackNotice": "Для этой заметки используется встроенная модель"
     }
   },
   "app": {

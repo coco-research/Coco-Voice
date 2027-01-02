@@ -1580,6 +1580,24 @@
       "removeBlockButton": "Odebrat blok",
       "removeWordAria": "Odebrat {{word}}",
       "saveFailed": "Nepodařilo se uložit. Zkuste to znovu."
+    },
+    "localServers": {
+      "title": "Lokální servery na tomto počítači",
+      "description": "Použijte model, který už běží v LM Studio, Bionic nebo Ollama, bez stahování další kopie.",
+      "noneFound": "Na tomto počítači nebyl nalezen žádný lokální server.",
+      "cleanupAndNotes": "Úpravy a poznámky",
+      "cleanupOnly": "Jen úpravy",
+      "notesOnly": "Jen poznámky",
+      "sizeUnknown": "Velikost neuvedena",
+      "reachable": "Dostupný",
+      "notReachable": "Nedostupný",
+      "useForCleanup": "Použít pro úpravy",
+      "cleanupSelected": "Vybráno pro úpravy",
+      "cleanupDisabledReason": "Přemýšlení zůstává zapnuté. Jen pro poznámky.",
+      "useForNotes": "Použít pro poznámky",
+      "notesSelected": "Vybráno pro poznámky",
+      "clearNotesModel": "Použít model v aplikaci",
+      "notesFallbackNotice": "Pro tuto poznámku se používá model v zařízení"
     }
   },
   "app": {

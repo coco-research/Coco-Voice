@@ -1580,6 +1580,24 @@
       "removeBlockButton": "הסר מקטע",
       "removeWordAria": "הסר את {{word}}",
       "saveFailed": "לא ניתן היה לשמור. נסה שוב."
+    },
+    "localServers": {
+      "title": "שרתים מקומיים במחשב זה",
+      "description": "השתמש במודל שכבר פועל ב-LM Studio, Bionic או Ollama בלי להוריד עותק נוסף.",
+      "noneFound": "לא נמצא שרת מקומי במחשב זה.",
+      "cleanupAndNotes": "ניקוי והערות",
+      "cleanupOnly": "ניקוי בלבד",
+      "notesOnly": "הערות בלבד",
+      "sizeUnknown": "גודל לא דווח",
+      "reachable": "זמין",
+      "notReachable": "לא זמין",
+      "useForCleanup": "השתמש לניקוי",
+      "cleanupSelected": "נבחר לניקוי",
+      "cleanupDisabledReason": "מצב חשיבה נשאר פעיל. להערות בלבד.",
+      "useForNotes": "השתמש להערות",
+      "notesSelected": "נבחר להערות",
+      "clearNotesModel": "השתמש במודל שבאפליקציה",
+      "notesFallbackNotice": "נעשה שימוש במודל המקומי שבמכשיר עבור הערה זו"
     }
   },
   "app": {

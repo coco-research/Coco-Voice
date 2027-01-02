@@ -1580,6 +1580,24 @@
       "removeBlockButton": "إزالة المقطع",
       "removeWordAria": "إزالة {{word}}",
       "saveFailed": "تعذّر الحفظ. حاول مجدداً."
+    },
+    "localServers": {
+      "title": "الخوادم المحلية على هذا الكمبيوتر",
+      "description": "استخدم نموذجًا يعمل بالفعل في LM Studio أو Bionic أو Ollama دون تنزيل نسخة أخرى.",
+      "noneFound": "لم يُعثر على خادم محلي على هذا الكمبيوتر.",
+      "cleanupAndNotes": "التنقيح والملاحظات",
+      "cleanupOnly": "التنقيح فقط",
+      "notesOnly": "الملاحظات فقط",
+      "sizeUnknown": "الحجم غير متوفر",
+      "reachable": "متصل",
+      "notReachable": "غير قابل للوصول",
+      "useForCleanup": "استخدام للتنقيح",
+      "cleanupSelected": "محدد للتنقيح",
+      "cleanupDisabledReason": "التفكير يبقى قيد التشغيل. للملاحظات فقط.",
+      "useForNotes": "استخدام للملاحظات",
+      "notesSelected": "محدد للملاحظات",
+      "clearNotesModel": "استخدام النموذج داخل التطبيق",
+      "notesFallbackNotice": "يتم استخدام النموذج الموجود على الجهاز لهذه الملاحظة"
     }
   },
   "app": {

@@ -1580,6 +1580,24 @@
       "removeBlockButton": "ब्लक हटाउनुहोस्",
       "removeWordAria": "{{word}} हटाउनुहोस्",
       "saveFailed": "बचत गर्न सकिएन। फेरि प्रयास गर्नुहोस्।"
+    },
+    "localServers": {
+      "title": "यस कम्प्युटरमा स्थानीय सर्भरहरू",
+      "description": "अर्को प्रति डाउनलोड नगरी LM Studio, Bionic, वा Ollama मा चलिरहेको मोडेल प्रयोग गर्नुहोस्।",
+      "noneFound": "यस कम्प्युटरमा कुनै स्थानीय सर्भर भेटिएन।",
+      "cleanupAndNotes": "सफाइ र नोटहरू",
+      "cleanupOnly": "सफाइ मात्र",
+      "notesOnly": "नोटहरू मात्र",
+      "sizeUnknown": "आकार उपलब्ध छैन",
+      "reachable": "पहुँचयोग्य",
+      "notReachable": "पहुँचयोग्य छैन",
+      "useForCleanup": "सफाइका लागि प्रयोग गर्नुहोस्",
+      "cleanupSelected": "सफाइका लागि चयन गरियो",
+      "cleanupDisabledReason": "सोचाइ मोड खुला रहन्छ। नोटका लागि मात्र।",
+      "useForNotes": "नोटका लागि प्रयोग गर्नुहोस्",
+      "notesSelected": "नोटका लागि चयन गरियो",
+      "clearNotesModel": "एपभित्रको मोडेल प्रयोग गर्नुहोस्",
+      "notesFallbackNotice": "यो नोटका लागि उपकरणमै रहेको मोडेल प्रयोग गरिँदैछ"
     }
   },
   "app": {

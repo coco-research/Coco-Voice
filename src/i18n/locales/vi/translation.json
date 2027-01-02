@@ -1580,6 +1580,24 @@
       "removeBlockButton": "Xóa khối",
       "removeWordAria": "Xóa {{word}}",
       "saveFailed": "Không thể lưu. Hãy thử lại."
+    },
+    "localServers": {
+      "title": "Máy chủ cục bộ trên máy tính này",
+      "description": "Dùng mô hình đang chạy sẵn trong LM Studio, Bionic hoặc Ollama mà không cần tải bản khác.",
+      "noneFound": "Không tìm thấy máy chủ cục bộ trên máy tính này.",
+      "cleanupAndNotes": "Dọn dẹp & ghi chú",
+      "cleanupOnly": "Chỉ dọn dẹp",
+      "notesOnly": "Chỉ ghi chú",
+      "sizeUnknown": "Không rõ dung lượng",
+      "reachable": "Có thể kết nối",
+      "notReachable": "Không thể kết nối",
+      "useForCleanup": "Dùng để dọn dẹp",
+      "cleanupSelected": "Đã chọn cho dọn dẹp",
+      "cleanupDisabledReason": "Chế độ suy luận luôn bật. Chỉ dành cho ghi chú.",
+      "useForNotes": "Dùng cho ghi chú",
+      "notesSelected": "Đã chọn cho ghi chú",
+      "clearNotesModel": "Dùng mô hình trong ứng dụng",
+      "notesFallbackNotice": "Đang dùng mô hình trên thiết bị cho ghi chú này"
     }
   },
   "app": {
