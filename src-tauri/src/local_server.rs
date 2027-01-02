@@ -187,18 +187,20 @@ pub fn classify_local_model(id: &str) -> (bool, bool, bool) {
     (true, true, true)
 }
 
-pub fn build_local_models(
+pub fn build_local_models_for_platform(
     server_id: &str,
     server_label: &str,
     base_url: &str,
     raw_models: Vec<RawLocalModel>,
+    notes_supported: bool,
 ) -> Vec<LocalServerModel> {
     let mut seen = std::collections::HashSet::new();
     raw_models
         .into_iter()
         .filter_map(|raw| {
-            let (cleanup_eligible, notes_eligible, supports_thinking_off) =
+            let (cleanup_eligible, raw_notes_eligible, supports_thinking_off) =
                 classify_local_model(&raw.id);
+            let notes_eligible = notes_supported && raw_notes_eligible;
             if (!cleanup_eligible && !notes_eligible) || !seen.insert(raw.id.clone()) {
                 return None;
             }
@@ -214,6 +216,21 @@ pub fn build_local_models(
             })
         })
         .collect()
+}
+
+pub fn build_local_models(
+    server_id: &str,
+    server_label: &str,
+    base_url: &str,
+    raw_models: Vec<RawLocalModel>,
+) -> Vec<LocalServerModel> {
+    build_local_models_for_platform(
+        server_id,
+        server_label,
+        base_url,
+        raw_models,
+        cfg!(target_os = "macos"),
+    )
 }
 
 pub(crate) fn strip_delimited_blocks(text: &str, open_tag: &str, close_tag: &str) -> String {
@@ -329,17 +346,40 @@ mod tests {
             {"id":"qwen/qwen4-35b-a3b"},
             {"id":"  "}
         ]});
-        let m = build_local_models(
+        // macOS (notes_supported = true): includes notes-only Muse Glimmer and marks Qwen clean-up + notes.
+        let mac_models = build_local_models_for_platform(
             LM_STUDIO_SERVER_ID,
             "LM Studio / Bionic",
             &loopback_v1_base_url(1234),
             parse_models_response(&parsed),
+            true,
         );
-        assert_eq!(m.len(), 2);
-        assert!(m[0].cleanup_eligible && m[0].supports_thinking_off);
-        assert_eq!(m[0].size_bytes, Some(21_474_836_480));
-        assert!(!m[1].cleanup_eligible && m[1].notes_eligible && !m[1].supports_thinking_off);
-        assert_eq!(m[1].size_bytes, None);
+        assert_eq!(mac_models.len(), 2);
+        assert!(
+            mac_models[0].cleanup_eligible
+                && mac_models[0].notes_eligible
+                && mac_models[0].supports_thinking_off
+        );
+        assert_eq!(mac_models[0].size_bytes, Some(21_474_836_480));
+        assert!(
+            !mac_models[1].cleanup_eligible
+                && mac_models[1].notes_eligible
+                && !mac_models[1].supports_thinking_off
+        );
+        assert_eq!(mac_models[1].size_bytes, None);
+
+        // Windows/Linux (notes_supported = false): drops notes-only Muse Glimmer and marks Qwen clean-up only.
+        let non_mac_models = build_local_models_for_platform(
+            LM_STUDIO_SERVER_ID,
+            "LM Studio / Bionic",
+            &loopback_v1_base_url(1234),
+            parse_models_response(&parsed),
+            false,
+        );
+        assert_eq!(non_mac_models.len(), 1);
+        assert_eq!(non_mac_models[0].id, "qwen/qwen4-35b-a3b");
+        assert!(non_mac_models[0].cleanup_eligible);
+        assert!(!non_mac_models[0].notes_eligible);
         assert_eq!(
             parse_models_response(&json!(["llama3.2"])),
             vec![RawLocalModel {

@@ -286,7 +286,7 @@ describe("LocalServersSection (Marcus design round)", () => {
       );
       expect(museCleanupBtn).not.toBeNull();
       expect(museCleanupBtn?.props.disabled).toBe(true);
-      expect(html).toContain("Thinking stays on — notes only.");
+      expect(html).toContain("Thinking stays on. Notes only.");
 
       const museNotesBtn = findElement(
         view.getTree(),
@@ -359,7 +359,7 @@ describe("LocalServersSection (Marcus design round)", () => {
           'data-testid="notes-selected-muse-glimmer-1.5-30b-assistant"',
         );
         expect(bothHtml).toContain("Notes selected");
-        expect(bothHtml).toContain("Reset notes");
+        expect(bothHtml).toContain("Use in-app model");
 
         const resetBtn = findElement(
           view.getTree(),
@@ -404,10 +404,50 @@ describe("LocalServersSection (Marcus design round)", () => {
       expect(html).toContain("muse-glimmer-1.5-30b-assistant");
       expect(html).toContain("Not reachable");
       expect(html).toContain("Notes selected");
-      expect(html).toContain("Reset notes");
+      expect(html).toContain("Use in-app model");
       expect(en.v022.localServers.notesFallbackNotice).toBe(
         "Using on-device model for this note",
       );
+    } finally {
+      restore();
+    }
+  });
+
+  test("hides notes action and shows Clean-up only when backend marks notes_eligible false (Windows/Linux)", async () => {
+    const i18n = await makeI18n();
+    discoveredServers = [
+      {
+        server_id: "lm_studio",
+        label: "LM Studio / Bionic",
+        base_url: "http://127.0.0.1:1234/v1",
+        reachable: true,
+        models: [
+          {
+            server_id: "lm_studio",
+            server_label: "LM Studio / Bionic",
+            base_url: "http://127.0.0.1:1234/v1",
+            id: "qwen/qwen4-35b-a3b",
+            size_bytes: 21_474_836_480,
+            cleanup_eligible: true,
+            notes_eligible: false,
+            supports_thinking_off: true,
+          },
+        ],
+      },
+    ];
+    const restore = setSettings({});
+    try {
+      const view = mountLocalServers(i18n);
+      view.render();
+      await Promise.resolve();
+      await Promise.resolve();
+      view.render();
+
+      const html = view.html();
+      expect(html).toContain("Clean-up only");
+      expect(html).toContain("Use for clean-up");
+      expect(html).not.toContain("Use for notes");
+      expect(html).not.toContain("Clean-up &amp; notes");
     } finally {
       restore();
     }

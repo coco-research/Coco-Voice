@@ -914,15 +914,21 @@ pub(crate) mod tests {
             (st, r1, r2)
         });
         let seen = srv.join().unwrap();
-        assert!(
-            st.reachable
-                && st.models.len() == 2
-                && st.models[0].cleanup_eligible
-                && st.models[0].size_bytes == Some(21_474_836_480)
-                && !st.models[1].cleanup_eligible
-                && st.models[1].notes_eligible
-                && st.models[1].size_bytes.is_none()
-        );
+        assert!(st.reachable);
+        assert!(st.models[0].cleanup_eligible);
+        assert_eq!(st.models[0].size_bytes, Some(21_474_836_480));
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(st.models.len(), 2);
+            assert!(st.models[0].notes_eligible);
+            assert!(!st.models[1].cleanup_eligible && st.models[1].notes_eligible);
+            assert!(st.models[1].size_bytes.is_none());
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(st.models.len(), 1);
+            assert!(!st.models[0].notes_eligible);
+        }
         assert!(seen[0]["req"]
             .as_str()
             .unwrap()
