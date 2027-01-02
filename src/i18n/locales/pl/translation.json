@@ -1418,6 +1418,17 @@
       "updateReadyNote": "Aktualizacja gotowa: {{version}}",
       "updatesOffSummaryDesc": "github.com (sprawdzanie aktualizacji jest wyłączone w Ustawieniach)"
     },
+    "hardwareModel": {
+      "badge": "Zalecane dla tego Maca",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "Najlepszy wybór dla {{ramGb}} GB pamięci i Twojego języka.",
+      "reasonBalanced16Gb": "Zrównoważony model dla 10 języków przy {{ramGb}} GB pamięci.",
+      "reasonLarge24Gb": "Najdokładniejszy zweryfikowany model dla {{ramGb}} GB pamięci.",
+      "reasonHeadroom64Gb": "Najdokładniejszy zweryfikowany model z dużym zapasem przy {{ramGb}} GB.",
+      "reasonLanguageFallback": "Wielojęzyczny wybór dla {{language}} (mniejsze modele obsługują tylko angielski i chiński).",
+      "reasonLanguageFallbackAuto": "Wielojęzyczny wybór dla automatycznego wykrywania języka (mniejsze modele obsługują tylko angielski i chiński).",
+      "reasonDefault": "Zrównoważony model dla 10 języków do lokalnego czyszczenia."
+    },
     "models": {
       "cleanupNotesHeading": "Oczyszczanie i notatki: działa na tym Macu",
       "deleteButton": "Usuń",

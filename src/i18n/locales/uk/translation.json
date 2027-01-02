@@ -1418,6 +1418,17 @@
       "updateReadyNote": "Оновлення готове: {{version}}",
       "updatesOffSummaryDesc": "github.com (перевірку оновлень вимкнено в Налаштуваннях)"
     },
+    "hardwareModel": {
+      "badge": "Рекомендовано для цього Mac",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "Найкращий вибір для {{ramGb}} ГБ пам’яті та вашої мови.",
+      "reasonBalanced16Gb": "Збалансований варіант для 10 мов за {{ramGb}} ГБ пам’яті.",
+      "reasonLarge24Gb": "Найточніша перевірена модель для {{ramGb}} ГБ пам’яті.",
+      "reasonHeadroom64Gb": "Найточніша перевірена модель із запасом на {{ramGb}} ГБ.",
+      "reasonLanguageFallback": "Багатомовний вибір для {{language}} (менші моделі підтримують лише англійську й китайську).",
+      "reasonLanguageFallbackAuto": "Багатомовний вибір для автовизначення мови (менші моделі підтримують лише англійську й китайську).",
+      "reasonDefault": "Збалансована модель для 10 мов для локального очищення."
+    },
     "models": {
       "cleanupNotesHeading": "Очищення та нотатки: працює на цьому Mac",
       "deleteButton": "Видалити",

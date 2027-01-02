@@ -16,6 +16,7 @@ import { formatDownloadFailure } from "@/lib/utils/downloadFailure";
 import { formatModelSize } from "@/lib/utils/format";
 import type { ModelInfo } from "@/bindings";
 import { PageContainer } from "@/components/ui";
+import { HardwareModelRecommendationNote } from "../post-processing/PostProcessingSettings";
 
 const DOT_FILLED = "●";
 
@@ -622,6 +623,9 @@ export const ModelsSettings: React.FC = () => {
                 </button>
               )}
             </div>
+          </div>
+          <div className="mt-2">
+            <HardwareModelRecommendationNote />
           </div>
         </div>
       </section>

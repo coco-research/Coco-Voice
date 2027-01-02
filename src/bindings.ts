@@ -639,6 +639,18 @@ async getModelInfo(modelId: string) : Promise<Result<ModelInfo | null, string>> 
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Read-only clean-up model recommendation for this Mac's RAM and dictation
+ * language. Never mutates persisted model selections.
+ */
+async getRecommendedCleanupModel() : Promise<Result<HardwareModelRecommendation | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_recommended_cleanup_model") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async downloadModel(modelId: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("download_model", { modelId }) };
@@ -1230,6 +1242,7 @@ export type EngineType =
  */
 "LlamaCpp"
 export type GpuDeviceOption = { id: number; name: string; total_vram_mb: number }
+export type HardwareModelRecommendation = { ram_gb: number | null; ram_class: MacRamClass; model_id: string; display_name: string; size_mb: number; reason_key: string; reason_params: Partial<{ [key in string]: string }>; language_fallback: boolean }
 export type HistoryEntry = { id: number; file_name: string; timestamp: number; saved: boolean; title: string; transcription_text: string; post_processed_text: string | null; post_process_prompt: string | null; post_process_requested: boolean; app_name?: string | null; detected_language?: string | null }
 export type HistoryUpdatePayload = { action: "added"; entry: HistoryEntry } | { action: "updated"; entry: HistoryEntry } | { action: "deleted"; id: number } | { action: "toggled"; id: number }
 export type HomeHealthStatusView = { staleAccessibility: boolean; shortcutUnset: boolean; shortcutFailureCause: string | null; typingOff: boolean; cleanupEnabledWithoutLocalModel: boolean; cleanupNoticeAlreadyShown: boolean; updateReadyVersion: string | null; rolledBackFromVersion: string | null }
@@ -1245,6 +1258,7 @@ export type KeepDictationsChoice = { kind: "never" } | { kind: "hours24" } | { k
 export type KeyboardImplementation = "tauri" | "coco_voice_keys"
 export type LLMPrompt = { id: string; name: string; prompt: string }
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
+export type MacRamClass = "8gb" | "16gb" | "24_36gb" | "64plus_gb"
 /**
  * Why a model is tagged: the numbers from its measured run.
  */

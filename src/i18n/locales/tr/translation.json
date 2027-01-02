@@ -1418,6 +1418,17 @@
       "updateReadyNote": "Güncelleme hazır: {{version}}",
       "updatesOffSummaryDesc": "github.com (güncelleme denetimi Ayarlar'da kapalı)"
     },
+    "hardwareModel": {
+      "badge": "Bu Mac için önerilen",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "{{ramGb}} GB bellek ve diliniz için en iyi uyum.",
+      "reasonBalanced16Gb": "{{ramGb}} GB bellek için dengeli 10 dil seçimi.",
+      "reasonLarge24Gb": "{{ramGb}} GB bellek için en yüksek doğruluklu onaylı model.",
+      "reasonHeadroom64Gb": "{{ramGb}} GB bellekte geniş payla en yüksek doğruluklu onaylı model.",
+      "reasonLanguageFallback": "{{language}} için çok dilli seçim (daha küçük modeller yalnızca İngilizce ve Çince destekler).",
+      "reasonLanguageFallbackAuto": "Otomatik dil algılama için çok dilli seçim (daha küçük modeller yalnızca İngilizce ve Çince destekler).",
+      "reasonDefault": "Cihaz üzerinde temizleme için dengeli 10 dil modeli."
+    },
     "models": {
       "cleanupNotesHeading": "Temizleme ve notlar: bu Mac'te çalışır",
       "deleteButton": "Sil",

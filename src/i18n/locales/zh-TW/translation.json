@@ -1418,6 +1418,17 @@
       "updateReadyNote": "更新已就緒：{{version}}",
       "updatesOffSummaryDesc": "github.com (已在設定中關閉更新檢查)"
     },
+    "hardwareModel": {
+      "badge": "推薦用於此 Mac",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "最適合 {{ramGb}} GB 記憶體與目前語言。",
+      "reasonBalanced16Gb": "適合 {{ramGb}} GB 記憶體的均衡 10 語言模型。",
+      "reasonLarge24Gb": "適合 {{ramGb}} GB 記憶體的最高準確度已驗證模型。",
+      "reasonHeadroom64Gb": "在 {{ramGb}} GB 記憶體上餘量充足的最高準確度已驗證模型。",
+      "reasonLanguageFallback": "針對 {{language}} 的多語言選擇（較小模型僅支援英文與中文）。",
+      "reasonLanguageFallbackAuto": "針對自動語言偵測的多語言選擇（較小模型僅支援英文與中文）。",
+      "reasonDefault": "適合裝置端整理的均衡 10 語言模型。"
+    },
     "models": {
       "cleanupNotesHeading": "潤飾與筆記：在此 Mac 上執行",
       "deleteButton": "刪除",

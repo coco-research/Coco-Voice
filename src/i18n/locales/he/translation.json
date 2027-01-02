@@ -1418,6 +1418,17 @@
       "updateReadyNote": "עדכון מוכן: {{version}}",
       "updatesOffSummaryDesc": "github.com (בדיקת העדכונים כבויה בהגדרות)"
     },
+    "hardwareModel": {
+      "badge": "מומלץ עבור Mac זה",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "ההתאמה הטובה ביותר עבור {{ramGb}} GB זיכרון והשפה שלך.",
+      "reasonBalanced16Gb": "בחירה מאוזנת ל-10 שפות עבור {{ramGb}} GB זיכרון.",
+      "reasonLarge24Gb": "המודל המאומת המדויק ביותר עבור {{ramGb}} GB זיכרון.",
+      "reasonHeadroom64Gb": "המודל המאומת המדויק ביותר עם מרווח נוח על {{ramGb}} GB.",
+      "reasonLanguageFallback": "בחירה רב-לשונית עבור {{language}} (מודלים קטנים תומכים באנגלית ובסינית בלבד).",
+      "reasonLanguageFallbackAuto": "בחירה רב-לשונית לזיהוי שפה אוטומטי (מודלים קטנים תומכים באנגלית ובסינית בלבד).",
+      "reasonDefault": "מודל מאוזן ל-10 שפות לניקוי מקומי במכשיר."
+    },
     "models": {
       "cleanupNotesHeading": "ניקוי וסיכומים: רץ על ה-Mac הזה",
       "deleteButton": "מחק",

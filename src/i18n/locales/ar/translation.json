@@ -1418,6 +1418,17 @@
       "updateReadyNote": "التحديث جاهز: {{version}}",
       "updatesOffSummaryDesc": "github.com (التحقق من التحديثات متوقف في الإعدادات)"
     },
+    "hardwareModel": {
+      "badge": "موصى به لهذا الـ Mac",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "أنسب خيار لذاكرة {{ramGb}} غيغابايت ولغتك.",
+      "reasonBalanced16Gb": "خيار متوازن يدعم 10 لغات لذاكرة {{ramGb}} غيغابايت.",
+      "reasonLarge24Gb": "أدق نموذج موثق لذاكرة {{ramGb}} غيغابايت.",
+      "reasonHeadroom64Gb": "أدق نموذج موثق مع مساحة وفيرة على ذاكرة {{ramGb}} غيغابايت.",
+      "reasonLanguageFallback": "اختيار متعدد اللغات للغة {{language}} (النماذج الأصغر تدعم الإنجليزية والصينية فقط).",
+      "reasonLanguageFallbackAuto": "اختيار متعدد اللغات للكشف التلقائي عن اللغة (النماذج الأصغر تدعم الإنجليزية والصينية فقط).",
+      "reasonDefault": "نموذج متوازن يدعم 10 لغات للتنقيح على الجهاز."
+    },
     "models": {
       "cleanupNotesHeading": "التنقيح والملاحظات: يعمل على هذا Mac",
       "deleteButton": "حذف",

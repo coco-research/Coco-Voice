@@ -22,6 +22,7 @@ pub mod dictation_features;
 pub mod first_run_and_updates;
 mod fix_offer;
 pub mod focused_text;
+mod hardware_tier;
 mod helpers;
 mod input;
 pub mod last_take;
@@ -1337,6 +1338,7 @@ fn build_specta_builder() -> Builder<tauri::Wry> {
             commands::initialize_shortcuts,
             commands::models::get_available_models,
             commands::models::get_model_info,
+            commands::models::get_recommended_cleanup_model,
             commands::models::download_model,
             commands::models::delete_model,
             commands::models::cancel_download,

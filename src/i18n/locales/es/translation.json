@@ -1418,6 +1418,17 @@
       "updateReadyNote": "Actualización lista: {{version}}",
       "updatesOffSummaryDesc": "github.com (la búsqueda de actualizaciones está desactivada en Configuración)"
     },
+    "hardwareModel": {
+      "badge": "Recomendado para este Mac",
+      "summary": "{{model}} · {{size}}",
+      "reasonCompact8Gb": "La mejor opción para {{ramGb}} GB de memoria y tu idioma.",
+      "reasonBalanced16Gb": "Opción equilibrada de 10 idiomas para {{ramGb}} GB de memoria.",
+      "reasonLarge24Gb": "Modelo verificado de mayor precisión para {{ramGb}} GB de memoria.",
+      "reasonHeadroom64Gb": "Modelo verificado de mayor precisión con margen de sobra en {{ramGb}} GB.",
+      "reasonLanguageFallback": "Opción multilingüe para {{language}} (los modelos pequeños solo cubren inglés y chino).",
+      "reasonLanguageFallbackAuto": "Opción multilingüe para detección automática de idioma (los modelos pequeños solo cubren inglés y chino).",
+      "reasonDefault": "Modelo equilibrado de 10 idiomas para limpieza en el dispositivo."
+    },
     "models": {
       "cleanupNotesHeading": "Limpieza y notas: funciona en este Mac",
       "deleteButton": "Eliminar",
