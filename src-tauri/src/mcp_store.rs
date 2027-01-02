@@ -646,7 +646,7 @@ fn parse_list_args<Tz: TimeZone>(args: &Value, tz: &Tz) -> Result<ParsedListArgs
     let query = opt_str_field(args, "query")?
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_lowercase);
+        .map(fold_for_search);
     let raw_from = opt_str_field(args, "from")?;
     let raw_to = opt_str_field(args, "to")?;
     let raw_cursor = opt_str_field(args, "cursor")?;
@@ -1058,25 +1058,55 @@ where
     ))
 }
 
+fn fold_for_search(s: &str) -> String {
+    // Normalize Greek final sigma so prefix queries like `ΜΕΣ` match `ΜΕΣΑ`
+    // consistently across titles, transcripts, and notes.
+    s.to_lowercase().replace('ς', "σ")
+}
+
+fn table_text_matches(
+    conn: &Connection,
+    sql: &str,
+    id: i64,
+    needle: &str,
+) -> Result<bool, Refusal> {
+    let mut stmt = conn.prepare(sql).map_err(|_| Refusal::StoreUnreadable)?;
+    let mut rows = stmt
+        .query(params![id])
+        .map_err(|_| Refusal::StoreUnreadable)?;
+    while let Some(row) = rows.next().map_err(|_| Refusal::StoreUnreadable)? {
+        if let rusqlite::types::ValueRef::Text(bytes) =
+            row.get_ref(0).map_err(|_| Refusal::StoreUnreadable)?
+        {
+            if fold_for_search(&String::from_utf8_lossy(bytes)).contains(needle) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 fn meeting_matches(conn: &Connection, id: i64, title: &str, needle: &str) -> Result<bool, Refusal> {
-    if title.to_lowercase().contains(needle) {
+    if fold_for_search(title).contains(needle) {
         return Ok(true);
     }
-    let esc = needle
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_");
-    let pat = format!("%{esc}%");
-    let seg_sql = "SELECT COUNT(*) > 0 FROM meeting_segments WHERE meeting_id = ?1 AND lower(text) LIKE ?2 ESCAPE '\\'";
-    let seg_hit = conn
-        .query_row(seg_sql, params![id, &pat], |r| r.get(0))
-        .map_err(|_| Refusal::StoreUnreadable)?;
-    if seg_hit || !has_table(conn, "meeting_notes")? {
-        return Ok(seg_hit);
+    if table_text_matches(
+        conn,
+        "SELECT text FROM meeting_segments WHERE meeting_id = ?1",
+        id,
+        needle,
+    )? {
+        return Ok(true);
     }
-    let note_sql = "SELECT COUNT(*) > 0 FROM meeting_notes WHERE meeting_id = ?1 AND lower(text) LIKE ?2 ESCAPE '\\'";
-    conn.query_row(note_sql, params![id, &pat], |r| r.get(0))
-        .map_err(|_| Refusal::StoreUnreadable)
+    if !has_table(conn, "meeting_notes")? {
+        return Ok(false);
+    }
+    table_text_matches(
+        conn,
+        "SELECT text FROM meeting_notes WHERE meeting_id = ?1",
+        id,
+        needle,
+    )
 }
 
 fn load_past_meeting_header(conn: &Connection, id: i64) -> Result<PastRow, Refusal> {
@@ -2131,6 +2161,85 @@ mod tests {
         let hits = filtered["meetings"].as_array().unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0]["id"], json!(1));
+    }
+
+    #[test]
+    fn list_meetings_query_is_case_insensitive_for_non_ascii_in_transcripts_and_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::create_dir_all(p.join("meetings")).unwrap();
+        let mc = Connection::open(p.join("meetings/meetings.db")).unwrap();
+        mc.execute_batch(
+            "CREATE TABLE meetings (id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, ended_at INTEGER, title TEXT NOT NULL, status TEXT NOT NULL, model_id TEXT NOT NULL, saved INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE meeting_segments (id INTEGER PRIMARY KEY, meeting_id INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, channel TEXT NOT NULL, text TEXT NOT NULL);
+             CREATE TABLE meeting_notes (id INTEGER PRIMARY KEY, meeting_id INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, owner TEXT);",
+        )
+        .unwrap();
+        mc.execute_batch(
+            "INSERT INTO meetings VALUES (1, 100, 200, 'Plain title 1', 'notes_ready', 'local', 0);
+             INSERT INTO meetings VALUES (2, 300, 400, 'Plain title 2', 'notes_ready', 'local', 0);
+             INSERT INTO meetings VALUES (3, 500, 600, 'Plain title 3', 'notes_ready', 'local', 0);
+             INSERT INTO meetings VALUES (4, 700, 800, 'Unrelated sync', 'notes_ready', 'local', 0);",
+        )
+        .unwrap();
+        // Meeting 1: uppercase accented Latin + bad-byte blob preceding valid segment.
+        mc.execute(
+            "INSERT INTO meeting_segments VALUES (1, 1, 0, 1000, 'me', X'FFFE00')",
+            [],
+        )
+        .unwrap();
+        mc.execute(
+            "INSERT INTO meeting_segments VALUES (2, 1, 1000, 2000, 'me', 'Planification pour ÉTÉ prochain')",
+            [],
+        )
+        .unwrap();
+        // Meeting 2: uppercase Cyrillic in notes and Greek (including ΜΕΣΑ) in transcript after a huge filler prefix.
+        let huge_greek = format!("{} ΑΘΉΝΑ ΜΕΣΑ 2027", "x ".repeat(40_000));
+        mc.execute(
+            "INSERT INTO meeting_segments VALUES (3, 2, 0, 1000, 'others', ?1)",
+            params![huge_greek],
+        )
+        .unwrap();
+        mc.execute(
+            "INSERT INTO meeting_notes VALUES (1, 2, 'summary', 'ПРИВЕТ команде на встрече', NULL)",
+            [],
+        )
+        .unwrap();
+        // Meeting 3: lowercase non-ASCII in notes, searched with uppercase query.
+        mc.execute(
+            "INSERT INTO meeting_notes VALUES (2, 3, 'summary', 'voyage en été à athènes', NULL)",
+            [],
+        )
+        .unwrap();
+        // Meeting 4: unrelated ASCII text with literal SQL LIKE wildcards.
+        mc.execute(
+            "INSERT INTO meeting_segments VALUES (4, 4, 0, 1000, 'me', 'Quarterly 50% budget_review')",
+            [],
+        )
+        .unwrap();
+        drop(mc);
+
+        let ids_for = |q: &str| -> Vec<i64> {
+            let val = read_past_list(p, q).unwrap().1;
+            val["meetings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m["id"].as_i64().unwrap())
+                .collect()
+        };
+
+        assert_eq!(ids_for("été"), vec![3, 1]);
+        assert_eq!(ids_for("ÉTÉ"), vec![3, 1]);
+        assert_eq!(ids_for("привет"), vec![2]);
+        assert_eq!(ids_for("ПРИВЕТ"), vec![2]);
+        assert_eq!(ids_for("αθήνα"), vec![2]);
+        assert_eq!(ids_for("ΑΘΉΝΑ"), vec![2]);
+        assert_eq!(ids_for("ΜΕΣ"), vec![2]);
+        assert_eq!(ids_for("μες"), vec![2]);
+        assert_eq!(ids_for("50%"), vec![4]);
+        assert_eq!(ids_for("budget_review"), vec![4]);
+        assert!(ids_for("%").contains(&4) && !ids_for("%").contains(&1));
     }
 
     #[test]
